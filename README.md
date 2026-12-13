@@ -18,11 +18,14 @@ A browser app for indoor riding on a Wahoo KICKR with a KICKR CLIMB. It reads po
 
 Before connecting: close Zwift, the Wahoo app and any other app using the trainer, since a trainer accepts only one controlling app. Pair the Climb to the KICKR in the Wahoo app first; the KICKR then passes gradient to it. To use a Garmin watch for heart rate, turn on "Broadcast Heart Rate" on the watch.
 
+## Strava
+See [docs/strava.md](docs/strava.md) to turn on the Upload to Strava button.
+
 ## Host it
 See [docs/proxmox.md](docs/proxmox.md) to run it on a Proxmox server behind a Cloudflare Tunnel (`docker compose up -d --build`).
 
 ## Develop
-- `npm test` runs unit tests (FTMS parsing, physics, routes, FIT export)
+- `npm test` runs unit tests (FTMS parsing, physics, routes, FIT export, Strava)
 - `npm run build` type-checks and builds to `dist/`
 
 ## Layout
@@ -30,3 +33,4 @@ See [docs/proxmox.md](docs/proxmox.md) to run it on a Proxmox server behind a Cl
 - `src/sim/` physics model, routes and GPX import, simulated trainer
 - `src/fit/` FIT activity export (Garmin FIT SDK)
 - `src/ui/` components
+- `server/` small API service (Strava sign-in and upload), runs beside the web app in Docker

@@ -7,6 +7,17 @@ services:
     ports:
       - "8080:80"   # also reachable on your LAN at http://<server-ip>:8080 (Bluetooth needs the HTTPS address though)
 
+  api:
+    build: ./server
+    restart: unless-stopped
+    environment:
+      - PUBLIC_URL=${PUBLIC_URL:-https://fitness.russellbridge.co.uk}
+      - APP_KEY=${APP_KEY:-}
+      - STRAVA_CLIENT_ID=${STRAVA_CLIENT_ID:-}
+      - STRAVA_CLIENT_SECRET=${STRAVA_CLIENT_SECRET:-}
+    volumes:
+      - ./data:/data
+
   tunnel:
     image: cloudflare/cloudflared:latest
     restart: unless-stopped

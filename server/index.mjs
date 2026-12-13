@@ -1,0 +1,90 @@
+// Small API service for things the browser can't do safely on its own (keeping the Strava secret).
+import http from 'node:http';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { readFile, writeFile, mkdir, rm } from 'node:fs/promises';
+import { authorizeUrl, exchangeCode, freshTokens, uploadFit } from './strava.mjs';
+
+const {
+  PORT = '3000', DATA_DIR = '/data', PUBLIC_URL = 'http://localhost:5173',
+  STRAVA_CLIENT_ID = '', STRAVA_CLIENT_SECRET = '', APP_KEY = '',
+} = process.env;
+const strava = { clientId: STRAVA_CLIENT_ID, clientSecret: STRAVA_CLIENT_SECRET };
+const TOKENS = `${DATA_DIR}/strava.json`;
+const pendingStates = new Map(); // OAuth state -> expiry time
+
+const loadTokens = async () => { try { return JSON.parse(await readFile(TOKENS, 'utf8')); } catch { return null; } };
+const saveTokens = async (t) => { await mkdir(DATA_DIR, { recursive: true }); await writeFile(TOKENS, JSON.stringify(t), { mode: 0o600 }); };
+
+/** Every action that touches Strava needs the app key, because the site itself is public. */
+function keyOk(supplied) {
+  if (!APP_KEY) return false;
+  const a = Buffer.from(String(supplied ?? '')), b = Buffer.from(APP_KEY);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+const send = (res, status, body) => { res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(body)); };
+const redirect = (res, to) => { res.writeHead(302, { Location: to }); res.end(); };
+
+async function readBody(req, limit = 20 * 1024 * 1024) {
+  const chunks = []; let size = 0;
+  for await (const c of req) { size += c.length; if (size > limit) throw new Error('File too large'); chunks.push(c); }
+  return Buffer.concat(chunks);
+}
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, PUBLIC_URL);
+  const key = req.headers['x-app-key'] ?? url.searchParams.get('key');
+  try {
+    if (url.pathname === '/api/health') return send(res, 200, { ok: true });
+
+    if (url.pathname === '/api/strava/status' && req.method === 'GET') {
+      if (!keyOk(key)) return send(res, 401, { error: 'Wrong or missing app key' });
+      const t = await loadTokens();
+      return send(res, 200, { configured: Boolean(STRAVA_CLIENT_ID && STRAVA_CLIENT_SECRET), connected: Boolean(t), athlete: t?.athlete ?? null });
+    }
+
+    if (url.pathname === '/api/strava/connect' && req.method === 'GET') {
+      if (!keyOk(key)) return send(res, 401, { error: 'Wrong or missing app key' });
+      const state = randomBytes(16).toString('hex');
+      pendingStates.set(state, Date.now() + 10 * 60 * 1000);
+      return redirect(res, authorizeUrl({ clientId: STRAVA_CLIENT_ID, redirectUri: `${PUBLIC_URL}/api/strava/callback`, state }));
+    }
+
+    if (url.pathname === '/api/strava/callback' && req.method === 'GET') {
+      const state = url.searchParams.get('state') ?? '';
+      const expiry = pendingStates.get(state);
+      pendingStates.delete(state);
+      if (!expiry || expiry < Date.now()) return redirect(res, '/?strava=expired');
+      if (url.searchParams.get('error')) return redirect(res, '/?strava=denied');
+      if (!(url.searchParams.get('scope') ?? '').includes('activity:write')) return redirect(res, '/?strava=noscope');
+      await saveTokens(await exchangeCode(fetch, { ...strava, code: url.searchParams.get('code') }));
+      return redirect(res, '/?strava=connected');
+    }
+
+    if (url.pathname === '/api/strava/upload' && req.method === 'POST') {
+      if (!keyOk(key)) return send(res, 401, { error: 'Wrong or missing app key' });
+      let t = await loadTokens();
+      if (!t) return send(res, 409, { error: 'Strava is not connected' });
+      t = await freshTokens(fetch, t, strava);
+      await saveTokens(t);
+      const fit = await readBody(req);
+      const result = await uploadFit(fetch, t.accessToken, {
+        fit, name: url.searchParams.get('name') ?? undefined, externalId: `fitnessapp-${Date.now()}`,
+      });
+      return send(res, 200, result);
+    }
+
+    if (url.pathname === '/api/strava/disconnect' && req.method === 'POST') {
+      if (!keyOk(key)) return send(res, 401, { error: 'Wrong or missing app key' });
+      await rm(TOKENS, { force: true });
+      return send(res, 200, { connected: false });
+    }
+
+    send(res, 404, { error: 'Not found' });
+  } catch (e) {
+    console.error(e);
+    send(res, 502, { error: e.message });
+  }
+});
+
+server.listen(Number(PORT), () => console.log(`API listening on ${PORT}${APP_KEY ? '' : ' (APP_KEY not set: Strava actions disabled)'}`));

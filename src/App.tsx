@@ -7,6 +7,8 @@ import { DEFAULT_RIDER, stepSpeed, type RiderSetup } from './sim/physics';
 import type { Sample } from './fit/exportFit';
 import { ElevationProfile } from './ui/ElevationProfile';
 import { Flyover, type CameraMode } from './ui/Flyover';
+import { StravaPanel } from './ui/StravaPanel';
+import { stravaUpload, type StravaStatus } from './strava';
 import './index.css';
 
 type RideState = 'idle' | 'riding' | 'paused' | 'finished';
@@ -30,6 +32,8 @@ export default function App() {
   const [simPower, setSimPower] = useState(180);
   const [state, setState] = useState<RideState>('idle');
   const [camera, setCamera] = useState<CameraMode>('chase');
+  const [strava, setStrava] = useState<StravaStatus | null>(null);
+  const [upload, setUpload] = useState<{ state: 'idle' | 'busy' | 'done' | 'error'; text?: string; url?: string | null }>({ state: 'idle' });
   const hasMap = route.points[0].lat !== undefined;
 
   // Live values are kept in refs and copied to `view` a few times a second.
@@ -98,15 +102,28 @@ export default function App() {
   }, [state, route, rider, difficulty, trainer, hrm]);
 
   const start = () => {
+    if (state === 'idle' || state === 'finished') setUpload({ state: 'idle' });
     if (state === 'idle' || state === 'finished') ride.current = { distance: 0, speed: 0, elapsed: 0, samples: [], lastSample: 0 };
     setState('riding');
   };
   const reset = () => { ride.current = { distance: 0, speed: 0, elapsed: 0, samples: [], lastSample: 0 }; setState('idle'); trainer?.setGrade(0); };
 
+  const buildFit = async () => {
+    const { encodeActivity } = await import('./fit/exportFit'); // FIT SDK is large; load on demand
+    return encodeActivity(ride.current.samples, 'cycling');
+  };
+
+  const uploadToStrava = async () => {
+    setUpload({ state: 'busy', text: 'Uploading to Strava…' });
+    try {
+      const r = await stravaUpload(await buildFit(), `${route.name} (virtual ride)`);
+      setUpload({ state: 'done', text: r.url ? 'Uploaded to Strava.' : 'Uploaded; Strava is still processing it.', url: r.url });
+    } catch (e) { setUpload({ state: 'error', text: (e as Error).message }); }
+  };
+
   const saveFit = async () => {
     try {
-      const { encodeActivity } = await import('./fit/exportFit'); // FIT SDK is large; load on demand
-      const bytes = encodeActivity(ride.current.samples, 'cycling');
+      const bytes = await buildFit();
       const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'application/vnd.ant.fit' }));
       const a = document.createElement('a');
       a.href = url;
@@ -178,7 +195,11 @@ export default function App() {
         {state !== 'riding' && <button className="go" onClick={start} disabled={!trainer || state === 'finished'}>{state === 'paused' ? 'Resume' : 'Start ride'}</button>}
         {state === 'riding' && <button onClick={() => setState('paused')}>Pause</button>}
         {(state === 'paused' || state === 'finished') && <button onClick={saveFit}>Save .FIT</button>}
-        {state !== 'idle' && <button className="secondary" onClick={reset}>Discard</button>}
+        {(state === 'paused' || state === 'finished') && strava?.connected && (
+          <button className="strava-btn" onClick={uploadToStrava} disabled={upload.state === 'busy' || upload.state === 'done'}>Upload to Strava</button>
+        )}
+        {state !== 'idle' && <button className="secondary" onClick={() => { reset(); setUpload({ state: 'idle' }); }}>Discard</button>}
+        {upload.text && <span className={upload.state === 'error' ? 'err' : 'done'}>{upload.text} {upload.url && <a href={upload.url} target="_blank" rel="noreferrer">View activity</a>}</span>}
         {state === 'finished' && <span className="done">Route complete. Save your ride.</span>}
       </section>
 
@@ -189,6 +210,8 @@ export default function App() {
           </label>
         </section>
       )}
+
+      <StravaPanel onStatus={setStrava} />
 
       <section className="panel settings" aria-disabled={state === 'riding'}>
         <label>Route

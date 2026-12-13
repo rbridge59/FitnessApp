@@ -22,5 +22,6 @@ if [ ! -f .env ]; then
   chmod 600 .env
 fi
 
+mkdir -p data && chown 1000:1000 data
 docker compose up -d --build
 echo "Done. Local check: http://$(hostname -I | awk '{print $1}'):8080"
