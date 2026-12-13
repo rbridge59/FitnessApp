@@ -1,6 +1,9 @@
 // Bluetooth body-composition scales using the standard GATT services (Hume Body Pod and others):
 // Weight Scale 0x181D / Weight Measurement 0x2A9D, Body Composition 0x181B / Measurement 0x2A9C.
 export const WEIGHT_SCALE = 0x181d, BODY_COMPOSITION = 0x181b;
+// Services we ask permission for when exploring an unknown scale (Chrome only shows services named up front).
+const DISCOVER: BluetoothServiceUUID[] = [0x181b, 0x181d, 0x181c, 0x180a, 0x180f, 0x1805, 0xffe0, 0xffe5, 0xfff0, 0xffb0, 0xffd0, 0xfee7, 0xfe95, 0xffc0, 0xffa0, 0x1910, 0xfeb3,
+  '0000a600-0000-1000-8000-00805f9b34fb', '6e400001-b5a3-f393-e0a9-e50e24dcca9e', '0000fff0-0000-1000-8000-00805f9b34fb'];
 const WEIGHT_MEASUREMENT = 0x2a9d, BODY_COMPOSITION_MEASUREMENT = 0x2a9c;
 
 export interface BodyReading {
@@ -67,13 +70,14 @@ export class BodyScale {
   onRaw: (s: string) => void = () => {};
   get name() { return this.device?.name ?? 'Scale'; }
 
-  static async connect(onDisconnect: () => void, showAll = false): Promise<BodyScale> {
+  static async connect(onDisconnect: () => void, showAll = false, onRaw: (s: string) => void = () => {}): Promise<BodyScale> {
     if (!navigator.bluetooth) throw new Error('This browser has no Web Bluetooth. Use Chrome or Edge on a PC or Mac (or the Bluefy app on iPhone).');
     const s = new BodyScale();
+    s.onRaw = onRaw;
     // Scales often don't list their services when advertising, so "show all" lets you pick it by name.
     s.device = await navigator.bluetooth.requestDevice(showAll
-      ? { acceptAllDevices: true, optionalServices: [BODY_COMPOSITION, WEIGHT_SCALE] }
-      : { filters: [{ services: [BODY_COMPOSITION] }, { services: [WEIGHT_SCALE] }, { namePrefix: 'Body' }, { namePrefix: 'Hume B' }], optionalServices: [BODY_COMPOSITION, WEIGHT_SCALE] });
+      ? { acceptAllDevices: true, optionalServices: DISCOVER }
+      : { filters: [{ services: [BODY_COMPOSITION] }, { services: [WEIGHT_SCALE] }, { namePrefix: 'Body' }, { namePrefix: 'Hume B' }], optionalServices: DISCOVER });
     s.device.addEventListener('gattserverdisconnected', onDisconnect);
     const server = await s.device.gatt!.connect();
     let acc: BodyReading = {};
@@ -97,7 +101,23 @@ export class BodyScale {
       });
       await c.startNotifications(); any = true;
     } catch { /* not offered */ }
-    if (!any) throw new Error(`${s.name} connected but doesn't offer the standard scale services.`);
+    if (!any) {
+      // Not a standard scale: list what it does offer and log everything it sends, so we can decode it.
+      s.onRaw(`${s.name} has no standard scale service. Services found:`);
+      for (const svc of await server.getPrimaryServices().catch(() => [] as BluetoothRemoteGATTService[])) {
+        s.onRaw(`service ${svc.uuid}`);
+        for (const c of await svc.getCharacteristics().catch(() => [] as BluetoothRemoteGATTCharacteristic[])) {
+          const p = c.properties;
+          s.onRaw(`  char ${c.uuid} ${[p.read && 'read', p.write && 'write', p.writeWithoutResponse && 'writeNR', p.notify && 'notify', p.indicate && 'indicate'].filter(Boolean).join(',')}`);
+          if (p.notify || p.indicate) {
+            c.addEventListener('characteristicvaluechanged', () => { if (c.value) s.onRaw(`${c.uuid.slice(4, 8)} ${hex(c.value)}`); });
+            await c.startNotifications().catch(() => {});
+          }
+        }
+      }
+      s.onRaw('Listening: step on the scale now.');
+      throw Object.assign(new Error(`${s.name} doesn't use the standard scale format. I'm recording what it sends: step on the scale, then open "Raw scale data" below and send it to Claude.`), { keepOpen: true });
+    }
     return s;
   }
   disconnect() { this.device?.gatt?.disconnect(); }

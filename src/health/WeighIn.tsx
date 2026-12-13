@@ -44,8 +44,7 @@ export function BodyPodSection() {
   const connect = async (showAll = false) => {
     setStatus(''); setRaw([]);
     try {
-      const s = await BodyScale.connect(() => { setScale(null); setStatus((x) => x || 'Scale disconnected.'); }, showAll);
-      s.onRaw = (line) => setRaw((r) => [...r.slice(-20), line]);
+      const s = await BodyScale.connect(() => { setScale(null); setStatus((x) => x || 'Scale disconnected.'); }, showAll, (line) => setRaw((r) => [...r.slice(-80), line]));
       s.onReading = (r, final) => {
         setLive(r);
         if (final && r.weightKg) {
@@ -56,6 +55,8 @@ export function BodyPodSection() {
       setScale(s); setStatus('Connected. Step on the scale barefoot and stand still until it finishes.');
     } catch (e) { if ((e as Error).name !== 'NotFoundError') setStatus((e as Error).message); }
   };
+  // Keep the raw log open when exploring an unknown scale.
+  useEffect(() => { if (raw.length && /standard scale format/.test(status)) document.querySelector<HTMLDetailsElement>('.raw-log')?.setAttribute('open', ''); }, [raw, status]);
 
   const latest = list[0];
   const series = (k: keyof WeighIn) => list.filter((w) => typeof w[k] === 'number').map((w) => [Date.parse(w.time), w[k] as number] as [number, number]).reverse();
@@ -78,7 +79,7 @@ export function BodyPodSection() {
             {FIELDS.map((f) => { const v = derive(live, height || undefined)[f.key] as number | undefined; return v === undefined ? null : <div key={String(f.key) + f.unit} className="metric"><span className="label">{f.label}</span><span className="value">{fmt(v, f.dp)} <small>{f.unit}</small></span></div>; })}
           </div>
         )}
-        {raw.length > 0 && <details><summary className="muted small">Raw scale data (for troubleshooting)</summary><pre className="cal-result">{raw.join('\n')}</pre></details>}
+        {raw.length > 0 && <details className="raw-log"><summary className="muted small">Raw scale data (for troubleshooting)</summary><pre className="cal-result">{raw.join('\n')}</pre></details>}
       </div>
       {selField && (
         <div className="panel">
