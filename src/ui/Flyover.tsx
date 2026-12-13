@@ -15,19 +15,22 @@ export type { MapLook } from './mapStyle';
 
 export type CameraMode = 'chase' | 'overhead';
 
-interface Live { distance: number; speedMs: number; at: number; cadence: number; mode: CameraMode; grade: number }
+interface Live { distance: number; speedMs: number; at: number; cadence: number; mode: CameraMode; grade: number; others: Other[] }
+
+/** Someone else on the same route (shown as a 3D rider or runner with a name tag). */
+export interface Other { id: string; kind: 'bike' | 'run'; distance: number; speedMs: number; label: string }
 
 /** 3D view that follows the rider along a real-world route, animated at the display's frame rate. */
-export function Flyover({ route, distance, gradePct, mode, cadence, speedMs, kind = 'bike' }: { route: Route; distance: number; gradePct: number; mode: CameraMode; cadence: number; speedMs: number; kind?: 'bike' | 'run' }) {
+export function Flyover({ route, distance, gradePct, mode, cadence, speedMs, kind = 'bike', others = [] }: { route: Route; distance: number; gradePct: number; mode: CameraMode; cadence: number; speedMs: number; kind?: 'bike' | 'run'; others?: Other[] }) {
   const el = useRef<HTMLDivElement>(null);
   const [look, setLook] = useState<MapLook>(() => (localStorage.getItem('mapLook') === 'satellite' ? 'satellite' : 'cartoon'));
   const toggleLook = () => setLook((l) => { const n = l === 'cartoon' ? 'satellite' : 'cartoon'; localStorage.setItem('mapLook', n); return n; });
-  const live = useRef<Live>({ distance, speedMs, at: 0, cadence, mode, grade: gradePct });
+  const live = useRef<Live>({ distance, speedMs, at: 0, cadence, mode, grade: gradePct, others });
 
   // Latest values from the ride loop (4 times a second); the animation loop fills in between.
   useEffect(() => {
-    live.current = { distance, speedMs, at: performance.now(), cadence, mode, grade: gradePct };
-  }, [distance, speedMs, cadence, mode, gradePct]);
+    live.current = { distance, speedMs, at: performance.now(), cadence, mode, grade: gradePct, others };
+  }, [distance, speedMs, cadence, mode, gradePct, others]);
 
   useEffect(() => {
     if (!el.current) return;
@@ -55,6 +58,32 @@ export function Flyover({ route, distance, gradePct, mode, cadence, speedMs, kin
 
     const groundAt = (lon: number, lat: number, d: number) => m.queryTerrainElevation([lon, lat]) ?? elevationAt(route, d);
 
+    // Other athletes: a 3D model and a name tag each, eased along the route like the main rider.
+    const extra = new Map<string, { layer: ReturnType<typeof createRiderLayer>; tag: maplibregl.Marker; shown: number; heading: number | null; phase: number }>();
+    const drawOthers = (dt: number, now: number) => {
+      const list = live.current.others;
+      for (const [id, x] of extra) if (!list.some((o) => o.id === id)) { if (m.getLayer(`other-${id}`)) m.removeLayer(`other-${id}`); x.tag.remove(); extra.delete(id); }
+      for (const o of list) {
+        let x = extra.get(o.id);
+        if (!x) {
+          const tagEl = document.createElement('div'); tagEl.className = `map-tag ${o.kind}`; tagEl.textContent = o.label;
+          x = { layer: createRiderLayer(o.kind, `other-${o.id}`), tag: new maplibregl.Marker({ element: tagEl, anchor: 'bottom', offset: [0, -40] }).setLngLat([0, 0]).addTo(m), shown: o.distance, heading: null, phase: 0 };
+          m.addLayer(x.layer);
+          extra.set(o.id, x);
+        }
+        const target = Math.min(route.lengthM, o.distance + o.speedMs * Math.min(0.5, (now - live.current.at) / 1000));
+        x.shown += (target - x.shown) * Math.min(1, dt * 6);
+        const p = positionAt(route, x.shown), b = positionAt(route, Math.max(0, x.shown - 8)), a = positionAt(route, Math.min(route.lengthM, x.shown + 20));
+        if (!p || !b || !a) continue;
+        const want = bearing(b, a);
+        x.heading = x.heading === null ? want : lerpAngle(x.heading, want, Math.min(1, dt * 2.5));
+        const cad = o.speedMs < 0.3 ? 0 : o.kind === 'bike' ? 85 : 70 + o.speedMs * 2;
+        x.layer.update({ lng: p.lon, lat: p.lat, headingDeg: x.heading, cadence: cad, speedMs: o.speedMs, elevation: groundAt(p.lon, p.lat, x.shown), scale: live.current.mode === 'chase' ? 1 : 10 });
+        x.tag.setLngLat([p.lon, p.lat]);
+        (x.tag.getElement() as HTMLElement).textContent = o.label;
+      }
+    };
+
     const frame = (now: number) => {
       raf = requestAnimationFrame(frame);
       if (!ready) return;
@@ -69,6 +98,7 @@ export function Flyover({ route, distance, gradePct, mode, cadence, speedMs, kin
       heading = heading === null ? want : lerpAngle(heading, want, Math.min(1, dt * 2.5));
       const ground = groundAt(here.lon, here.lat, shown);
 
+      drawOthers(dt, now);
       rider.update({ lng: here.lon, lat: here.lat, headingDeg: heading, cadence: L.cadence, speedMs: L.speedMs, elevation: ground, scale: L.mode === 'chase' ? 1 : 10 });
       (m.getSource('rider') as GeoJSONSource | undefined)?.setData({ type: 'Point', coordinates: [here.lon, here.lat] });
 

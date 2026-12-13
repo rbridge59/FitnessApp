@@ -149,7 +149,7 @@ function buildRunner() {
 
 export interface RiderState { lng: number; lat: number; headingDeg: number; cadence: number; speedMs: number; elevation: number; scale: number }
 
-export function createRiderLayer(kind: 'bike' | 'run' = 'bike'): CustomLayerInterface & { update(s: RiderState): void } {
+export function createRiderLayer(kind: 'bike' | 'run' = 'bike', id = 'rider-3d'): CustomLayerInterface & { update(s: RiderState): void } {
   let map: MlMap;
   let renderer: THREE.WebGLRenderer;
   const scene = new THREE.Scene(), camera = new THREE.Camera();
@@ -162,7 +162,7 @@ export function createRiderLayer(kind: 'bike' | 'run' = 'bike'): CustomLayerInte
   let crank = 0, wheelAngle = 0, last = performance.now();
 
   return {
-    id: 'rider-3d',
+    id,
     type: 'custom',
     renderingMode: '3d',
     onAdd(m, gl) {
