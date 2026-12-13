@@ -45,10 +45,12 @@ export function ControllersPanel({ gear, onShift, setError }: { gear: number; on
 
   const connect = async () => {
     setError('');
+    const addLog = (line: string) => setLog((l) => [`${new Date().toLocaleTimeString()} ${line}`, ...l].slice(0, 60));
     try {
-      const c = await ZwiftController.connect(() => setList((l) => l.filter((x) => x.c !== c)));
+      let c!: ZwiftController;
+      c = await ZwiftController.connect(() => { addLog(`${c?.name ?? 'Controller'} disconnected`); setList((l) => l.filter((x) => x.c !== c)); }, (line) => addLog(line));
       let prev: Signals = {};
-      c.onRaw = (hex) => setLog((l) => [`${new Date().toLocaleTimeString()} ${c.name}: ${hex}`, ...l].slice(0, 40));
+      c.onRaw = (hex) => addLog(`${c.name}: ${hex}`);
       c.onBattery = (pct) => setList((l) => l.map((x) => (x.c === c ? { ...x, battery: pct } : x)));
       c.onSignals = (sig) => {
         const kind = learningRef.current;
@@ -70,7 +72,12 @@ export function ControllersPanel({ gear, onShift, setError }: { gear: number; on
         prev = sig;
       };
       setList((l) => [...l, { c }]);
-    } catch (e) { if ((e as Error).name !== 'NotFoundError') setError((e as Error).message); }
+    } catch (e) {
+      // Only a cancelled device chooser is silent; every other failure is shown and logged.
+      const msg = (e as Error).message;
+      if ((e as Error).name === 'NotFoundError' && /cancel/i.test(msg)) return;
+      setError(`Controller: ${msg}`); addLog(`error: ${msg}`); setShowLog(true);
+    }
   };
 
   const learn = (kind: keyof Bindings) => {
@@ -92,12 +99,12 @@ export function ControllersPanel({ gear, onShift, setError }: { gear: number; on
       <div className="ctl-list">
         <button onClick={connect}>Connect Zwift controller</button>
         {list.map((x, i) => <span key={i} className="pill on">{x.c.name}{x.battery !== undefined ? ` · ${x.battery}%` : ''}</span>)}
+        <button className="secondary" onClick={() => setShowLog(!showLog)}>{showLog ? 'Hide' : 'Show'} raw data</button>
         {list.length > 0 && (
           <>
             <button className="secondary" onClick={() => learn('shiftUp')}>{learning === 'shiftUp' ? 'Press your harder-gear button…' : 'Set harder-gear button'}</button>
             <button className="secondary" onClick={() => learn('shiftDown')}>{learning === 'shiftDown' ? 'Press your easier-gear button…' : 'Set easier-gear button'}</button>
             <button className="secondary" onClick={resetLearned}>Reset buttons</button>
-            <button className="secondary" onClick={() => setShowLog(!showLog)}>{showLog ? 'Hide' : 'Show'} raw data</button>
           </>
         )}
       </div>

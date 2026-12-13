@@ -5,6 +5,8 @@
 // that can be learned, with defaults for the layouts that are publicly documented.
 
 export const ZAP_SERVICE = '00000001-19ca-4651-86e5-fa29dcdd09d1';
+/** Newer controllers (Zwift Ride, Click v2) advertise Zwift's 16-bit service 0xFC82 instead. */
+export const ZAP_SERVICE_V2 = '0000fc82-0000-1000-8000-00805f9b34fb';
 export const ZAP_ASYNC = '00000002-19ca-4651-86e5-fa29dcdd09d1';
 export const ZAP_SYNC_RX = '00000003-19ca-4651-86e5-fa29dcdd09d1';
 export const ZAP_SYNC_TX = '00000004-19ca-4651-86e5-fa29dcdd09d1';
@@ -105,30 +107,42 @@ export class ZwiftController {
   signals: Signals = {};
   get name() { return this.device?.name ?? 'Controller'; }
 
-  static async connect(onDisconnect: () => void): Promise<ZwiftController> {
+  static async connect(onDisconnect: () => void, log: (line: string) => void = () => {}): Promise<ZwiftController> {
     if (!navigator.bluetooth) throw new Error('This browser has no Web Bluetooth. Use Chrome or Edge on Windows or Mac.');
     const c = new ZwiftController();
+    c.onRaw = log;
     c.device = await navigator.bluetooth.requestDevice({
       filters: [{ namePrefix: 'Zwift' }, { manufacturerData: [{ companyIdentifier: ZWIFT_COMPANY_ID }] }],
-      optionalServices: [ZAP_SERVICE, 'battery_service'],
+      optionalServices: [ZAP_SERVICE, ZAP_SERVICE_V2, 'battery_service'],
     });
     c.device.addEventListener('gattserverdisconnected', onDisconnect);
-    const server = await c.device.gatt!.connect();
-    const svc = await server.getPrimaryService(ZAP_SERVICE);
-    const asyncCh = await svc.getCharacteristic(ZAP_ASYNC);
+    const step = async <T,>(what: string, fn: () => Promise<T>): Promise<T> => {
+      try { return await fn(); } catch (e) { throw new Error(`${c.name}: ${what} failed (${(e as Error).message})`); }
+    };
+    const server = await step('connecting', () => c.device!.gatt!.connect());
+    const svc = await step('finding the Zwift service', async () => {
+      for (const uuid of [ZAP_SERVICE, ZAP_SERVICE_V2]) {
+        try { return await server.getPrimaryService(uuid); } catch { /* try the next one */ }
+      }
+      const found = await server.getPrimaryServices().then((l) => l.map((x) => x.uuid).join(', ')).catch(() => 'none visible');
+      throw new Error(`no known service; device offers: ${found}`);
+    });
+    c.onRaw(`connected, service ${svc.uuid}`);
+    const asyncCh = await step('opening button notifications', () => svc.getCharacteristic(ZAP_ASYNC));
     asyncCh.addEventListener('characteristicvaluechanged', (e) => {
       const v = (e.target as BluetoothRemoteGATTCharacteristic).value;
       if (v) c.handle(new Uint8Array(v.buffer, v.byteOffset, v.byteLength));
     });
-    await asyncCh.startNotifications();
-    const tx = await svc.getCharacteristic(ZAP_SYNC_TX);
+    await step('starting button notifications', () => asyncCh.startNotifications());
+    const tx = await step('opening sync channel', () => svc.getCharacteristic(ZAP_SYNC_TX));
     tx.addEventListener('characteristicvaluechanged', (e) => {
       const v = (e.target as BluetoothRemoteGATTCharacteristic).value;
       if (v) c.onRaw(`sync ${toHex(new Uint8Array(v.buffer, v.byteOffset, v.byteLength))}`);
     });
-    await tx.startNotifications();
-    const rx = await svc.getCharacteristic(ZAP_SYNC_RX);
-    await rx.writeValueWithResponse(new Uint8Array(RIDE_ON) as BufferSource);
+    await step('starting sync channel', () => tx.startNotifications());
+    const rx = await step('opening handshake channel', () => svc.getCharacteristic(ZAP_SYNC_RX));
+    await step('sending handshake', () => rx.writeValueWithResponse(new Uint8Array(RIDE_ON) as BufferSource));
+    c.onRaw('handshake sent, press a button');
     try {
       const batt = await (await server.getPrimaryService('battery_service')).getCharacteristic('battery_level');
       c.onBattery((await batt.readValue()).getUint8(0));
