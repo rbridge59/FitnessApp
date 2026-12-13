@@ -6,16 +6,19 @@ export class SimulatedTrainer implements Trainer {
   onData: (d: BikeData) => void = () => {};
   targetPower = 180;
   lastGrade = 0;
+  /** Set while in ERG mode: the simulated rider then produces this power. */
+  ergWatts: number | null = null;
   private timer: ReturnType<typeof setInterval>;
 
   constructor() {
     this.timer = setInterval(() => {
-      const power = Math.max(0, Math.round(this.targetPower + (Math.random() - 0.5) * 12));
+      const power = Math.max(0, Math.round((this.ergWatts ?? this.targetPower) + (Math.random() - 0.5) * 12));
       this.onData({ power, cadence: power > 0 ? 85 + Math.round((Math.random() - 0.5) * 4) : 0 });
     }, 1000);
   }
 
-  async setResistance(r: { gradePct: number }) { this.lastGrade = r.gradePct; }
+  async setResistance(r: { gradePct: number }) { this.lastGrade = r.gradePct; this.ergWatts = null; }
+  async setTargetPower(watts: number) { this.ergWatts = watts; }
   disconnect() { clearInterval(this.timer); }
 }
 

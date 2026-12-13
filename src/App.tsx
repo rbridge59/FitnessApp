@@ -13,6 +13,11 @@ import { ControllersPanel } from './ui/ControllersPanel';
 import { GEAR_COUNT, NEUTRAL_GEAR, gearFactor, resistanceForGear } from './sim/gears';
 import { stravaUpload, type StravaStatus } from './strava';
 import { reportLive, saveWorkout, summarise } from './activity';
+import { BIKE_WORKOUTS, ftpFromRamp, targetAt, type TargetNow } from './sim/bikeWorkouts';
+import { ghostDistance, ghostGap, loadGhost, offerGhost, type Ghost } from './sim/ghosts';
+import { BadgesPanel, PACE_PARTNERS, PartnersPicker, RaceBoard, WorkoutHud, WorkoutPicker, type Racer } from './ui/TrainingPanels';
+import { api, type Profile } from './api';
+import { getAppKey } from './strava';
 import './index.css';
 
 type RideState = 'idle' | 'riding' | 'paused' | 'finished';
@@ -43,6 +48,49 @@ export default function App() {
   const [strava, setStrava] = useState<StravaStatus | null>(null);
   const [upload, setUpload] = useState<{ state: 'idle' | 'busy' | 'done' | 'error'; text?: string; url?: string | null }>({ state: 'idle' });
   const hasMap = route.points[0].lat !== undefined;
+
+  // Structured workouts, ERG and FTP.
+  const [workoutId, setWorkoutId] = useState(() => localStorage.getItem('bike.workout') ?? '');
+  const workout = BIKE_WORKOUTS.find((w) => w.id === workoutId);
+  const [erg, setErg] = useState(() => localStorage.getItem('bike.erg') !== '0');
+  const [ftp, setFtpState] = useState(() => +(localStorage.getItem('bike.ftp') ?? 0) || 200);
+  const [ftpHistory, setFtpHistory] = useState<number[]>(() => { try { return JSON.parse(localStorage.getItem('bike.ftpHistory') ?? '[]'); } catch { return []; } });
+  const [target, setTarget] = useState<TargetNow | null>(null);
+  const [rampResult, setRampResult] = useState<number | null>(null);
+  const [badgeRefresh, setBadgeRefresh] = useState(0);
+  const [note, setNote] = useState('');
+  const setFtp = (n: number) => { setFtpState(n); localStorage.setItem('bike.ftp', String(n)); };
+  useEffect(() => { localStorage.setItem('bike.workout', workoutId); localStorage.setItem('bike.erg', erg ? '1' : '0'); }, [workoutId, erg]);
+  // Take FTP from the profile on the server, if there is one.
+  useEffect(() => {
+    if (!getAppKey()) return;
+    api<{ profile: Profile & { ftpHistory?: number[] } }>('/api/profile').then(({ profile }) => {
+      if (profile.ftp) setFtp(profile.ftp);
+      if (profile.ftpHistory?.length) setFtpHistory(profile.ftpHistory);
+    }, () => {});
+  }, []);
+  const saveFtp = async (n: number) => {
+    setFtp(n);
+    const hist = [...ftpHistory, n].slice(-20);
+    setFtpHistory(hist); localStorage.setItem('bike.ftpHistory', JSON.stringify(hist));
+    setRampResult(null);
+    if (!getAppKey()) { setNote(`FTP set to ${n} W on this browser.`); return; }
+    try {
+      const { profile } = await api<{ profile: Profile }>('/api/profile');
+      await api('/api/profile', { method: 'PUT', body: { ...profile, ftp: n, ftpHistory: hist } });
+      setNote(`FTP set to ${n} W and saved to your profile.`);
+    } catch { setNote(`FTP set to ${n} W on this browser (couldn't reach the server).`); }
+  };
+
+  // Ghost and pace partners.
+  const [ghost, setGhost] = useState<Ghost | null>(null);
+  const [ghostOn, setGhostOn] = useState(true);
+  const [partners, setPartners] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem('bike.partners') ?? '[]'); } catch { return []; } });
+  useEffect(() => { localStorage.setItem('bike.partners', JSON.stringify(partners)); }, [partners]);
+  useEffect(() => { setGhost(loadGhost(route.name)); }, [route]);
+  const bots = useRef<Record<string, { d: number; v: number }>>({});
+  const [racers, setRacers] = useState<Racer[]>([]);
+  const rampLow = useRef(0);
 
   // Live values are kept in refs and copied to `view` a few times a second.
   const live = useRef<BikeData & { hr?: number }>({});
@@ -84,40 +132,82 @@ export default function App() {
       last = now;
       const r = ride.current;
       const power = live.current.power ?? 0;
-      const grade = gradeAt(route, r.distance);
+      // In a workout the route repeats as laps.
+      const lapD = (d: number) => (workout ? d % route.lengthM : d);
+      const grade = gradeAt(route, lapD(r.distance));
+      let tgt: TargetNow | null = null;
       if (state === 'riding') {
         if (trainer instanceof SimulatedTrainer && !hrm) live.current.hr = simulatedHeartRate(live.current.hr ?? 70, power);
         r.speed = stepSpeed(r.speed, power, grade, dt, rider);
         r.distance += r.speed * dt;
         r.elapsed += dt;
-        trainer?.setResistance(resistanceForGear(grade * (difficulty / 100), gearFactor(gear)));
+        if (workout) {
+          tgt = targetAt(workout, r.elapsed, ftp);
+          if (erg) trainer?.setTargetPower(tgt.watts);
+          else trainer?.setResistance(resistanceForGear(grade * (difficulty / 100), gearFactor(gear)));
+        } else trainer?.setResistance(resistanceForGear(grade * (difficulty / 100), gearFactor(gear)));
+        // Pace partners ride the same physics at a fixed W/kg.
+        for (const p of PACE_PARTNERS) {
+          if (!partners.includes(p.id)) continue;
+          const b = (bots.current[p.id] ??= { d: 0, v: 0 });
+          b.v = stepSpeed(b.v, p.wkg * rider.riderKg, gradeAt(route, lapD(b.d)), dt, rider);
+          b.d += b.v * dt;
+        }
         if (r.elapsed - r.lastSample >= 1) {
           r.lastSample = r.elapsed;
-          const pos = positionAt(route, r.distance);
+          const pos = positionAt(route, lapD(r.distance));
           r.samples.push({
             time: new Date(), power, cadence: live.current.cadence, heartRate: live.current.hr === undefined ? undefined : Math.round(live.current.hr),
-            speed: r.speed, distance: r.distance, altitude: elevationAt(route, r.distance), lat: pos?.lat, lon: pos?.lon,
+            speed: r.speed, distance: r.distance, altitude: elevationAt(route, lapD(r.distance)), lat: pos?.lat, lon: pos?.lon,
           });
         }
-        if (r.distance >= route.lengthM) { r.distance = route.lengthM; setState('finished'); trainer?.setResistance({ gradePct: 0 }); saveWorkout(summarise('bike', route.name, r.samples)); }
+        // Ramp test ends when you can't hold the step for 10 seconds.
+        if (workout?.ramp && tgt && r.elapsed > 180) {
+          rampLow.current = power < tgt.watts * 0.75 ? rampLow.current + dt : 0;
+          if (rampLow.current >= 10) finishWorkout();
+        }
+        if (workout && !workout.ramp && tgt?.done) finishWorkout();
+        if (!workout && r.distance >= route.lengthM) {
+          r.distance = route.lengthM; setState('finished'); trainer?.setResistance({ gradePct: 0 }); saveWorkout(summarise('bike', route.name, r.samples));
+          const pb = offerGhost(route.name, r.samples.map((x, i) => ({ elapsed: i + 1, distance: x.distance })), route.lengthM);
+          if (pb) { setGhost(loadGhost(route.name)); setNote(ghost ? 'New personal best! Your ghost has been updated.' : 'Route done. Next time you can race your ghost.'); }
+          setBadgeRefresh((n) => n + 1);
+        }
       }
+      setTarget(tgt);
+      const others: Racer[] = PACE_PARTNERS.filter((p) => partners.includes(p.id)).map((p) => ({ id: p.id, name: `${p.name} (${p.wkg} W/kg)`, distance: bots.current[p.id]?.d ?? 0, cls: 'bot' }));
+      if (ghost && ghostOn && !workout) others.push({ id: 'ghost', name: 'Your ghost', distance: ghostDistance(ghost, r.elapsed), cls: 'ghost' });
+      setRacers(others);
       reportLive({ kind: 'bike', state, name: route.name, elapsedS: r.elapsed, distanceM: r.distance, speedKmh: r.speed * 3.6, hr: live.current.hr === undefined ? undefined : Math.round(live.current.hr), power, cadence: Math.round(live.current.cadence ?? 0), gradePct: grade, gear });
       setView({
         power, cadence: Math.round(live.current.cadence ?? 0), hr: Math.round(live.current.hr ?? 0),
-        speed: r.speed * 3.6, distance: r.distance, elapsed: r.elapsed, grade, ele: elevationAt(route, r.distance),
+        speed: r.speed * 3.6, distance: r.distance, elapsed: r.elapsed, grade, ele: elevationAt(route, lapD(r.distance)),
       });
     }, DT * 1000);
     return () => clearInterval(id);
-  }, [state, route, rider, difficulty, trainer, hrm, gear]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state, route, rider, difficulty, trainer, hrm, gear, workout, erg, ftp, partners, ghost, ghostOn]);
+
+  function finishWorkout() {
+    const r = ride.current;
+    setState('finished');
+    trainer?.setResistance({ gradePct: 0 });
+    saveWorkout(summarise('bike', workout ? `${workout.name} (${route.name})` : route.name, r.samples));
+    if (workout?.ramp) {
+      const f = ftpFromRamp(r.samples.map((x) => x.power ?? 0));
+      setRampResult(f > 0 ? f : null);
+    } else setNote('Workout complete. Nice work.');
+    setBadgeRefresh((n) => n + 1);
+  }
 
   const start = () => {
     if (state === 'idle' || state === 'finished') setUpload({ state: 'idle' });
-    if (state === 'idle' || state === 'finished') ride.current = { distance: 0, speed: 0, elapsed: 0, samples: [], lastSample: 0 };
+    if (state === 'idle' || state === 'finished') { ride.current = { distance: 0, speed: 0, elapsed: 0, samples: [], lastSample: 0 }; bots.current = {}; rampLow.current = 0; setRampResult(null); setNote(''); }
     setState('riding');
   };
   // Keep a record of the ride when it is reset or the page is left.
   useEffect(() => () => saveWorkout(summarise('bike', route.name, ride.current.samples)), [route]);
-  const reset = () => { saveWorkout(summarise('bike', route.name, ride.current.samples)); reportLive({ kind: 'bike', state: 'idle', name: route.name, elapsedS: 0, distanceM: 0, speedKmh: 0 }, true); ride.current = { distance: 0, speed: 0, elapsed: 0, samples: [], lastSample: 0 }; setState('idle'); trainer?.setResistance({ gradePct: 0 }); };
+  const reset = () => { saveWorkout(summarise('bike', route.name, ride.current.samples)); reportLive({ kind: 'bike', state: 'idle', name: route.name, elapsedS: 0, distanceM: 0, speedKmh: 0 }, true); ride.current = { distance: 0, speed: 0, elapsed: 0, samples: [], lastSample: 0 }; bots.current = {}; setRacers([]); setTarget(null); setState('idle'); trainer?.setResistance({ gradePct: 0 }); };
 
   const buildFit = async () => {
     const { encodeActivity } = await import('./fit/exportFit'); // FIT SDK is large; load on demand
@@ -185,7 +275,7 @@ export default function App() {
 
       {hasMap ? (
         <section className="map-wrap">
-          <Flyover route={route} distance={view.distance} gradePct={view.grade} mode={camera} cadence={state === "riding" ? view.cadence : 0} speedMs={state === "riding" ? view.speed / 3.6 : 0} />
+          <Flyover route={route} distance={workout ? view.distance % route.lengthM : view.distance} gradePct={view.grade} mode={camera} cadence={state === "riding" ? view.cadence : 0} speedMs={state === "riding" ? view.speed / 3.6 : 0} />
           <div className="map-buttons">
             <button className={camera === 'chase' ? '' : 'secondary'} onClick={() => setCamera('chase')}>Chase</button>
             <button className={camera === 'overhead' ? '' : 'secondary'} onClick={() => setCamera('overhead')}>Overhead</button>
@@ -194,6 +284,17 @@ export default function App() {
       ) : (
         <p className="hint">Load a GPX route (from Strava, Komoot or Garmin Connect) below to ride it in 3D. Built-in routes show the elevation profile only.</p>
       )}
+
+      {workout && target && state !== 'idle' && <WorkoutHud w={workout} target={target} power={view.power} erg={erg} t={view.elapsed} ftp={ftp} />}
+      {rampResult !== null && (
+        <section className="panel ramp-result">
+          <strong>Your FTP: {rampResult} W</strong> ({(rampResult / rider.riderKg).toFixed(2)} W/kg). Was {ftp} W.
+          <button className="go" onClick={() => saveFtp(rampResult)}>Use this FTP</button>
+          <button className="secondary" onClick={() => setRampResult(null)}>Ignore</button>
+        </section>
+      )}
+      {note && <p className="note" onClick={() => setNote('')}>{note}</p>}
+      {state !== 'idle' && (racers.length > 0) && <RaceBoard me={view.distance} racers={racers} ghostGap={ghost && ghostOn && !workout ? ghostGap(ghost, view.elapsed, view.distance) : null} />}
 
       <section className="metrics">
         <Metric label="Power" value={Math.round(view.power)} unit="W" big />
@@ -205,19 +306,21 @@ export default function App() {
         <Metric label="Time" value={fmtTime(view.elapsed)} />
         <Metric label="Gradient" value={`${view.grade.toFixed(1)}%`} className={gradeClass} big />
         <Metric label="Gear" value={`${gear}/${GEAR_COUNT}`} />
+        {workout && <Metric label="Target" value={target?.watts ?? '--'} unit="W" />}
       </section>
 
       <section className="route">
         <div className="route-head">
           <strong>{route.name}</strong>
-          <span>{(route.lengthM / 1000).toFixed(1)} km · {Math.round(route.ascentM)} m climbing · {((view.distance / route.lengthM) * 100).toFixed(0)}% done · {Math.round(view.ele)} m</span>
+          <span>{(route.lengthM / 1000).toFixed(1)} km · {Math.round(route.ascentM)} m climbing · {workout ? `lap ${Math.floor(view.distance / route.lengthM) + 1}` : `${((view.distance / route.lengthM) * 100).toFixed(0)}% done`} · {Math.round(view.ele)} m · {Math.round(Math.max(0, route.lengthM - (workout ? view.distance % route.lengthM : view.distance)))} m to go</span>
         </div>
-        <ElevationProfile route={route} distance={view.distance} />
+        <ElevationProfile route={route} distance={workout ? view.distance % route.lengthM : view.distance} marks={racers.map((x) => ({ d: workout ? x.distance % route.lengthM : x.distance, cls: x.cls, label: x.name }))} />
       </section>
 
       <section className="controls">
         {state !== 'riding' && <button className="go" onClick={start} disabled={!trainer || state === 'finished'}>{state === 'paused' ? 'Resume' : 'Start ride'}</button>}
         {state === 'riding' && <button onClick={() => setState('paused')}>Pause</button>}
+        {workout && (state === 'riding' || state === 'paused') && <button onClick={finishWorkout}>{workout.ramp ? 'End test' : 'End workout'}</button>}
         {(state === 'paused' || state === 'finished') && <button onClick={saveFit}>Save .FIT</button>}
         {(state === 'paused' || state === 'finished') && strava?.connected && (
           <button className="strava-btn" onClick={uploadToStrava} disabled={upload.state === 'busy' || upload.state === 'done'}>Upload to Strava</button>
@@ -235,9 +338,14 @@ export default function App() {
         </section>
       )}
 
+      <WorkoutPicker value={workoutId} onChange={setWorkoutId} erg={erg} setErg={setErg} ftp={ftp} setFtp={setFtp} disabled={state === 'riding'} />
+      <PartnersPicker on={partners} setOn={setPartners} riderKg={rider.riderKg} hasGhost={!!ghost} ghostOn={ghostOn} setGhostOn={setGhostOn} ghostTime={ghost?.seconds} disabled={state === 'riding'} />
+
       <ControllersPanel gear={gear} onShift={shift} setError={setError} />
 
       <StravaPanel onStatus={setStrava} />
+
+      <BadgesPanel refresh={badgeRefresh} ftpHistory={ftpHistory} />
 
       <section className="panel settings" aria-disabled={state === 'riding'}>
         <label>Route {routeLoading && <em className="loading">{routeLoading}</em>}

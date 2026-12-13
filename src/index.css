@@ -256,3 +256,43 @@ a.button { display: inline-block; padding: 8px 16px; border-radius: 8px; text-de
 @media (max-width: 600px) { nav.modes { flex-wrap: wrap; } .app { padding: 10px; } }
 .food .detail-head .row { display: flex; gap: 10px; align-items: center; } .food .detail-head h3 { margin: 0; }
 .settings-page { max-width: 920px; }
+/* ---- Cycling training: workouts, ERG, ghost, pace partners, badges ---- */
+.wo-hud { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 10px; margin-top: 14px; background: #181b22; border-radius: 12px; padding: 12px 14px; }
+.wo-hud .label { font-size: 12px; text-transform: uppercase; color: #8b93a3; letter-spacing: .6px; }
+.wo-now { display: flex; flex-direction: column; gap: 2px; }
+.wo-target { font-size: 48px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.wo-target small { font-size: 16px; color: #8b93a3; font-weight: 400; }
+.wo-target.on { color: #6ee7a1; } .wo-target.low { color: #ffd166; } .wo-target.high { color: #ff8a8a; }
+.wo-time { display: flex; flex-direction: column; justify-content: center; }
+.wo-time .value { font-size: 30px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.wo-time .value.small { font-size: 16px; font-weight: 500; }
+.wo-chart { grid-column: 1 / -1; width: 100%; height: 70px; }
+.wo-chart .z1 { fill: #5b6475; } .wo-chart .z2 { fill: #3d8bfd; } .wo-chart .z3 { fill: #2fbf71; } .wo-chart .z4 { fill: #f2c94c; }
+.wo-chart .z5 { fill: #f2994a; } .wo-chart .z6, .wo-chart .z7 { fill: #eb5757; }
+.wo-pick, .partners { display: flex; flex-wrap: wrap; gap: 14px 24px; align-items: flex-start; }
+.wo-pick label, .partners label { display: flex; flex-direction: column; gap: 4px; font-size: 14px; max-width: 420px; }
+.wo-pick label.check, .partners label.check { flex-direction: row; align-items: center; gap: 6px; }
+.partners strong { width: 100%; }
+.muted { color: #8b93a3; } .small { font-size: 13px; }
+.ramp-result { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; border: 1px solid #1fa95b; }
+.note { background: #13281d; color: #8ff0b6; padding: 10px 14px; border-radius: 8px; cursor: pointer; }
+.race { margin-top: 12px; background: #181b22; border-radius: 12px; padding: 10px 14px; }
+.race ol { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 18px; }
+.race li { display: flex; align-items: center; gap: 6px; font-size: 14px; }
+.race li .gap { color: #8b93a3; font-variant-numeric: tabular-nums; }
+.race li .dot { width: 10px; height: 10px; border-radius: 50%; background: #9aa3b2; }
+.race li.me .dot { background: #ff6b6b; } .race li.ghost .dot { background: #c9b6ff; } .race li.bot .dot { background: #6ecbff; }
+.race li.me { font-weight: 650; }
+.ghost-gap { font-size: 18px; font-weight: 650; margin-bottom: 6px; }
+.ghost-gap.ahead { color: #6ee7a1; } .ghost-gap.behind { color: #ffd166; }
+.profile-other { stroke-width: 2; vector-effect: non-scaling-stroke; stroke-dasharray: 4 3; }
+.profile-other.ghost { stroke: #c9b6ff; } .profile-other.bot { stroke: #6ecbff; }
+.badges .lvl { display: flex; justify-content: space-between; align-items: baseline; }
+.badges .bar { height: 8px; background: #2a2f3a; border-radius: 4px; margin: 6px 0 10px; overflow: hidden; }
+.badges .bar i { display: block; height: 100%; background: #f2c94c; border-radius: 4px; }
+.badges ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; }
+.badges li { display: grid; grid-template-columns: 24px 1fr; gap: 0 6px; padding: 8px; border-radius: 8px; background: #20242d; opacity: .6; }
+.badges li.earned { opacity: 1; background: #2b2615; }
+.badges li .medal { grid-row: span 2; font-size: 20px; color: #f2c94c; }
+.badges li small { color: #8b93a3; }
+@media (max-width: 700px) { .wo-hud { grid-template-columns: 1fr 1fr; } .wo-now { grid-column: 1 / -1; } }

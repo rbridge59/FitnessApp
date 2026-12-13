@@ -39,6 +39,7 @@ export function parseIndoorBikeData(view: DataView): BikeData {
 export const OP_REQUEST_CONTROL = 0x00;
 export const OP_RESET = 0x01;
 export const OP_START = 0x07;
+export const OP_SET_TARGET_POWER = 0x05;
 export const OP_SET_SIMULATION = 0x11;
 export const OP_RESPONSE = 0x80;
 
@@ -63,11 +64,21 @@ export function encodeSimulation(p: SimParams): Uint8Array {
   return new Uint8Array(buf);
 }
 
+/** Encode "Set Target Power" (op 0x05), watts as sint16. */
+export function encodeTargetPower(watts: number): Uint8Array {
+  const v = new DataView(new ArrayBuffer(3));
+  v.setUint8(0, OP_SET_TARGET_POWER);
+  v.setInt16(1, Math.round(clamp(watts, 0, 2000)), true);
+  return new Uint8Array(v.buffer);
+}
+
 export interface Trainer {
   readonly name: string;
   onData: (d: BikeData) => void;
   /** Send road gradient (and optionally rolling/wind resistance, used for virtual gears). */
   setResistance(r: { gradePct: number; crr?: number; cw?: number }): Promise<void>;
+  /** ERG mode: hold this power whatever the cadence. */
+  setTargetPower(watts: number): Promise<void>;
   disconnect(): void;
 }
 
@@ -114,6 +125,13 @@ export class FtmsTrainer implements Trainer {
     if (key === this.lastKey) return; // avoid flooding the trainer (and moving the Climb needlessly)
     this.lastKey = key;
     await this.write(encodeSimulation(p));
+  }
+
+  async setTargetPower(watts: number) {
+    const key = `erg|${Math.round(watts)}`;
+    if (key === this.lastKey) return;
+    this.lastKey = key;
+    await this.write(encodeTargetPower(watts));
   }
 
   disconnect() { this.device?.gatt?.disconnect(); }
