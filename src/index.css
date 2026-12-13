@@ -136,3 +136,27 @@ label small { color: #8b93a3; }
 .live-panel .metrics { margin: 10px 0 0; }
 .workouts { margin-top: 12px; }
 .workouts th { text-align: left; font-weight: 500; color: #8b93a3; padding: 4px 6px; }
+/* ---- Game-show look for darts ---- */
+.darts-play.showtime { position: relative; padding: 14px; border-radius: 18px; background: radial-gradient(ellipse at 50% -10%, #3b2a7a 0%, #17123a 45%, #0a0820 100%); box-shadow: inset 0 0 80px rgba(0,0,0,.6); }
+.showtime .show-banner { grid-column: 1 / -1; display: flex; align-items: center; gap: 14px; padding: 8px 16px; border-radius: 14px; background: linear-gradient(180deg, #1d2a8c, #0c1450); border: 3px solid #f2c14e; position: relative; overflow: hidden; }
+.show-title { font-size: 38px; font-weight: 900; letter-spacing: 3px; font-style: italic; background: linear-gradient(180deg, #fff6c9 0%, #f2c14e 45%, #b8761b 100%); -webkit-background-clip: text; background-clip: text; color: transparent; filter: drop-shadow(0 3px 0 #5a2d00); }
+.show-sub { color: #cfd8ff; font-size: 14px; letter-spacing: 1px; text-transform: uppercase; }
+.bulbs { position: absolute; inset: 4px; border-radius: 10px; pointer-events: none; background-image: radial-gradient(circle, #ffe9a3 0 2.5px, transparent 3px); background-size: 18px 18px; -webkit-mask: linear-gradient(#000 0 0) top/100% 8px no-repeat, linear-gradient(#000 0 0) bottom/100% 8px no-repeat; mask: linear-gradient(#000 0 0) top/100% 8px no-repeat, linear-gradient(#000 0 0) bottom/100% 8px no-repeat; animation: chase 0.8s steps(2) infinite; }
+@keyframes chase { to { background-position: 9px 0; } }
+.showtime .player { background: linear-gradient(180deg, #232a6e, #141a4a); border: 2px solid #3a4499; }
+.showtime .player.active { border-color: #f2c14e; box-shadow: 0 0 18px rgba(242,193,78,.45); }
+.showtime .premain { background: linear-gradient(180deg, #fff6c9 0%, #f2c14e 50%, #c8841f 100%); -webkit-background-clip: text; background-clip: text; color: transparent; filter: drop-shadow(0 2px 0 #4a2500); font-style: italic; font-weight: 900; }
+.showtime .panel { background: rgba(10, 14, 50, .75); border: 1px solid #3a4499; }
+.showtime .chip { background: #0c1450; border: 1px solid #f2c14e; color: #ffe9a3; }
+.showtime .checkout { color: #7dffb0; text-shadow: 0 0 10px rgba(125,255,176,.5); }
+.mascot { transition: transform .2s; }
+.mascot.cheer { animation: bounce .4s ease-in-out infinite alternate; }
+@keyframes bounce { from { transform: translateY(0) rotate(-6deg); } to { transform: translateY(-8px) rotate(6deg); } }
+.fanfare { position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; align-items: center; justify-content: center; pointer-events: none; background: radial-gradient(circle, rgba(0,0,0,.25), rgba(0,0,0,.65)); animation: fanin 2.8s ease-out forwards; }
+.fan-big { font-size: min(22vw, 220px); font-weight: 900; font-style: italic; line-height: 1; letter-spacing: 4px; animation: zoom .5s cubic-bezier(.2, 1.6, .4, 1); }
+.fan-small { font-size: 34px; font-weight: 800; color: #fff; text-transform: uppercase; letter-spacing: 3px; margin-top: 8px; text-shadow: 0 3px 8px #000; }
+.fanfare.gold .fan-big { background: linear-gradient(180deg, #fff6c9, #f2c14e 50%, #b8761b); -webkit-background-clip: text; background-clip: text; color: transparent; filter: drop-shadow(0 6px 0 #5a2d00); }
+.fanfare.red .fan-big { color: #ff4d4d; text-shadow: 0 6px 0 #5a0000; }
+.fanfare.green .fan-big { color: #6dffa8; text-shadow: 0 6px 0 #00451f; }
+@keyframes zoom { from { transform: scale(.2); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+@keyframes fanin { 0% { opacity: 0; } 8% { opacity: 1; } 80% { opacity: 1; } 100% { opacity: 0; } }

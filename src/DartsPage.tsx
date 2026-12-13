@@ -18,7 +18,8 @@ type Tab = 'play' | 'cameras' | 'calibrate';
 type GameKind = 'x01-501' | 'x01-301' | 'x01-501-straight' | 'cricket' | 'atc';
 const GAME_NAMES: Record<GameKind, string> = { 'x01-501': '501 (double out)', 'x01-301': '301 (double out)', 'x01-501-straight': '501 (straight out)', cricket: 'Cricket', atc: 'Around the clock' };
 
-const say = (text: string) => { try { if (localStorage.getItem('darts.caller') !== '0') { speechSynthesis.cancel(); speechSynthesis.speak(new SpeechSynthesisUtterance(text)); } } catch { /* no speech */ } };
+import { announce as say, callTurn, fanfareFor, type Fanfare } from './darts/caller';
+import { Mascot } from './darts/Mascot';
 
 export function DartsPage() {
   const [tab, setTab] = useState<Tab>('play');
@@ -237,7 +238,11 @@ function PlayTab({ handler, auto, engine }: { handler: React.RefObject<(e: Engin
   const [history, setHistory] = useState<GameState[]>([]);
   const [shown, setShown] = useState<ShownDart[]>([]);
   const [caller, setCaller] = useState(() => localStorage.getItem('darts.caller') !== '0');
+  const [show, setShow] = useState(() => localStorage.getItem('darts.show') !== '0');
+  useEffect(() => { localStorage.setItem('darts.show', show ? '1' : '0'); }, [show]);
   const [note, setNote] = useState('');
+  const [fanfare, setFanfare] = useState<Fanfare>(null);
+  useEffect(() => { if (!fanfare) return; const t = setTimeout(() => setFanfare(null), 2800); return () => clearTimeout(t); }, [fanfare]);
 
   useEffect(() => { localStorage.setItem('darts.game', kind); localStorage.setItem('darts.players', names); localStorage.setItem('darts.caller', caller ? '1' : '0'); }, [kind, names, caller]);
 
@@ -248,7 +253,7 @@ function PlayTab({ handler, auto, engine }: { handler: React.RefObject<(e: Engin
       : newX01(players, { start: kind === 'x01-301' ? 301 : 501, doubleOut: kind !== 'x01-501-straight', doubleIn: false });
     setGame(g); setHistory([]); setShown([]); setNote('');
     engine.current?.resetReference();
-    say(`Game on. ${players[0].name} to throw`);
+    say(`Ladies and gentlemen, it's showtime! ${players[0].name} to throw first. Game on!`);
   };
 
   const apply = (hit: Hit, x: number, y: number) => {
@@ -258,10 +263,21 @@ function PlayTab({ handler, auto, engine }: { handler: React.RefObject<(e: Engin
       setHistory((h) => [...h, before]);
       setShown((s) => [...s, { x, y, hit, label: hit.label }]);
       const turnEnded = next.darts.length === 0 && next.turns.length > before.turns.length;
-      if (next.winner !== undefined) say(`Game shot! ${next.players[next.winner].name} wins`);
-      else if (turnEnded) {
+      if (next.winner !== undefined) {
+        const total = next.darts.length ? next.darts.reduce((a, d) => a + d.score, 0) : next.turns[next.turns.length - 1]?.darts.reduce((a, d) => a + d.score, 0) ?? 0;
+        setFanfare(fanfareFor(total, false, true, next.players[next.winner].name));
+        say(`Game shot, and the leg! Well thrown, ${next.players[next.winner].name}!`);
+      } else if (turnEnded) {
         const t = next.turns[next.turns.length - 1];
-        say(t.bust ? 'Bust' : `${t.darts.reduce((a, d) => a + d.score, 0)}`);
+        const total = t.darts.reduce((a, d) => a + d.score, 0);
+        setFanfare(fanfareFor(total, !!t.bust, false, ''));
+        say(callTurn(total, !!t.bust), { rate: total === 180 ? 0.8 : 0.92 });
+        const nx = next.players[next.current].name;
+        if (next.kind === 'x01') {
+          const rem = next.remaining[next.current];
+          const co = next.opts.doubleOut && rem <= 170 ? checkout(rem) : null;
+          say(co ? `${nx}, you require ${rem}.` : `${nx}, game on.`, { queue: true });
+        }
         setNote('Pull your darts out, then the next player throws.');
       }
       return next;
@@ -298,7 +314,8 @@ function PlayTab({ handler, auto, engine }: { handler: React.RefObject<(e: Engin
           ))}
           <button className="secondary" onClick={() => setNames(`${names},`)}>+ Add player</button>
         </div>
-        <label><input type="checkbox" checked={caller} onChange={(e) => setCaller(e.target.checked)} /> Score caller (voice)</label>
+        <label><input type="checkbox" checked={caller} onChange={(e) => setCaller(e.target.checked)} /> Announcer voice</label>
+        <label><input type="checkbox" checked={show} onChange={(e) => setShow(e.target.checked)} /> Game-show look</label>
         <button className="go" onClick={start}>Start game</button>
       </div>
       <p className="muted">{auto ? 'Cameras are calibrated: darts are scored automatically. You can also tap the board to enter or fix a dart.' : 'Cameras are not calibrated yet, so tap the board to score each dart. Set up the Cameras and Calibrate tabs for automatic scoring.'}</p>
@@ -311,7 +328,9 @@ function PlayTab({ handler, auto, engine }: { handler: React.RefObject<(e: Engin
   const turnTotal = game.darts.reduce((a, d) => a + d.score, 0);
 
   return (
-    <div className="darts-play">
+    <div className={`darts-play ${show ? 'showtime' : ''}`}>
+      {show && <div className="show-banner"><Mascot size={64} cheer={!!fanfare} /><div><div className="show-title">OCHE NIGHT</div><div className="show-sub">{game.kind === 'x01' ? `${game.opts.start} · ${game.opts.doubleOut ? 'double out' : 'straight out'}` : game.kind === 'cricket' ? 'Cricket' : 'Around the clock'}</div></div><div className="bulbs" /></div>}
+      {fanfare && <div className={`fanfare ${fanfare.tone}`}><div className="fan-big">{fanfare.big}</div>{fanfare.small && <div className="fan-small">{fanfare.small}</div>}</div>}
       <div>
         <div className="scoreboard">
           {game.players.map((p, i) => (
