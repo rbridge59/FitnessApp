@@ -288,7 +288,16 @@ function PlayTab({ handler, auto, engine }: { handler: React.RefObject<(e: Engin
     <div className="panel">
       <div className="adjust">
         <label>Game <select value={kind} onChange={(e) => setKind(e.target.value as GameKind)}>{(Object.keys(GAME_NAMES) as GameKind[]).map((k) => <option key={k} value={k}>{GAME_NAMES[k]}</option>)}</select></label>
-        <label>Players <input style={{ width: 260 }} value={names} onChange={(e) => setNames(e.target.value)} placeholder="Names, separated by commas" /></label>
+        <div className="players-edit">
+          <span>Players</span>
+          {names.split(',').map((n, i, all) => (
+            <span key={i} className="player-input">
+              <input value={n.trim()} placeholder={`Player ${i + 1}`} onChange={(e) => setNames(all.map((x, k) => (k === i ? e.target.value.replace(/,/g, ' ') : x.trim())).join(','))} />
+              {all.length > 1 && <button className="secondary" title="Remove" onClick={() => setNames(all.filter((_, k) => k !== i).join(','))}>✕</button>}
+            </span>
+          ))}
+          <button className="secondary" onClick={() => setNames(`${names},`)}>+ Add player</button>
+        </div>
         <label><input type="checkbox" checked={caller} onChange={(e) => setCaller(e.target.checked)} /> Score caller (voice)</label>
         <button className="go" onClick={start}>Start game</button>
       </div>
