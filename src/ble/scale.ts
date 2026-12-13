@@ -1,0 +1,101 @@
+// Bluetooth body-composition scales using the standard GATT services (Hume Body Pod and others):
+// Weight Scale 0x181D / Weight Measurement 0x2A9D, Body Composition 0x181B / Measurement 0x2A9C.
+export const WEIGHT_SCALE = 0x181d, BODY_COMPOSITION = 0x181b;
+const WEIGHT_MEASUREMENT = 0x2a9d, BODY_COMPOSITION_MEASUREMENT = 0x2a9c;
+
+export interface BodyReading {
+  weightKg?: number; bmi?: number; heightM?: number;
+  fatPct?: number; bmrKcal?: number; musclePct?: number; muscleKg?: number; fatFreeKg?: number;
+  softLeanKg?: number; waterKg?: number; impedanceOhm?: number; time?: string; userId?: number;
+}
+
+const LB = 0.45359237;
+function timeAt(v: DataView, o: number) {
+  const y = v.getUint16(o, true);
+  if (!y) return undefined;
+  return new Date(y, v.getUint8(o + 2) - 1, v.getUint8(o + 3), v.getUint8(o + 4), v.getUint8(o + 5), v.getUint8(o + 6)).toISOString();
+}
+
+/** Parse a Weight Measurement (0x2A9D) indication. */
+export function parseWeight(v: DataView): BodyReading {
+  const f = v.getUint8(0), imperial = !!(f & 1);
+  let o = 1;
+  const raw = v.getUint16(o, true); o += 2;
+  const r: BodyReading = {};
+  if (raw !== 0xffff) r.weightKg = imperial ? raw * 0.01 * LB : raw * 0.005;
+  if (f & 2) { r.time = timeAt(v, o); o += 7; }
+  if (f & 4) { r.userId = v.getUint8(o); o += 1; }
+  if (f & 8) { r.bmi = v.getUint16(o, true) / 10; const h = v.getUint16(o + 2, true); r.heightM = imperial ? h * 0.1 * 0.0254 : h / 1000; o += 4; }
+  return r;
+}
+
+/** Parse a Body Composition Measurement (0x2A9C) indication. May be one of several packets. */
+export function parseBodyComposition(v: DataView): BodyReading & { more: boolean } {
+  const f = v.getUint16(0, true), imperial = !!(f & 1);
+  const mass = (raw: number) => (imperial ? raw * 0.01 * LB : raw * 0.005);
+  let o = 2;
+  const r: BodyReading & { more: boolean } = { more: !!(f & 0x1000) };
+  const fat = v.getUint16(o, true); o += 2;
+  if (fat !== 0xffff) r.fatPct = fat / 10;
+  if (f & 0x0002) { r.time = timeAt(v, o); o += 7; }
+  if (f & 0x0004) { r.userId = v.getUint8(o); o += 1; }
+  if (f & 0x0008) { r.bmrKcal = Math.round(v.getUint16(o, true) / 4.184); o += 2; } // spec unit is kJ
+  if (f & 0x0010) { r.musclePct = v.getUint16(o, true) / 10; o += 2; }
+  if (f & 0x0020) { r.muscleKg = mass(v.getUint16(o, true)); o += 2; }
+  if (f & 0x0040) { r.fatFreeKg = mass(v.getUint16(o, true)); o += 2; }
+  if (f & 0x0080) { r.softLeanKg = mass(v.getUint16(o, true)); o += 2; }
+  if (f & 0x0100) { r.waterKg = mass(v.getUint16(o, true)); o += 2; }
+  if (f & 0x0200) { r.impedanceOhm = v.getUint16(o, true) / 10; o += 2; }
+  if (f & 0x0400) { r.weightKg = mass(v.getUint16(o, true)); o += 2; }
+  if (f & 0x0800) { const h = v.getUint16(o, true); r.heightM = imperial ? h * 0.1 * 0.0254 : h / 1000; o += 2; }
+  return r;
+}
+
+/** Fill in figures that follow from the measured ones. */
+export function derive(r: BodyReading, heightCm?: number): BodyReading & { fatKg?: number; waterPct?: number } {
+  const out: BodyReading & { fatKg?: number; waterPct?: number } = { ...r };
+  const h = r.heightM ?? (heightCm ? heightCm / 100 : undefined);
+  if (r.weightKg && h && !r.bmi) out.bmi = Math.round((r.weightKg / (h * h)) * 10) / 10;
+  if (r.weightKg && r.fatPct !== undefined) out.fatKg = Math.round(r.weightKg * r.fatPct) / 100;
+  if (r.weightKg && r.waterKg) out.waterPct = Math.round((r.waterKg / r.weightKg) * 1000) / 10;
+  return out;
+}
+
+export class BodyScale {
+  private device?: BluetoothDevice;
+  onReading: (r: BodyReading, final: boolean) => void = () => {};
+  onRaw: (s: string) => void = () => {};
+  get name() { return this.device?.name ?? 'Scale'; }
+
+  static async connect(onDisconnect: () => void): Promise<BodyScale> {
+    if (!navigator.bluetooth) throw new Error('This browser has no Web Bluetooth. Use Chrome or Edge on a PC or Mac (or the Bluefy app on iPhone).');
+    const s = new BodyScale();
+    s.device = await navigator.bluetooth.requestDevice({ filters: [{ services: [BODY_COMPOSITION] }, { services: [WEIGHT_SCALE] }, { namePrefix: 'Hume' }], optionalServices: [BODY_COMPOSITION, WEIGHT_SCALE] });
+    s.device.addEventListener('gattserverdisconnected', onDisconnect);
+    const server = await s.device.gatt!.connect();
+    let acc: BodyReading = {};
+    const hex = (v: DataView) => [...new Uint8Array(v.buffer, v.byteOffset, v.byteLength)].map((b) => b.toString(16).padStart(2, '0')).join(' ');
+    let any = false;
+    try {
+      const ws = await server.getPrimaryService(WEIGHT_SCALE);
+      const c = await ws.getCharacteristic(WEIGHT_MEASUREMENT);
+      c.addEventListener('characteristicvaluechanged', () => { if (!c.value) return; s.onRaw(`weight ${hex(c.value)}`); acc = { ...acc, ...parseWeight(c.value) }; s.onReading(acc, false); });
+      await c.startNotifications(); any = true;
+    } catch { /* not offered */ }
+    try {
+      const bs = await server.getPrimaryService(BODY_COMPOSITION);
+      const c = await bs.getCharacteristic(BODY_COMPOSITION_MEASUREMENT);
+      c.addEventListener('characteristicvaluechanged', () => {
+        if (!c.value) return;
+        s.onRaw(`body ${hex(c.value)}`);
+        const { more, ...p } = parseBodyComposition(c.value);
+        acc = { ...acc, ...p };
+        s.onReading(acc, !more);
+      });
+      await c.startNotifications(); any = true;
+    } catch { /* not offered */ }
+    if (!any) throw new Error(`${s.name} connected but doesn't offer the standard scale services.`);
+    return s;
+  }
+  disconnect() { this.device?.gatt?.disconnect(); }
+}

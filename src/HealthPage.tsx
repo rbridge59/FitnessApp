@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { dailyLast, formatValue, healthHistory, healthStates, isNum, METRICS, resolveMetrics, type Metric, type Sensor, type Series } from './health/api';
 import { LineChart, Sparkline } from './health/Chart';
 import { getAppKey, setAppKey } from './strava';
+import { BodyPodSection } from './health/WeighIn';
 import { fetchLive, fetchWorkouts, type LiveSnapshot, type WorkoutSummary } from './activity';
 
 const hms = (s: number) => { const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = Math.floor(s % 60); return `${h ? `${h}:` : ''}${String(m).padStart(h ? 2 : 1, '0')}:${String(x).padStart(2, '0')}`; };
@@ -181,6 +182,8 @@ export function HealthPage() {
           </section>
         );
       })}
+
+      <BodyPodSection />
 
       <Workouts />
 

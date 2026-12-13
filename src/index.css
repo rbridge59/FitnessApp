@@ -109,7 +109,7 @@ label small { color: #8b93a3; }
 .chips { display: flex; gap: 6px; align-items: center; }
 .chip { background: #232733; border-radius: 8px; padding: 6px 12px; min-width: 52px; text-align: center; font-weight: 600; }
 .checkout { color: #6ee7a0; font-size: 18px; font-weight: 600; }
-.adjust label { display: inline-flex; align-items: center; gap: 6px; }
+.adjust label { display: inline-flex; flex-direction: row; align-items: center; gap: 6px; }
 .players-edit { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .player-input { display: inline-flex; gap: 2px; }
 .player-input input { width: 120px; }

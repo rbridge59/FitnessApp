@@ -18,6 +18,8 @@ const TOKENS = `${DATA_DIR}/strava.json`;
 const pendingStates = new Map(); // OAuth state -> expiry time
 const WORKOUTS = `${DATA_DIR}/workouts.json`;
 let live = null; // latest live snapshot from a ride or run
+const BODY = `${DATA_DIR}/body.json`;
+const loadJson = async (f) => { try { return JSON.parse(await readFile(f, 'utf8')); } catch { return []; } };
 const loadWorkouts = async () => { try { return JSON.parse(await readFile(WORKOUTS, 'utf8')); } catch { return []; } };
 
 const loadTokens = async () => { try { return JSON.parse(await readFile(TOKENS, 'utf8')); } catch { return null; } };
@@ -77,6 +79,26 @@ const server = http.createServer(async (req, res) => {
         return send(res, 200, { workouts: list.slice(0, 100) });
       }
       return send(res, 404, { error: 'Not found' });
+    }
+
+    // Weigh-ins read straight from a Bluetooth body-composition scale (private).
+    if (url.pathname === '/api/body') {
+      if (!keyOk(key)) return send(res, 401, { error: 'Wrong or missing app key' });
+      const list = await loadJson(BODY);
+      if (req.method === 'POST') {
+        const w = JSON.parse((await readBody(req, 8192)).toString());
+        if (!w?.time || typeof w.weightKg !== 'number') return send(res, 400, { error: 'Bad weigh-in' });
+        const next = [w, ...list.filter((x) => x.time !== w.time)].slice(0, 5000);
+        await mkdir(DATA_DIR, { recursive: true });
+        await writeFile(BODY, JSON.stringify(next));
+        return send(res, 200, { ok: true });
+      }
+      if (req.method === 'DELETE') {
+        const t = url.searchParams.get('time');
+        await writeFile(BODY, JSON.stringify(list.filter((x) => x.time !== t)));
+        return send(res, 200, { ok: true });
+      }
+      return send(res, 200, { weighIns: list });
     }
 
     // Health data from Home Assistant (private: needs the app key).
