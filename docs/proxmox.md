@@ -9,7 +9,7 @@ Result: the app at `https://fitness.russellbridge.co.uk`, served from your Proxm
 4. Start it and open its **Console**, logged in as root.
 
 ## 2. Get the code onto it
-The repo is private, so create a read-only token: GitHub → Settings → Developer settings → **Fine-grained tokens** → Generate, repository access: only `FitnessApp`, permissions: Contents **Read-only**. Then in the console:
+If the repo is private, create a read-only token: GitHub → Settings → Developer settings → **Fine-grained tokens** → Generate, repository access: only `FitnessApp`, permissions: Contents **Read-only**. Then in the console:
 
 ```bash
 apt-get update && apt-get install -y git curl
