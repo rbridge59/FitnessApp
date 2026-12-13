@@ -1,6 +1,7 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import * as maplibregl from 'maplibre-gl';
-import type { GeoJSONSource, StyleSpecification } from 'maplibre-gl';
+import type { GeoJSONSource } from 'maplibre-gl';
+import { styleFor, type MapLook } from './mapStyle';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import { elevationAt, positionAt, type Route } from '../sim/route';
@@ -10,45 +11,7 @@ import { createRiderLayer } from './riderLayer';
 // The bundler moves files around, so tell MapLibre where its background worker ended up.
 maplibregl.setWorkerUrl(workerUrl);
 
-// Keyless sources: Esri World Imagery (satellite), AWS open terrain tiles (elevation) and
-// OpenFreeMap vector tiles for OpenStreetMap building footprints and heights.
-const STYLE: StyleSpecification = {
-  version: 8,
-  sources: {
-    satellite: {
-      type: 'raster',
-      tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'],
-      tileSize: 256, maxzoom: 19,
-      attribution: 'Imagery © Esri, Maxar, Earthstar Geographics',
-    },
-    terrain: {
-      type: 'raster-dem',
-      tiles: ['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'],
-      tileSize: 256, maxzoom: 15, encoding: 'terrarium',
-      attribution: 'Terrain: Mapzen, AWS Open Data',
-    },
-    osm: {
-      type: 'vector',
-      url: 'https://tiles.openfreemap.org/planet',
-      attribution: '© OpenStreetMap contributors, OpenFreeMap',
-    },
-  },
-  layers: [
-    { id: 'satellite', type: 'raster', source: 'satellite', paint: { 'raster-saturation': -0.1, 'raster-contrast': 0.05 } },
-    {
-      id: 'buildings', type: 'fill-extrusion', source: 'osm', 'source-layer': 'building', minzoom: 14,
-      paint: {
-        'fill-extrusion-color': ['interpolate', ['linear'], ['coalesce', ['get', 'render_height'], 8], 0, '#d8d2c8', 40, '#c9cdd4', 150, '#aeb8c6'],
-        'fill-extrusion-height': ['coalesce', ['get', 'render_height'], 8],
-        'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], 0],
-        'fill-extrusion-opacity': 0.92,
-        'fill-extrusion-vertical-gradient': true,
-      },
-    },
-  ],
-  sky: { 'sky-color': '#79a8dd', 'horizon-color': '#dfe9f3', 'fog-color': '#e3ebf2', 'sky-horizon-blend': 0.5, 'horizon-fog-blend': 0.7, 'fog-ground-blend': 0.85, 'atmosphere-blend': 0.6 },
-  light: { anchor: 'map', position: [1.3, 210, 40], intensity: 0.35 },
-};
+export type { MapLook } from './mapStyle';
 
 export type CameraMode = 'chase' | 'overhead';
 
@@ -57,6 +20,8 @@ interface Live { distance: number; speedMs: number; at: number; cadence: number;
 /** 3D view that follows the rider along a real-world route, animated at the display's frame rate. */
 export function Flyover({ route, distance, gradePct, mode, cadence, speedMs, kind = 'bike' }: { route: Route; distance: number; gradePct: number; mode: CameraMode; cadence: number; speedMs: number; kind?: 'bike' | 'run' }) {
   const el = useRef<HTMLDivElement>(null);
+  const [look, setLook] = useState<MapLook>(() => (localStorage.getItem('mapLook') === 'satellite' ? 'satellite' : 'cartoon'));
+  const toggleLook = () => setLook((l) => { const n = l === 'cartoon' ? 'satellite' : 'cartoon'; localStorage.setItem('mapLook', n); return n; });
   const live = useRef<Live>({ distance, speedMs, at: 0, cadence, mode, grade: gradePct });
 
   // Latest values from the ride loop (4 times a second); the animation loop fills in between.
@@ -69,7 +34,7 @@ export function Flyover({ route, distance, gradePct, mode, cadence, speedMs, kin
     const coords = route.points.filter((p) => p.lat !== undefined).map((p) => [p.lon!, p.lat!]);
     const start = positionAt(route, 0)!;
     const m = new maplibregl.Map({
-      container: el.current, style: STYLE, center: [start.lon, start.lat], zoom: 18, pitch: 75,
+      container: el.current, style: styleFor(look), center: [start.lon, start.lat], zoom: 18, pitch: 75,
       maxPitch: 85, maxZoom: 22, attributionControl: { compact: true }, interactive: false,
     });
     const rider = createRiderLayer(kind);
@@ -123,7 +88,12 @@ export function Flyover({ route, distance, gradePct, mode, cadence, speedMs, kin
     };
     raf = requestAnimationFrame(frame);
     return () => { cancelAnimationFrame(raf); m.remove(); };
-  }, [route, kind]);
+  }, [route, kind, look]);
 
-  return <div ref={el} className="flyover" />;
+  return (
+    <>
+      <div ref={el} className="flyover" />
+      <button className="look-toggle secondary" onClick={toggleLook}>{look === 'cartoon' ? 'Satellite view' : 'Cartoon view'}</button>
+    </>
+  );
 }

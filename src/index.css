@@ -80,3 +80,4 @@ label small { color: #8b93a3; }
 .tile-title { font-size: 20px; font-weight: 650; display: flex; gap: 8px; align-items: center; }
 .tile-title em { font-size: 11px; font-style: normal; background: #2a2f3a; padding: 2px 8px; border-radius: 999px; color: #a9b1c1; font-weight: 500; }
 .tile-text { font-size: 14px; color: #a9b1c1; }
+.look-toggle { position: absolute; top: 10px; right: 10px; padding: 6px 10px; font-size: 13px; }
