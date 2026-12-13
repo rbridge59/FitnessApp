@@ -6,6 +6,7 @@ import { BUILT_IN_ROUTES, elevationAt, gradeAt, parseGpx, positionAt, type Route
 import { DEFAULT_RIDER, stepSpeed, type RiderSetup } from './sim/physics';
 import type { Sample } from './fit/exportFit';
 import { ElevationProfile } from './ui/ElevationProfile';
+import { Flyover, type CameraMode } from './ui/Flyover';
 import './index.css';
 
 type RideState = 'idle' | 'riding' | 'paused' | 'finished';
@@ -28,6 +29,8 @@ export default function App() {
   const [difficulty, setDifficulty] = useState(100);
   const [simPower, setSimPower] = useState(180);
   const [state, setState] = useState<RideState>('idle');
+  const [camera, setCamera] = useState<CameraMode>('chase');
+  const hasMap = route.points[0].lat !== undefined;
 
   // Live values are kept in refs and copied to `view` a few times a second.
   const live = useRef<BikeData & { hr?: number }>({});
@@ -61,15 +64,20 @@ export default function App() {
   // Simulation loop: 4 Hz physics, 1 Hz recording, grade sent to the trainer (and Climb).
   useEffect(() => {
     const DT = 0.25;
+    let last = performance.now();
     const id = setInterval(() => {
+      // Use real elapsed time so the ride stays accurate even if the browser delays the timer.
+      const now = performance.now();
+      const dt = Math.min(2, (now - last) / 1000);
+      last = now;
       const r = ride.current;
       const power = live.current.power ?? 0;
       const grade = gradeAt(route, r.distance);
       if (state === 'riding') {
         if (trainer instanceof SimulatedTrainer && !hrm) live.current.hr = simulatedHeartRate(live.current.hr ?? 70, power);
-        r.speed = stepSpeed(r.speed, power, grade, DT, rider);
-        r.distance += r.speed * DT;
-        r.elapsed += DT;
+        r.speed = stepSpeed(r.speed, power, grade, dt, rider);
+        r.distance += r.speed * dt;
+        r.elapsed += dt;
         trainer?.setGrade(grade * (difficulty / 100));
         if (r.elapsed - r.lastSample >= 1) {
           r.lastSample = r.elapsed;
@@ -134,6 +142,18 @@ export default function App() {
       </header>
       {!navigator.bluetooth && <p className="warn">Bluetooth isn't available in this browser. Open this page in Chrome or Edge on Windows or Mac. The simulator still works.</p>}
       {error && <p className="warn" onClick={() => setError('')}>{error}</p>}
+
+      {hasMap ? (
+        <section className="map-wrap">
+          <Flyover route={route} distance={view.distance} gradePct={view.grade} mode={camera} />
+          <div className="map-buttons">
+            <button className={camera === 'chase' ? '' : 'secondary'} onClick={() => setCamera('chase')}>Chase</button>
+            <button className={camera === 'overhead' ? '' : 'secondary'} onClick={() => setCamera('overhead')}>Overhead</button>
+          </div>
+        </section>
+      ) : (
+        <p className="hint">Load a GPX route (from Strava, Komoot or Garmin Connect) below to ride it in 3D. Built-in routes show the elevation profile only.</p>
+      )}
 
       <section className="metrics">
         <Metric label="Power" value={Math.round(view.power)} unit="W" big />

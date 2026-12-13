@@ -87,3 +87,15 @@ describe('FIT export', () => {
     expect(messages.sessionMesgs?.[0].sport).toBe('cycling');
   });
 });
+
+import { bearing, lerpAngle } from '../sim/bearing';
+describe('camera heading', () => {
+  it('computes compass bearings', () => {
+    expect(bearing({ lat: 51, lon: 0 }, { lat: 51.01, lon: 0 })).toBeCloseTo(0, 0);
+    expect(bearing({ lat: 51, lon: 0 }, { lat: 51, lon: 0.01 })).toBeCloseTo(90, 0);
+  });
+  it('turns the short way round', () => {
+    expect(lerpAngle(350, 10, 0.5)).toBeCloseTo(0, 5);
+    expect(lerpAngle(10, 350, 0.5)).toBeCloseTo(0, 5);
+  });
+});
