@@ -1,0 +1,28 @@
+# Fitness app: indoor ride (milestone 1)
+
+A browser app for indoor riding on a Wahoo KICKR with a KICKR CLIMB. It reads power, cadence and speed over Bluetooth (FTMS), simulates your speed on a route from your power and weight, and sends the road gradient to the trainer, which tilts the Climb.
+
+## What works
+- Connect a KICKR (or any FTMS smart trainer) and a Bluetooth heart-rate strap or Garmin watch in broadcast mode
+- Four original built-in routes, or load any `.gpx` file (Strava, Komoot, Garmin Connect routes)
+- Live power, W/kg, cadence, heart rate, speed, distance, time and gradient, with an elevation profile
+- Trainer difficulty slider (scales the gradient sent to the trainer and Climb)
+- Save the ride as a `.FIT` file to upload to Garmin Connect or Strava
+- Simulator mode to try everything without the bike
+
+## Run it
+1. Install [Node.js](https://nodejs.org) 20 or newer.
+2. In this folder: `npm install` then `npm run dev`.
+3. Open http://localhost:5173 in **Chrome or Edge** on Windows or Mac (Safari and Firefox have no Web Bluetooth).
+
+Before connecting: close Zwift, the Wahoo app and any other app using the trainer, since a trainer accepts only one controlling app. Pair the Climb to the KICKR in the Wahoo app first; the KICKR then passes gradient to it. To use a Garmin watch for heart rate, turn on "Broadcast Heart Rate" on the watch.
+
+## Develop
+- `npm test` runs unit tests (FTMS parsing, physics, routes, FIT export)
+- `npm run build` type-checks and builds to `dist/`
+
+## Layout
+- `src/ble/` Bluetooth: FTMS trainer, heart rate
+- `src/sim/` physics model, routes and GPX import, simulated trainer
+- `src/fit/` FIT activity export (Garmin FIT SDK)
+- `src/ui/` components
