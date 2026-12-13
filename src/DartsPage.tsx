@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { CamFeed, listCameras } from './darts/cameras';
+import { CamFeed, cameraNames, listCameras } from './darts/cameras';
 import { DartEngine, type EngineEvent } from './darts/engine';
 import { calibrateCamera, intersect, ray, type CamParams } from './darts/camModel';
 import type { CamSetup } from './darts/detect';
@@ -46,7 +46,9 @@ export function DartsPage() {
     (async () => {
       try {
         setDevices(await listCameras());
-        const fs = await Promise.all(ids.map(async (id) => { if (!id) return null; const f = new CamFeed(id); try { await f.start(); return f; } catch { return null; } }));
+        // Start cameras one at a time: starting them together can overload the USB bus.
+        const fs: (CamFeed | null)[] = [];
+        for (const [i, id] of ids.entries()) { if (!id) { fs.push(null); continue; } const f = new CamFeed(id); try { await f.start(); fs.push(f); } catch (e) { fs.push(null); setError(`Camera ${i + 1} ${(e as Error).message}`); } }
         if (stop) fs.forEach((f) => f?.stop()); else setFeeds(fs);
       } catch (e) { setError((e as Error).message); }
     })();
@@ -59,7 +61,7 @@ export function DartsPage() {
     let f: CamFeed | null = null;
     if (deviceId) {
       f = new CamFeed(deviceId);
-      try { await f.start(); } catch (e) { setError(`Camera ${slot + 1}: ${(e as Error).message}`); f = null; }
+      try { await f.start(); } catch (e) { setError(`Camera ${slot + 1} ${(e as Error).message}`); f = null; }
     }
     setFeeds((fs) => fs.map((x, i) => (i === slot ? f : x)));
     setSaved((s) => s.map((x, i) => (i === slot ? (deviceId ? { deviceId, setup: x?.setup ?? DEFAULT_SETUP } : null) : x)));
@@ -117,7 +119,7 @@ function CamerasTab({ devices, feeds, saved, onFind, onPick, onSetup, engine }: 
           <div key={i} className="cam-cell">
             <select value={saved[i]?.deviceId ?? ''} onChange={(e) => onPick(i, e.target.value)}>
               <option value="">Camera {i + 1}: none</option>
-              {devices.map((d, k) => <option key={d.deviceId} value={d.deviceId}>{d.label || `Camera ${k + 1}`}</option>)}
+              {devices.map((d, k) => <option key={d.deviceId} value={d.deviceId} disabled={saved.some((x, j) => j !== i && x?.deviceId === d.deviceId)}>{cameraNames(devices)[k]}</option>)}
             </select>
             {feeds[i] && saved[i] ? <Preview feed={feeds[i]!} setup={saved[i]!.setup} slot={i} engine={engine} onSetup={(p) => onSetup(i, p)} /> : <div className="cam-empty">No camera</div>}
             {saved[i] && (
