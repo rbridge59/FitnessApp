@@ -18,6 +18,17 @@ function LivePanel() {
     return () => { stop = true; clearInterval(id); };
   }, []);
   if (!live) return null;
+  if (live.kind === 'strength') return (
+    <div className="panel live-panel">
+      <div className="live-head"><span className="live-dot" />{live.state === 'paused' ? 'Paused' : 'Live'}: Trainer · {live.name}</div>
+      <div className="metrics">
+        <div className="metric"><span className="label">Time</span><span className="value">{hms(live.elapsedS)}</span></div>
+        <div className="metric"><span className="label">Exercise</span><span className="value">{live.exercise ?? '–'}</span></div>
+        <div className="metric"><span className="label">Reps</span><span className="value">{live.reps ?? 0}{live.target ? <small> / {live.target}</small> : null}</span></div>
+        <div className="metric"><span className="label">Form</span><span className="value">{live.formPct ?? '–'} <small>%</small></span></div>
+      </div>
+    </div>
+  );
   const bike = live.kind === 'bike';
   const tiles: [string, string, string][] = [
     ['Time', hms(live.elapsedS), ''],
@@ -53,10 +64,10 @@ function Workouts() {
       <table className="steps workouts"><thead><tr><th></th><th>When</th><th>Workout</th><th>Time</th><th>Distance</th><th>Avg</th><th>Heart rate</th><th>Power</th></tr></thead><tbody>
         {list.slice(0, 20).map((w) => (
           <tr key={w.start}>
-            <td>{w.kind === 'bike' ? '🚴' : '🏃'}</td>
+            <td>{w.kind === 'bike' ? '🚴' : w.kind === 'strength' ? '💪' : '🏃'}</td>
             <td>{new Date(w.start).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</td>
-            <td>{w.name}</td><td>{hms(w.durationS)}</td><td>{(w.distanceM / 1000).toFixed(2)} km</td>
-            <td>{w.kind === 'run' ? `${pace(w.avgSpeedKmh)} /km` : `${w.avgSpeedKmh} km/h`}</td>
+            <td>{w.name}</td><td>{hms(w.durationS)}</td><td>{w.kind === 'strength' ? `${w.reps ?? 0} reps` : `${(w.distanceM / 1000).toFixed(2)} km`}</td>
+            <td>{w.kind === 'strength' ? `${w.formPct ?? '–'}% form${w.volumeKg ? ` · ${w.volumeKg} kg lifted` : ''}` : w.kind === 'run' ? `${pace(w.avgSpeedKmh)} /km` : `${w.avgSpeedKmh} km/h`}</td>
             <td>{w.avgHr ? `${w.avgHr} avg · ${w.maxHr} max` : '–'}</td>
             <td>{w.avgPower ? `${w.avgPower} W avg` : '–'}</td>
           </tr>

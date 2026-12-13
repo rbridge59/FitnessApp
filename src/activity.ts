@@ -4,12 +4,12 @@ import { getAppKey } from './strava';
 import type { Sample } from './fit/exportFit';
 
 export interface LiveSnapshot {
-  kind: 'bike' | 'run'; state: string; name: string; elapsedS: number; distanceM: number;
-  speedKmh: number; hr?: number; power?: number; cadence?: number; gradePct?: number; inclinePct?: number; gear?: number;
+  kind: 'bike' | 'run' | 'strength'; state: string; name: string; elapsedS: number; distanceM: number;
+  speedKmh: number; exercise?: string; reps?: number; target?: number; formPct?: number; kg?: number; hr?: number; power?: number; cadence?: number; gradePct?: number; inclinePct?: number; gear?: number;
 }
 export interface WorkoutSummary {
-  kind: 'bike' | 'run'; name: string; start: string; durationS: number; distanceM: number;
-  avgSpeedKmh: number; avgHr?: number; maxHr?: number; avgPower?: number; maxPower?: number; climbM?: number; kcal?: number;
+  kind: 'bike' | 'run' | 'strength'; name: string; start: string; durationS: number; distanceM: number;
+  avgSpeedKmh: number; reps?: number; formPct?: number; volumeKg?: number; avgHr?: number; maxHr?: number; avgPower?: number; maxPower?: number; climbM?: number; kcal?: number;
 }
 
 const post = (path: string, body: unknown) => {
