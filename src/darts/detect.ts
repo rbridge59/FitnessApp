@@ -41,3 +41,15 @@ export function findTip(ref: Gray, cur: Gray, s: CamSetup, thr = 28): { u: numbe
   }
   return { u: Math.max(0, Math.min(cur.w - 1, u)), pixels: k };
 }
+
+/**
+ * Of the pixels that changed since `ref`, how many now look like the empty board again?
+ * Close to 1 means a dart was pulled out rather than thrown in.
+ */
+export function restoredFraction(empty: Gray, ref: Gray, cur: Gray, y0: number, y1: number, thr = 28): { changed: number; restored: number } {
+  let changed = 0, restored = 0;
+  for (let y = Math.max(0, y0); y < Math.min(cur.h, y1); y++) for (let x = 0, i = y * cur.w; x < cur.w; x++, i++) {
+    if (Math.abs(cur.data[i] - ref.data[i]) > thr) { changed++; if (Math.abs(cur.data[i] - empty.data[i]) <= thr) restored++; }
+  }
+  return { changed, restored };
+}

@@ -1,5 +1,5 @@
 // Watches all cameras and turns changes into dart events.
-import { changed, findTip, type CamSetup, type Gray } from './detect';
+import { changed, findTip, restoredFraction, type CamSetup, type Gray } from './detect';
 import { intersect, ray, type CamParams } from './camModel';
 import type { CamFeed } from './cameras';
 
@@ -7,10 +7,12 @@ export interface EngineCam { feed: CamFeed; setup: CamSetup; params?: CamParams 
 export type EngineEvent =
   | { type: 'dart'; x?: number; y?: number; spread?: number; tips: (number | null)[] }
   | { type: 'takeout' }
+  | { type: 'removed' }
   | { type: 'motion'; moving: boolean };
 
 export class DartEngine {
   private ref: (Gray | null)[] = [];
+  private empty: (Gray | null)[] = []; // the board with no darts in it
   private prev: (Gray | null)[] = [];
   private lastMotion = 0;
   private settled = true;
@@ -23,7 +25,8 @@ export class DartEngine {
 
   start(fps = 10) { this.stop(); this.resetReference(); this.timer = window.setInterval(() => this.tick(), 1000 / fps); }
   stop() { clearInterval(this.timer); }
-  resetReference() { this.ref = this.cams.map((c) => c.feed.grab()); this.prev = [...this.ref]; }
+  /** Call when the board is empty: everything is compared against this. */
+  resetReference() { this.ref = this.cams.map((c) => c.feed.grab()); this.empty = [...this.ref]; this.prev = [...this.ref]; }
 
   private band(c: EngineCam, g: Gray) {
     const sy = c.setup.surfaceY * g.h, bh = c.setup.band * g.h;
@@ -54,7 +57,23 @@ export class DartEngine {
       const [y0, y1] = this.band(this.cams[i], g);
       return changed(r, g, 30, y0, y1) / (g.w * Math.max(1, y1 - y0));
     });
-    if (frac.some((f) => f > 0.08)) { this.ref = cur; this.onEvent({ type: 'takeout' }); return; } // darts pulled out / big change
+    if (frac.some((f) => f > 0.15)) { this.ref = cur; this.empty = cur; this.onEvent({ type: 'takeout' }); return; } // big change: assume darts pulled and board clear
+
+    // Was a dart pulled out (changed pixels went back to the empty board) rather than thrown in?
+    let ch = 0, back = 0, stillDarts = 0;
+    cur.forEach((g, i) => {
+      const r = this.ref[i], e = this.empty[i]; if (!g || !r || !e || r.w !== g.w || e.w !== g.w) return;
+      const [y0, y1] = this.band(this.cams[i], g);
+      const f = restoredFraction(e, r, g, y0, y1); ch += f.changed; back += f.restored;
+      stillDarts += changed(e, g, 30, y0, y1);
+    });
+    if (ch > 0 && back / ch > 0.6) {
+      this.ref = cur;
+      const bandPx = cur.reduce((a, g, i) => (g ? a + g.w * Math.max(1, (() => { const [y0, y1] = this.band(this.cams[i], g); return y1 - y0; })()) : a), 0);
+      if (stillDarts / Math.max(1, bandPx) < 0.004) { this.empty = cur; this.onEvent({ type: 'takeout' }); } // all darts out
+      else this.onEvent({ type: 'removed' });
+      return;
+    }
     const tips = cur.map((g, i) => { const r = this.ref[i]; return g && r && r.w === g.w ? findTip(r, g, this.cams[i].setup)?.u ?? null : null; });
     this.lastTips = tips;
     const seen = tips.filter((t) => t !== null).length;

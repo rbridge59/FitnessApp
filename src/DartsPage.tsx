@@ -168,15 +168,17 @@ function CalibrateTab({ handler, engine, slots, feeds, saved, onSolved }: {
   const [waitPull, setWaitPull] = useState(false);
   const [tips, setTips] = useState<((number | null)[] | null)[]>(() => CAL_MARKS.map(() => null));
   const [result, setResult] = useState('');
+  const [redo, setRedo] = useState<number | null>(null);
+  const [perPoint, setPerPoint] = useState<(number | null)[]>([]);
   const done = step >= CAL_MARKS.length;
 
   useEffect(() => {
     handler.current = (e) => {
       if (e.type === 'dart' && !waitPull && !done) { setTips((t) => t.map((x, i) => (i === step ? e.tips : x))); setWaitPull(true); }
-      if (e.type === 'takeout' && waitPull) { setWaitPull(false); setStep((s) => s + 1); }
+      if ((e.type === 'takeout' || e.type === 'removed') && waitPull) { setWaitPull(false); setStep((s) => (redo !== null ? CAL_MARKS.length : s + 1)); setRedo(null); if (redo !== null) setResult(''); }
     };
     return () => { handler.current = () => {}; };
-  }, [handler, step, waitPull, done]);
+  }, [handler, step, waitPull, done, redo]);
 
   const solve = () => {
     const out: ({ params: CamParams; rms: number } | null)[] = [null, null, null];
@@ -188,12 +190,14 @@ function CalibrateTab({ handler, engine, slots, feeds, saved, onSolved }: {
     });
     // Check: where would each calibration dart have been scored?
     let right = 0, total = 0, errSum = 0;
+    const errs: (number | null)[] = CAL_MARKS.map(() => null);
     CAL_MARKS.forEach((m, i) => {
       const rays = slots.flatMap((slot, k) => { const u = tips[i]?.[k]; return u !== null && u !== undefined && out[slot] ? [ray(out[slot]!.params, u)] : []; });
       const p = intersect(rays); if (!p) return;
-      total++; const want = positionOf(m.segment, m.ring); errSum += Math.hypot(p.x - want.x, p.y - want.y);
+      total++; const want = positionOf(m.segment, m.ring); const err = Math.hypot(p.x - want.x, p.y - want.y); errSum += err; errs[i] = err;
       if (scoreAt(p.x, p.y).label === m.label) right++;
     });
+    setPerPoint(errs);
     msgs.push(total ? `Check: ${right} of ${total} calibration darts score correctly, average error ${(errSum / total).toFixed(1)} mm.` : 'Not enough cameras saw the darts.');
     setResult(msgs.join('\n'));
     onSolved(out);
@@ -207,11 +211,11 @@ function CalibrateTab({ handler, engine, slots, feeds, saved, onSolved }: {
       <div>
         {slots.length < 2 ? <p className="warn">Set up at least two cameras on the Cameras tab first.</p> : !done ? (
           <>
-            <h2>Dart {step + 1} of {CAL_MARKS.length}: <span className="target">{mark.label}</span></h2>
+            <h2>{redo !== null ? 'Redo' : `Dart ${step + 1} of ${CAL_MARKS.length}`}: <span className="target">{mark.label}</span></h2>
             <p>{waitPull ? 'Got it. Now pull the dart out and step back.' : `Push a dart into the middle of ${mark.label} (shown on the board), then step away so the cameras can see it.`}</p>
             <div className="adjust">
               <button className="secondary" onClick={() => { setWaitPull(false); engine.current?.resetReference(); }}>Redo this dart</button>
-              <button className="secondary" onClick={() => { setWaitPull(false); setStep((s) => s + 1); engine.current?.resetReference(); }}>Skip</button>
+              <button className="secondary" onClick={() => { setWaitPull(false); setStep((s) => (redo !== null ? CAL_MARKS.length : s + 1)); if (redo !== null) { setRedo(null); setResult(''); } if (!waitPull) engine.current?.resetReference(); }}>{waitPull ? "It's out: next" : 'Skip'}</button>
               <button className="secondary" onClick={() => { setStep(0); setTips(CAL_MARKS.map(() => null)); setResult(''); setWaitPull(false); engine.current?.resetReference(); }}>Start over</button>
             </div>
             <p className="muted">Seen by: {tips[step] ? tips[step]!.map((u, k) => `Cam ${slots[k] + 1} ${u === null ? '✗' : '✓'}`).join(', ') : 'waiting…'}</p>
@@ -221,6 +225,16 @@ function CalibrateTab({ handler, engine, slots, feeds, saved, onSolved }: {
           <>
             <h2>Calibration done</h2>
             <pre className="cal-result">{result}</pre>
+            <table className="steps"><tbody>
+              {CAL_MARKS.map((m, i) => (
+                <tr key={m.label}>
+                  <td>{m.label}</td>
+                  <td className={perPoint[i] !== null && perPoint[i]! > 6 ? 'warn-text' : ''}>{perPoint[i] === null || perPoint[i] === undefined ? 'not seen' : `${perPoint[i]!.toFixed(1)} mm off`}</td>
+                  <td><button className="secondary" onClick={() => { setRedo(i); setStep(i); setWaitPull(false); engine.current?.resetReference(); }}>Redo</button></td>
+                </tr>
+              ))}
+            </tbody></table>
+            <p className="muted">Anything more than about 6 mm off is worth redoing: put the dart right in the middle of the target and keep your hand out of view until it's recorded.</p>
             <button onClick={() => { setStep(0); setTips(CAL_MARKS.map(() => null)); setResult(''); }}>Calibrate again</button>
           </>
         )}
@@ -244,6 +258,7 @@ function PlayTab({ handler, auto, engine }: { handler: React.RefObject<(e: Engin
   useEffect(() => { localStorage.setItem('darts.show', show ? '1' : '0'); }, [show]);
   const [note, setNote] = useState('');
   const [fanfare, setFanfare] = useState<Fanfare>(null);
+  const [diag, setDiag] = useState('');
   useEffect(() => { if (!fanfare) return; const t = setTimeout(() => setFanfare(null), 2800); return () => clearTimeout(t); }, [fanfare]);
 
   useEffect(() => { localStorage.setItem('darts.game', kind); localStorage.setItem('darts.players', names); localStorage.setItem('darts.caller', caller ? '1' : '0'); }, [kind, names, caller]);
@@ -288,7 +303,11 @@ function PlayTab({ handler, auto, engine }: { handler: React.RefObject<(e: Engin
 
   useEffect(() => {
     handler.current = (e) => {
-      if (e.type === 'dart' && e.x !== undefined && e.y !== undefined) apply(scoreAt(e.x, e.y), e.x, e.y);
+      if (e.type === 'dart' && e.x !== undefined && e.y !== undefined) {
+        apply(scoreAt(e.x, e.y), e.x, e.y);
+        setDiag(`Last dart: seen by ${e.tips.filter((t) => t !== null).length} cameras, which agree within ${Math.round(e.spread ?? 0)} mm`);
+      }
+      if (e.type === 'dart' && e.x === undefined) setDiag(`A dart was seen by only ${e.tips.filter((t) => t !== null).length} camera, so it couldn't be placed. Tap the board to add it.`);
       if (e.type === 'takeout') {
         setShown([]); setNote('');
         setGame((g) => (g && g.darts.length > 0 && g.winner === undefined ? endTurn(g) : g));
@@ -358,6 +377,7 @@ function PlayTab({ handler, auto, engine }: { handler: React.RefObject<(e: Engin
           {live?.bust && <p className="warn-text">Bust</p>}
           {co && <p className="checkout">Checkout: {co.join('  ')}</p>}
           {note && <p className="muted">{note}</p>}
+          {diag && <p className="muted small">{diag}</p>}
           <div className="adjust">
             <button className="secondary" onClick={undo} disabled={!history.length}>Undo dart</button>
             <button className="secondary" onClick={() => apply(scoreAt(0, 999), 0, 200)}>Missed board</button>
