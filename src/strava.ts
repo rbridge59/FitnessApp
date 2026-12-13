@@ -15,7 +15,7 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 export const stravaStatus = () => call<StravaStatus>('/api/strava/status');
 export const stravaDisconnect = () => call<{ connected: boolean }>('/api/strava/disconnect', { method: 'POST' });
-export const stravaConnectUrl = () => `/api/strava/connect?key=${encodeURIComponent(getAppKey())}`;
+export const stravaConnectUrl = () => call<{ url: string }>('/api/strava/connect');
 
 export function stravaUpload(fit: Uint8Array, name: string) {
   return call<{ url: string | null; status: string }>(`/api/strava/upload?name=${encodeURIComponent(name)}`, {

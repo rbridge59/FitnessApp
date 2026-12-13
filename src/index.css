@@ -39,7 +39,7 @@ input[type=range] { padding: 0; }
 .hint { color: #8b93a3; font-size: 14px; margin: 14px 0 0; }
 .strava { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; font-size: 14px; color: #b7bfcc; }
 .strava .key { display: flex; gap: 8px; }
-.strava-connect, .strava-btn { background: #fc5200; color: white; border-radius: 8px; padding: 9px 14px; text-decoration: none; font-weight: 600; }
+.strava-connect, .strava-btn { border: 0; cursor: pointer; font-size: 14px; background: #fc5200; color: white; border-radius: 8px; padding: 9px 14px; text-decoration: none; font-weight: 600; }
 .strava-msg { color: #ffcf8a; }
 .err { color: #ff8a8a; }
 a { color: #8ab4ff; }

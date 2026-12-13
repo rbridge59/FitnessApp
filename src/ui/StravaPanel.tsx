@@ -31,7 +31,9 @@ export function StravaPanel({ onStatus }: { onStatus: (s: StravaStatus | null) =
       ) : status && !status.configured ? (
         <span>The server has no Strava app details yet (see docs/strava.md).</span>
       ) : status ? (
-        <a className="strava-connect" href={stravaConnectUrl()}>Connect with Strava</a>
+        <button className="strava-connect" onClick={async () => {
+          try { location.href = (await stravaConnectUrl()).url; } catch (e) { setMsg((e as Error).message); }
+        }}>Connect with Strava</button>
       ) : (
         <span className="key">
           <input type="password" placeholder="App key" value={key} onChange={(e) => setKey(e.target.value)} />

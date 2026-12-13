@@ -13,7 +13,11 @@ const TOKENS = `${DATA_DIR}/strava.json`;
 const pendingStates = new Map(); // OAuth state -> expiry time
 
 const loadTokens = async () => { try { return JSON.parse(await readFile(TOKENS, 'utf8')); } catch { return null; } };
-const saveTokens = async (t) => { await mkdir(DATA_DIR, { recursive: true }); await writeFile(TOKENS, JSON.stringify(t), { mode: 0o600 }); };
+const saveTokens = async (t) => {
+  await mkdir(DATA_DIR, { recursive: true });
+  try { await writeFile(TOKENS, JSON.stringify(t), { mode: 0o600 }); }
+  catch (e) { throw new Error(e.code === 'EACCES' ? `Can't write ${DATA_DIR}: run "chown 1000:1000 data" in /opt/fitness-app on the server` : e.message); }
+};
 
 /** Every action that touches Strava needs the app key, because the site itself is public. */
 function keyOk(supplied) {
@@ -33,7 +37,7 @@ async function readBody(req, limit = 20 * 1024 * 1024) {
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, PUBLIC_URL);
-  const key = req.headers['x-app-key'] ?? url.searchParams.get('key');
+  const key = req.headers['x-app-key'];
   try {
     if (url.pathname === '/api/health') return send(res, 200, { ok: true });
 
@@ -47,7 +51,8 @@ const server = http.createServer(async (req, res) => {
       if (!keyOk(key)) return send(res, 401, { error: 'Wrong or missing app key' });
       const state = randomBytes(16).toString('hex');
       pendingStates.set(state, Date.now() + 10 * 60 * 1000);
-      return redirect(res, authorizeUrl({ clientId: STRAVA_CLIENT_ID, redirectUri: `${PUBLIC_URL}/api/strava/callback`, state }));
+      // Return the URL rather than redirecting, so the app key travels in a header and never appears in logs.
+      return send(res, 200, { url: authorizeUrl({ clientId: STRAVA_CLIENT_ID, redirectUri: `${PUBLIC_URL}/api/strava/callback`, state }) });
     }
 
     if (url.pathname === '/api/strava/callback' && req.method === 'GET') {
