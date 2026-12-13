@@ -109,8 +109,12 @@ export class BodyScale {
         for (const c of await svc.getCharacteristics().catch(() => [] as BluetoothRemoteGATTCharacteristic[])) {
           const p = c.properties;
           s.onRaw(`  char ${c.uuid} ${[p.read && 'read', p.write && 'write', p.writeWithoutResponse && 'writeNR', p.notify && 'notify', p.indicate && 'indicate'].filter(Boolean).join(',')}`);
+          if (p.read) {
+            const v = await c.readValue().catch(() => null);
+            if (v) { const txt = new TextDecoder().decode(v.buffer as ArrayBuffer).replace(/[^\x20-\x7e]/g, ''); s.onRaw(`    value ${hex(v)}${txt.length > 2 ? `  "${txt}"` : ''}`); }
+          }
           if (p.notify || p.indicate) {
-            c.addEventListener('characteristicvaluechanged', () => { if (c.value) s.onRaw(`${c.uuid.slice(4, 8)} ${hex(c.value)}`); });
+            c.addEventListener('characteristicvaluechanged', () => { if (c.value) s.onRaw(`${new Date().toLocaleTimeString('en-GB')} ${c.uuid.slice(4, 8)} ${hex(c.value)}`); });
             await c.startNotifications().catch(() => {});
           }
         }
