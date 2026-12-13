@@ -109,7 +109,7 @@ export function Flyover({ route, distance, gradePct, mode, cadence, speedMs, kin
 
       if (L.mode === 'chase') {
         // Third-person camera: a few metres behind and above the rider, looking down the road.
-        const BACK = 7.5, UP = 2.6;
+        const BACK = 11, UP = 4;
         const rad = (heading * Math.PI) / 180;
         const mPerDegLat = 111320, mPerDegLon = 111320 * Math.cos((here.lat * Math.PI) / 180);
         const camLat = here.lat - (Math.cos(rad) * BACK) / mPerDegLat;
