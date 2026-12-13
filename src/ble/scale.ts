@@ -54,6 +54,19 @@ export function parseBodyComposition(v: DataView): BodyReading & { more: boolean
   return r;
 }
 
+/**
+ * Lefu-chip scales (Hume Body Pod 2 and others) send 11-byte packets on FFF4:
+ * cf 00 00 [weight lo hi, 0.01 kg] [impedance lo hi?] 00 00 01 [00 = settled, 01 = still measuring] [xor checksum].
+ */
+export function parseLefu(b: Uint8Array): { weightKg: number; settled: boolean; impedance?: number } | null {
+  if (b.length < 11 || b[0] !== 0xcf) return null;
+  let x = 0; for (let i = 0; i < 10; i++) x ^= b[i];
+  if (x !== b[10]) return null;
+  const weightKg = (b[3] | (b[4] << 8)) / 100;
+  const imp = b[5] | (b[6] << 8);
+  return { weightKg, settled: b[9] === 0, impedance: imp || undefined };
+}
+
 /** Fill in figures that follow from the measured ones. */
 export function derive(r: BodyReading, heightCm?: number): BodyReading & { fatKg?: number; waterPct?: number } {
   const out: BodyReading & { fatKg?: number; waterPct?: number } = { ...r };
@@ -101,6 +114,28 @@ export class BodyScale {
       });
       await c.startNotifications(); any = true;
     } catch { /* not offered */ }
+    // Lefu-chip scales (Body Pod 2): weight on FFF4.
+    if (!any) {
+      try {
+        const svc = await server.getPrimaryService(0xfff0);
+        const c = await svc.getCharacteristic(0xfff4);
+        let done = false;
+        c.addEventListener('characteristicvaluechanged', () => {
+          if (!c.value) return;
+          const bytes = new Uint8Array(c.value.buffer, c.value.byteOffset, c.value.byteLength);
+          s.onRaw(`${new Date().toLocaleTimeString('en-GB')} fff4 ${hex(c.value)}`);
+          const p = parseLefu(bytes);
+          if (!p) return;
+          if (p.weightKg === 0) { done = false; return; } // stepped off: ready for the next weigh-in
+          if (done) return;
+          const r: BodyReading = { weightKg: p.weightKg, impedanceOhm: p.impedance };
+          if (p.settled) done = true;
+          s.onReading(r, p.settled);
+        });
+        await c.startNotifications();
+        any = true;
+      } catch { /* not a Lefu scale */ }
+    }
     if (!any) {
       // Not a standard scale: list what it does offer and log everything it sends, so we can decode it.
       s.onRaw(`${s.name} has no standard scale service. Services found:`);

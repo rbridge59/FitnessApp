@@ -24,3 +24,13 @@ describe('scale parsing', () => {
     expect(d.fatKg).toBe(16); expect(d.waterPct).toBe(55); expect(d.bmi).toBe(24.7);
   });
 });
+
+import { parseLefu } from '../ble/scale';
+describe('Lefu (Body Pod 2) packets', () => {
+  const b = (hex: string) => new Uint8Array(hex.split(' ').map((h) => parseInt(h, 16)));
+  it('reads live and settled weight and checks the checksum', () => {
+    expect(parseLefu(b('cf 00 00 aa 23 00 00 00 01 01 46'))).toEqual({ weightKg: 91.3, settled: false, impedance: undefined });
+    expect(parseLefu(b('cf 00 00 a0 23 00 00 00 01 00 4d'))).toEqual({ weightKg: 91.2, settled: true, impedance: undefined });
+    expect(parseLefu(b('cf 00 00 a0 23 00 00 00 01 00 4e'))).toBeNull();
+  });
+});
