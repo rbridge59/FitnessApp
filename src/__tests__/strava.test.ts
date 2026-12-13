@@ -36,3 +36,20 @@ describe('strava', () => {
     await expect(uploadFit(fetchFn, 'tok', { fit: new Uint8Array([1]), externalId: 'x' }, async () => {})).rejects.toThrow('duplicate');
   });
 });
+
+// @ts-expect-error plain JS module
+import { brouterUrl, pointsFromBrouter } from '../../server/routing.mjs';
+import routes from '../../server/routes.json';
+describe('world routes', () => {
+  it('builds a BRouter request with lon,lat pairs', () => {
+    expect(brouterUrl([[-0.14, 51.5], [-0.12, 51.5]])).toContain('lonlats=-0.14,51.5|-0.12,51.5');
+  });
+  it('reads points with elevation from BRouter GeoJSON', () => {
+    const pts = pointsFromBrouter({ features: [{ geometry: { coordinates: [[-0.1, 51.5, 20], [-0.11, 51.51, 25.5]] } }] });
+    expect(pts[1]).toEqual({ lat: 51.51, lon: -0.11, ele: 25.5 });
+  });
+  it('has sane waypoints (lon, lat order, unique ids)', () => {
+    expect(new Set(routes.map((r) => r.id)).size).toBe(routes.length);
+    for (const r of routes) for (const [lon, lat] of r.waypoints) { expect(Math.abs(lat)).toBeLessThan(70); expect(Math.abs(lon)).toBeLessThanOrEqual(180); }
+  });
+});

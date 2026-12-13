@@ -5,6 +5,8 @@ A browser app for indoor riding on a Wahoo KICKR with a KICKR CLIMB. It reads po
 ## What works
 - Connect a KICKR (or any FTMS smart trainer) and a Bluetooth heart-rate strap or Garmin watch in broadcast mode
 - Four original built-in routes, or load any `.gpx` file (Strava, Komoot, Garmin Connect routes)
+- Built-in real-world routes (London, New York, Paris, San Francisco, Alpe d'Huez, Mont Ventoux, Box Hill): waypoints in `server/routes.json`, snapped to roads with elevation by the BRouter bike router and cached on the server
+- A 3D rider on the map that pedals at your cadence
 - 3D flyover for GPX routes: satellite imagery on real terrain (MapLibre, Esri World Imagery, AWS terrain tiles) with a chase camera that follows the road and tilts with the gradient
 - Live power, W/kg, cadence, heart rate, speed, distance, time and gradient, with an elevation profile
 - Trainer difficulty slider (scales the gradient sent to the trainer and Climb)

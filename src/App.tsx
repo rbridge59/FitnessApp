@@ -7,6 +7,7 @@ import { DEFAULT_RIDER, stepSpeed, type RiderSetup } from './sim/physics';
 import type { Sample } from './fit/exportFit';
 import { ElevationProfile } from './ui/ElevationProfile';
 import { Flyover, type CameraMode } from './ui/Flyover';
+import { WORLD_ROUTES, loadWorldRoute } from './sim/worldRoutes';
 import { StravaPanel } from './ui/StravaPanel';
 import { stravaUpload, type StravaStatus } from './strava';
 import './index.css';
@@ -24,6 +25,8 @@ export default function App() {
   const [error, setError] = useState('');
   const [routes, setRoutes] = useState<Route[]>(BUILT_IN_ROUTES);
   const [route, setRoute] = useState<Route>(BUILT_IN_ROUTES[1]);
+  const [routeKey, setRouteKey] = useState('b:1');
+  const [routeLoading, setRouteLoading] = useState('');
   const [rider, setRider] = useState<RiderSetup>(() => {
     const saved = localStorage.getItem('rider');
     return saved ? { ...DEFAULT_RIDER, ...JSON.parse(saved) } : DEFAULT_RIDER;
@@ -133,10 +136,21 @@ export default function App() {
     } catch (e) { setError((e as Error).message); }
   };
 
+  const chooseRoute = async (key: string) => {
+    setError('');
+    if (key.startsWith('b:')) { setRoute(routes[+key.slice(2)]); setRouteKey(key); reset(); return; }
+    setRouteLoading('Loading route…');
+    try {
+      const r = await loadWorldRoute(key.slice(2));
+      setRoute(r); setRouteKey(key); reset();
+    } catch (e) { setError((e as Error).message); }
+    finally { setRouteLoading(''); }
+  };
+
   const loadGpx = async (file: File) => {
     try {
       const r = parseGpx(file.name.replace(/\.gpx$/i, ''), await file.text());
-      setRoutes((rs) => [...rs, r]);
+      setRoutes((rs) => { setRouteKey(`b:${rs.length}`); return [...rs, r]; });
       setRoute(r);
       reset();
     } catch (e) { setError((e as Error).message); }
@@ -162,7 +176,7 @@ export default function App() {
 
       {hasMap ? (
         <section className="map-wrap">
-          <Flyover route={route} distance={view.distance} gradePct={view.grade} mode={camera} />
+          <Flyover route={route} distance={view.distance} gradePct={view.grade} mode={camera} cadence={state === "riding" ? view.cadence : 0} speedMs={state === "riding" ? view.speed / 3.6 : 0} />
           <div className="map-buttons">
             <button className={camera === 'chase' ? '' : 'secondary'} onClick={() => setCamera('chase')}>Chase</button>
             <button className={camera === 'overhead' ? '' : 'secondary'} onClick={() => setCamera('overhead')}>Overhead</button>
@@ -214,10 +228,16 @@ export default function App() {
       <StravaPanel onStatus={setStrava} />
 
       <section className="panel settings" aria-disabled={state === 'riding'}>
-        <label>Route
-          <select value={routes.indexOf(route)} disabled={state === 'riding'} onChange={(e) => { setRoute(routes[+e.target.value]); reset(); }}>
-            {routes.map((r, i) => <option key={i} value={i}>{r.name}</option>)}
+        <label>Route {routeLoading && <em className="loading">{routeLoading}</em>}
+          <select value={routeKey} disabled={state === 'riding' || !!routeLoading} onChange={(e) => chooseRoute(e.target.value)}>
+            <optgroup label="Real world (3D)">
+              {WORLD_ROUTES.map((r) => <option key={r.id} value={`w:${r.id}`}>{r.name}</option>)}
+            </optgroup>
+            <optgroup label="Practice (profile only)">
+              {routes.map((r, i) => <option key={i} value={`b:${i}`}>{r.name}</option>)}
+            </optgroup>
           </select>
+          {routeKey.startsWith('w:') && <small>{WORLD_ROUTES.find((r) => `w:${r.id}` === routeKey)?.blurb}</small>}
         </label>
         <label>Load GPX route
           <input type="file" accept=".gpx" disabled={state === 'riding'} onChange={(e) => e.target.files?.[0] && loadGpx(e.target.files[0])} />

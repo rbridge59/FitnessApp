@@ -3,6 +3,9 @@ import http from 'node:http';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFile, writeFile, mkdir, rm } from 'node:fs/promises';
 import { authorizeUrl, exchangeCode, freshTokens, uploadFit } from './strava.mjs';
+import { loadRoute } from './routing.mjs';
+
+const ROUTES = JSON.parse(await readFile(new URL('./routes.json', import.meta.url), 'utf8'));
 
 const {
   PORT = '3000', DATA_DIR = '/data', PUBLIC_URL = 'http://localhost:5173',
@@ -40,6 +43,14 @@ const server = http.createServer(async (req, res) => {
   const key = req.headers['x-app-key'];
   try {
     if (url.pathname === '/api/health') return send(res, 200, { ok: true });
+
+    // Built-in real-world routes (public: they contain nothing private).
+    const routeMatch = url.pathname.match(/^\/api\/routes\/([a-z0-9-]+)$/);
+    if (routeMatch && req.method === 'GET') {
+      const route = ROUTES.find((r) => r.id === routeMatch[1]);
+      if (!route) return send(res, 404, { error: 'Unknown route' });
+      return send(res, 200, await loadRoute(route, { dataDir: DATA_DIR }));
+    }
 
     if (url.pathname === '/api/strava/status' && req.method === 'GET') {
       if (!keyOk(key)) return send(res, 401, { error: 'Wrong or missing app key' });

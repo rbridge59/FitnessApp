@@ -69,25 +69,31 @@ export function gradeAt(route: Route, d: number, windowM = 20): number {
   return ((elevationAt(route, d0 + windowM) - elevationAt(route, d0)) / windowM) * 100;
 }
 
-/** Parse GPX text (from Strava, Garmin Connect, Komoot...) into a route. */
-export function parseGpx(name: string, xml: string): Route {
-  const doc = new DOMParser().parseFromString(xml, 'application/xml');
-  const nodes = Array.from(doc.querySelectorAll('trkpt, rtept'));
+/** Build a route from GPS points with elevation (e.g. from a GPX file or the route server). */
+export function routeFromLatLon(name: string, pts: { lat: number; lon: number; ele: number | null }[]): Route {
   const raw: RoutePoint[] = [];
   let d = 0;
   let prev: { lat: number; lon: number } | undefined;
-  for (const n of nodes) {
-    const lat = parseFloat(n.getAttribute('lat') ?? ''), lon = parseFloat(n.getAttribute('lon') ?? '');
-    const eleText = n.querySelector('ele')?.textContent;
-    if (Number.isNaN(lat) || Number.isNaN(lon)) continue;
-    const ele = eleText ? parseFloat(eleText) : raw.length ? raw[raw.length - 1].ele : 0;
-    if (prev) d += haversine(prev, { lat, lon });
+  for (const p of pts) {
+    if (!Number.isFinite(p.lat) || !Number.isFinite(p.lon)) continue;
+    const ele = p.ele ?? (raw.length ? raw[raw.length - 1].ele : 0);
+    if (prev) d += haversine(prev, p);
     if (raw.length && d === raw[raw.length - 1].d) continue;
-    raw.push({ d, ele, lat, lon });
-    prev = { lat, lon };
+    raw.push({ d, ele, lat: p.lat, lon: p.lon });
+    prev = p;
   }
-  if (raw.length < 2) throw new Error('No track points with positions found in that GPX file');
+  if (raw.length < 2) throw new Error('No track points with positions found');
   return buildRoute(name, raw);
+}
+
+/** Parse GPX text (from Strava, Garmin Connect, Komoot...) into a route. */
+export function parseGpx(name: string, xml: string): Route {
+  const doc = new DOMParser().parseFromString(xml, 'application/xml');
+  const pts = Array.from(doc.querySelectorAll('trkpt, rtept')).map((n) => {
+    const eleText = n.querySelector('ele')?.textContent;
+    return { lat: parseFloat(n.getAttribute('lat') ?? ''), lon: parseFloat(n.getAttribute('lon') ?? ''), ele: eleText ? parseFloat(eleText) : null };
+  });
+  return routeFromLatLon(name, pts);
 }
 
 /** Built-in original practice routes, generated from simple elevation shapes. */

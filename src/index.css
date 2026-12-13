@@ -43,3 +43,5 @@ input[type=range] { padding: 0; }
 .strava-msg { color: #ffcf8a; }
 .err { color: #ff8a8a; }
 a { color: #8ab4ff; }
+.loading { color: #8ab4ff; font-style: normal; margin-left: 6px; }
+label small { color: #8b93a3; }

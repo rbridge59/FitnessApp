@@ -1,0 +1,69 @@
+[
+  {
+    "id": "london-landmarks",
+    "name": "London Landmarks Loop",
+    "region": "London, UK",
+    "blurb": "Buckingham Palace, Hyde Park, Regent's Park, Trafalgar Square, Tower Bridge and back past Big Ben",
+    "waypoints": [
+      [-0.1410, 51.5017], [-0.1520, 51.5025], [-0.1745, 51.5023], [-0.1585, 51.5127],
+      [-0.1505, 51.5235], [-0.1566, 51.5296], [-0.1500, 51.5360], [-0.1460, 51.5280],
+      [-0.1280, 51.5076], [-0.0760, 51.5060], [-0.0880, 51.5040], [-0.1200, 51.5010],
+      [-0.1265, 51.5005], [-0.1330, 51.5045], [-0.1410, 51.5017]
+    ]
+  },
+  {
+    "id": "nyc-central-park",
+    "name": "New York: Hudson Greenway and Central Park",
+    "region": "New York, USA",
+    "blurb": "From Battery Park up the Hudson River Greenway, then a lap of Central Park's drives",
+    "waypoints": [
+      [-74.0160, 40.7040], [-74.0140, 40.7200], [-74.0100, 40.7400], [-74.0010, 40.7600],
+      [-73.9900, 40.7790], [-73.9790, 40.7680], [-73.9765, 40.7663], [-73.9690, 40.7735],
+      [-73.9600, 40.7860], [-73.9525, 40.7935], [-73.9560, 40.7985], [-73.9610, 40.7930],
+      [-73.9710, 40.7830], [-73.9765, 40.7740], [-73.9790, 40.7680]
+    ]
+  },
+  {
+    "id": "paris-seine",
+    "name": "Paris: Champs-Élysées and the Seine",
+    "region": "Paris, France",
+    "blurb": "Arc de Triomphe, Champs-Élysées, the Louvre, Notre-Dame, along the Seine to the Eiffel Tower",
+    "waypoints": [
+      [2.2950, 48.8738], [2.3090, 48.8690], [2.3212, 48.8656], [2.3330, 48.8620],
+      [2.3420, 48.8570], [2.3490, 48.8535], [2.3400, 48.8560], [2.3266, 48.8600],
+      [2.3100, 48.8620], [2.2945, 48.8584], [2.2893, 48.8616], [2.2950, 48.8738]
+    ]
+  },
+  {
+    "id": "san-francisco-golden-gate",
+    "name": "San Francisco: Golden Gate to Sausalito",
+    "region": "San Francisco, USA",
+    "blurb": "Ferry Building along the bay, through the Marina, over the Golden Gate Bridge to Sausalito",
+    "waypoints": [
+      [-122.3937, 37.7955], [-122.4100, 37.8080], [-122.4330, 37.8060], [-122.4480, 37.8040],
+      [-122.4660, 37.8040], [-122.4775, 37.8080], [-122.4800, 37.8320], [-122.4780, 37.8530],
+      [-122.4852, 37.8590]
+    ]
+  },
+  {
+    "id": "alpe-dhuez",
+    "name": "Alpe d'Huez",
+    "region": "French Alps",
+    "blurb": "The 21 hairpins from Bourg-d'Oisans: about 13.8 km at 8%",
+    "waypoints": [[6.0303, 45.0557], [6.0420, 45.0560], [6.0697, 45.0920]]
+  },
+  {
+    "id": "mont-ventoux",
+    "name": "Mont Ventoux from Bédoin",
+    "region": "Provence, France",
+    "blurb": "The Giant of Provence: about 21 km at 7.5% through the forest to the bare summit",
+    "waypoints": [[5.1797, 44.1247], [5.2100, 44.1500], [5.2789, 44.1740]]
+  },
+  {
+    "id": "box-hill",
+    "name": "Box Hill Zig Zag",
+    "region": "Surrey, UK",
+    "blurb": "London 2012 Olympic road race climb: Burford Bridge up the Zig Zag Road",
+    "waypoints": [[-0.3255, 51.2560], [-0.3170, 51.2510], [-0.3110, 51.2535], [-0.3060, 51.2510]]
+  }
+]
