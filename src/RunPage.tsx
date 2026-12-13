@@ -1,0 +1,228 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { FtmsTreadmill, SimulatedTreadmill, type Treadmill } from './ble/treadmill';
+import { HeartRateMonitor } from './ble/heartRate';
+import { WORKOUTS, stepAt, targetSpeed, totalSeconds, type Workout } from './sim/workouts';
+import type { Sample } from './fit/exportFit';
+import { stravaUpload } from './strava';
+
+type RunState = 'idle' | 'countdown' | 'running' | 'paused' | 'finished';
+const FREE: Workout = { id: 'free', name: 'Free run (manual)', kind: 'run', description: 'You set speed and incline with the buttons or keys.', steps: [{ label: 'Free', minutes: 600, speedKmh: 0, inclinePct: 0 }] };
+
+const fmt = (s: number) => { const m = Math.floor(s / 60), x = Math.floor(s % 60); return `${m}:${String(x).padStart(2, '0')}`; };
+const pace = (kmh: number) => (kmh < 1 ? '–' : fmt(3600 / kmh));
+
+function loadNum(k: string, d: number) { const v = Number(localStorage.getItem(k)); return Number.isFinite(v) && v > 0 ? v : d; }
+
+export function RunPage() {
+  const [tm, setTm] = useState<Treadmill | null>(null);
+  const [hrm, setHrm] = useState<HeartRateMonitor | null>(null);
+  const [error, setError] = useState('');
+  const [workoutId, setWorkoutId] = useState('walk-easy');
+  const [intensity, setIntensity] = useState(() => loadNum('runIntensity', 100));
+  const [maxSpeed, setMaxSpeed] = useState(() => loadNum('runMaxSpeed', 14));
+  const [state, setState] = useState<RunState>('idle');
+  const [countdown, setCountdown] = useState(0);
+  const [upload, setUpload] = useState<{ state: 'idle' | 'busy' | 'done' | 'error'; text?: string; url?: string | null }>({ state: 'idle' });
+  const workout = workoutId === 'free' ? FREE : WORKOUTS.find((w) => w.id === workoutId)!;
+
+  const live = useRef<{ speed?: number; incline?: number; dist?: number; hr?: number }>({});
+  const run = useRef({ elapsed: 0, distance: 0, lastTmDist: -1, samples: [] as Sample[], lastSample: 0, step: -1, adjSpeed: 0, adjIncline: 0, sentSpeed: -1, sentIncline: NaN, climb: 0 });
+  const [view, setView] = useState({ speed: 0, incline: 0, distance: 0, elapsed: 0, hr: 0, targetSpeed: 0, targetIncline: 0, step: -1, remaining: 0 });
+
+  useEffect(() => { localStorage.setItem('runIntensity', String(intensity)); localStorage.setItem('runMaxSpeed', String(maxSpeed)); }, [intensity, maxSpeed]);
+
+  const attach = (t: Treadmill) => {
+    t.onData = (d) => {
+      if (d.speedKmh !== undefined) live.current.speed = d.speedKmh;
+      if (d.inclinePct !== undefined) live.current.incline = d.inclinePct;
+      if (d.distanceM !== undefined) live.current.dist = d.distanceM;
+      if (d.heartRate !== undefined && !hrmRef.current) live.current.hr = d.heartRate;
+    };
+    setTm(t);
+  };
+  const hrmRef = useRef<HeartRateMonitor | null>(null);
+  const connectTreadmill = async () => {
+    setError('');
+    try { attach(await FtmsTreadmill.connect(() => { setTm(null); setError('Treadmill disconnected'); })); }
+    catch (e) { if ((e as Error).name !== 'NotFoundError') setError((e as Error).message); }
+  };
+  const useSim = () => { tm?.disconnect(); attach(new SimulatedTreadmill()); };
+  const connectHr = async () => {
+    setError('');
+    try {
+      const m = await HeartRateMonitor.connect(() => { setHrm(null); hrmRef.current = null; });
+      m.onHeartRate = (bpm) => { live.current.hr = bpm; };
+      hrmRef.current = m; setHrm(m);
+    } catch (e) { if ((e as Error).name !== 'NotFoundError') setError((e as Error).message); }
+  };
+
+  const stopBelt = useCallback(() => { tm?.setSpeed(0); tm?.stop(); run.current.sentSpeed = -1; }, [tm]);
+
+  // Emergency stop: Space or Escape stops the belt at any time.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.target as HTMLElement)?.tagName === 'INPUT' || (e.target as HTMLElement)?.tagName === 'SELECT') return;
+      if (e.key === ' ' || e.key === 'Escape') { e.preventDefault(); stopBelt(); setState((s) => (s === 'running' || s === 'countdown' ? 'paused' : s)); }
+      if (state !== 'running') return;
+      const r = run.current;
+      if (e.key === 'ArrowUp') r.adjSpeed += 0.5;
+      if (e.key === 'ArrowDown') r.adjSpeed -= 0.5;
+      if (e.key === 'ArrowRight') r.adjIncline += 1;
+      if (e.key === 'ArrowLeft') r.adjIncline -= 1;
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [stopBelt, state]);
+
+  // Countdown before the belt starts, so you can get into position.
+  useEffect(() => {
+    if (state !== 'countdown') return;
+    if (countdown <= 0) { tm?.start(); setState('running'); return; }
+    const id = setTimeout(() => setCountdown((c) => c - 1), 1000);
+    return () => clearTimeout(id);
+  }, [state, countdown, tm]);
+
+  // Workout loop, once a second: work out the targets, send changes, record a sample.
+  useEffect(() => {
+    let last = performance.now();
+    const id = setInterval(() => {
+      const now = performance.now(), dt = Math.min(3, (now - last) / 1000); last = now;
+      const r = run.current, L = live.current;
+      const at = stepAt(workout, r.elapsed);
+      let tSpeed = 0, tIncline = 0;
+      if (at) {
+        if (at.index !== r.step) { r.step = at.index; if (workout !== FREE) { r.adjSpeed = 0; r.adjIncline = 0; } }
+        tSpeed = Math.max(0, Math.min(maxSpeed, targetSpeed(at.step, intensity, maxSpeed) + r.adjSpeed));
+        tIncline = at.step.inclinePct + r.adjIncline;
+        if (tm) { tSpeed = Math.min(tm.speedRange.max, tSpeed); tIncline = Math.min(tm.inclineRange.max, Math.max(tm.inclineRange.min, tIncline)); }
+      }
+      if (state === 'running') {
+        if (tSpeed !== r.sentSpeed) { tm?.setSpeed(tSpeed); r.sentSpeed = tSpeed; }
+        if (tIncline !== r.sentIncline) { tm?.setIncline(tIncline); r.sentIncline = tIncline; }
+        const speed = L.speed ?? 0;
+        r.elapsed += dt;
+        // Prefer the treadmill's own distance count; fall back to speed x time.
+        if (L.dist !== undefined && r.lastTmDist >= 0 && L.dist >= r.lastTmDist) r.distance += L.dist - r.lastTmDist;
+        else if (L.dist === undefined) r.distance += (speed / 3.6) * dt;
+        if (L.dist !== undefined) r.lastTmDist = L.dist;
+        r.climb += (speed / 3.6) * dt * ((L.incline ?? 0) / 100);
+        if (r.elapsed - r.lastSample >= 1) {
+          r.lastSample = r.elapsed;
+          r.samples.push({ time: new Date(), speed: speed / 3.6, distance: r.distance, altitude: r.climb, heartRate: L.hr === undefined ? undefined : Math.round(L.hr) });
+        }
+        if (!stepAt(workout, r.elapsed)) { stopBelt(); setState('finished'); }
+      }
+      setView({ speed: L.speed ?? 0, incline: L.incline ?? 0, distance: r.distance, elapsed: r.elapsed, hr: Math.round(L.hr ?? 0), targetSpeed: tSpeed, targetIncline: tIncline, step: at?.index ?? -1, remaining: at?.remaining ?? 0 });
+    }, 1000);
+    return () => clearInterval(id);
+  }, [state, workout, intensity, maxSpeed, tm, stopBelt]);
+
+  const begin = () => {
+    if (state === 'idle' || state === 'finished') {
+      run.current = { elapsed: 0, distance: 0, lastTmDist: live.current.dist ?? -1, samples: [], lastSample: 0, step: -1, adjSpeed: workout === FREE ? 3 : 0, adjIncline: 0, sentSpeed: -1, sentIncline: NaN, climb: 0 };
+      setUpload({ state: 'idle' });
+    }
+    run.current.sentSpeed = -1; run.current.sentIncline = NaN;
+    setCountdown(3); setState('countdown');
+  };
+  const pause = () => { stopBelt(); setState('paused'); };
+  const finish = () => { stopBelt(); tm?.setIncline(0); setState('finished'); };
+
+  const buildFit = async () => (await import('./fit/exportFit')).encodeActivity(run.current.samples, 'running');
+  const saveFit = async () => {
+    try {
+      const url = URL.createObjectURL(new Blob([(await buildFit()) as BlobPart], { type: 'application/vnd.ant.fit' }));
+      const a = document.createElement('a'); a.href = url; a.download = `run-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.fit`; a.click(); URL.revokeObjectURL(url);
+    } catch (e) { setError((e as Error).message); }
+  };
+  const uploadToStrava = async () => {
+    setUpload({ state: 'busy', text: 'Uploading to Strava…' });
+    try {
+      const r = await stravaUpload(await buildFit(), `${workout.name} (treadmill)`);
+      setUpload({ state: 'done', text: r.url ? 'Uploaded to Strava.' : 'Uploaded; Strava is still processing it.', url: r.url });
+    } catch (e) { setUpload({ state: 'error', text: (e as Error).message }); }
+  };
+
+  const adj = (ds: number, di: number) => { run.current.adjSpeed += ds; run.current.adjIncline += di; };
+  const total = workout === FREE ? 0 : totalSeconds(workout);
+  const active = state === 'running' || state === 'countdown';
+  const next = workout.steps[view.step + 1];
+
+  return (
+    <>
+      <header>
+        <h1>Treadmill</h1>
+        <div className="devices">
+          <span className={`pill ${tm ? 'on' : ''}`}>{tm ? tm.name : 'No treadmill'}</span>
+          <button onClick={connectTreadmill}>Connect treadmill</button>
+          <button className="secondary" onClick={useSim}>Use simulator</button>
+          <span className={`pill ${hrm ? 'on' : ''}`}>{hrm ? hrm.name : 'No HR'}</span>
+          <button onClick={connectHr}>Connect heart rate</button>
+        </div>
+      </header>
+      {error && <p className="warn" onClick={() => setError('')}>{error}</p>}
+      {tm instanceof FtmsTreadmill && !tm.controllable && <p className="warn">This treadmill shares its data but won't accept speed or incline commands, so set them by hand. The workout still shows the targets.</p>}
+
+      <div className="run-controls">
+        {active
+          ? <button className="stop" onClick={pause}>STOP belt <small>(Space)</small></button>
+          : <button className="go" onClick={begin} disabled={!tm}>{state === 'paused' ? 'Resume' : 'Start'}</button>}
+        {(state === 'paused' || state === 'running') && <button className="secondary" onClick={finish}>Finish</button>}
+        {state === 'countdown' && <span className="countdown">Starting in {countdown}…</span>}
+      </div>
+
+      <div className="metrics">
+        <div className="metric big"><span className="label">Speed</span><span className="value">{view.speed.toFixed(1)} <small>km/h</small></span><small>target {view.targetSpeed.toFixed(1)}</small></div>
+        <div className="metric big"><span className="label">Incline</span><span className="value">{view.incline.toFixed(1)} <small>%</small></span><small>target {view.targetIncline.toFixed(1)}</small></div>
+        <div className="metric"><span className="label">Pace</span><span className="value">{pace(view.speed)} <small>/km</small></span></div>
+        <div className="metric"><span className="label">Distance</span><span className="value">{(view.distance / 1000).toFixed(2)} <small>km</small></span></div>
+        <div className="metric"><span className="label">Time</span><span className="value">{fmt(view.elapsed)}</span>{total > 0 && <small>of {fmt(total)}</small>}</div>
+        <div className="metric"><span className="label">Heart rate</span><span className="value">{view.hr || '–'} <small>bpm</small></span></div>
+      </div>
+
+      {active || state === 'paused' ? (
+        <div className="panel">
+          <div className="step-now">
+            <div><strong>{workout.steps[view.step]?.label ?? '—'}</strong> {workout !== FREE && <span className="muted">· {fmt(view.remaining)} left</span>}</div>
+            {next && workout !== FREE && <div className="muted">Next: {next.label}, {targetSpeed(next, intensity, maxSpeed).toFixed(1)} km/h at {next.inclinePct}%</div>}
+          </div>
+          <div className="adjust">
+            <span>Speed</span><button onClick={() => adj(-0.5, 0)}>−</button><button onClick={() => adj(0.5, 0)}>+</button>
+            <span>Incline</span><button onClick={() => adj(0, -1)}>−</button><button onClick={() => adj(0, 1)}>+</button>
+            <span className="muted">Arrow keys work too. Changes last until the next step.</span>
+          </div>
+          {total > 0 && <div className="progress"><div style={{ width: `${Math.min(100, (view.elapsed / total) * 100)}%` }} /></div>}
+        </div>
+      ) : (
+        <div className="panel">
+          <label>Workout{' '}
+            <select value={workoutId} onChange={(e) => setWorkoutId(e.target.value)} disabled={state !== 'idle' && state !== 'finished'}>
+              <optgroup label="Walking">{WORKOUTS.filter((w) => w.kind === 'walk').map((w) => <option key={w.id} value={w.id}>{w.name} ({Math.round(totalSeconds(w) / 60)} min)</option>)}</optgroup>
+              <optgroup label="Running">{WORKOUTS.filter((w) => w.kind === 'run').map((w) => <option key={w.id} value={w.id}>{w.name} ({Math.round(totalSeconds(w) / 60)} min)</option>)}</optgroup>
+              <option value="free">Free run (manual)</option>
+            </select>
+          </label>
+          <p className="muted">{workout.description}</p>
+          <div className="adjust">
+            <label>Intensity <input type="number" min={50} max={150} step={5} value={intensity} onChange={(e) => setIntensity(+e.target.value || 100)} /> %</label>
+            <label>Max speed <input type="number" min={3} max={20} step={0.5} value={maxSpeed} onChange={(e) => setMaxSpeed(+e.target.value || 14)} /> km/h</label>
+          </div>
+          {workout !== FREE && (
+            <table className="steps"><tbody>
+              {workout.steps.map((s, i) => <tr key={i}><td>{s.label}</td><td>{s.minutes} min</td><td>{targetSpeed(s, intensity, maxSpeed).toFixed(1)} km/h</td><td>{s.inclinePct}%</td></tr>)}
+            </tbody></table>
+          )}
+          <p className="muted">Safety: wear the treadmill's safety clip. Space or Escape stops the belt from the keyboard, and the treadmill's own stop button always works.</p>
+        </div>
+      )}
+
+      {state === 'finished' && view.elapsed > 0 && (
+        <div className="panel">
+          <button onClick={saveFit}>Save .FIT</button>{' '}
+          <button onClick={uploadToStrava} disabled={upload.state === 'busy'}>Upload to Strava</button>{' '}
+          {upload.text && <span className={upload.state === 'error' ? 'warn-text' : 'muted'}>{upload.text} {upload.url && <a href={upload.url} target="_blank" rel="noreferrer">Open</a>}</span>}
+        </div>
+      )}
+    </>
+  );
+}

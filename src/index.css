@@ -53,3 +53,30 @@ label small { color: #8b93a3; }
 .gear button { font-size: 22px; width: 44px; height: 44px; padding: 0; }
 .ctl-list { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .raw { background: #0b0d11; color: #9fe6b8; font-size: 12px; padding: 10px; border-radius: 8px; max-height: 220px; overflow: auto; margin: 0; }
+.modes { display: flex; gap: 6px; justify-content: center; padding: 10px 0 0; }
+.modes button { background: #232733; color: #c9d1e0; border-radius: 999px; padding: 6px 18px; }
+.modes button.on { background: #2b6fff; color: #fff; }
+.run-controls { display: flex; gap: 12px; align-items: center; margin-top: 16px; }
+.run-controls .go { font-size: 22px; padding: 14px 36px; background: #1fa64a; }
+.run-controls .stop { font-size: 26px; padding: 18px 44px; background: #e02424; color: #fff; font-weight: 700; }
+.run-controls .stop small { font-size: 14px; font-weight: 400; }
+.countdown { font-size: 22px; color: #ffd166; }
+.step-now { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; font-size: 18px; }
+.adjust { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
+.adjust input { width: 70px; }
+.progress { height: 8px; background: #232733; border-radius: 4px; margin-top: 12px; overflow: hidden; }
+.progress div { height: 100%; background: #2b6fff; }
+.steps { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 14px; }
+.steps td { padding: 4px 6px; border-top: 1px solid #262a35; }
+.muted { color: #8b93a3; }
+.warn-text { color: #ff8a8a; }
+.home { max-width: 1000px; margin: 0 auto; padding: 30px 20px; }
+.home h1 { margin-bottom: 4px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; margin-top: 20px; }
+.tile { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; text-align: left; background: #181b22; border: 1px solid #262a35; border-radius: 16px; padding: 22px; color: #e6e9ef; min-height: 170px; transition: transform .1s, border-color .1s; }
+.tile:hover:not(:disabled) { transform: translateY(-2px); border-color: #2b6fff; }
+.tile:disabled { opacity: .55; cursor: default; }
+.tile-icon { font-size: 34px; }
+.tile-title { font-size: 20px; font-weight: 650; display: flex; gap: 8px; align-items: center; }
+.tile-title em { font-size: 11px; font-style: normal; background: #2a2f3a; padding: 2px 8px; border-radius: 999px; color: #a9b1c1; font-weight: 500; }
+.tile-text { font-size: 14px; color: #a9b1c1; }

@@ -166,7 +166,7 @@ export default function App() {
   return (
     <div className="app">
       <header>
-        <h1>Ride</h1>
+        <h1>Bike</h1>
         <div className="devices">
           <span className={`pill ${trainer ? 'on' : ''}`}>{trainer ? trainer.name : 'No trainer'}</span>
           <button onClick={connectTrainer}>Connect trainer</button>

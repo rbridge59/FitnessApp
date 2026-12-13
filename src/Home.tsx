@@ -1,0 +1,28 @@
+export type Page = 'home' | 'ride' | 'run' | 'darts' | 'health';
+
+const TILES: { page: Page; title: string; text: string; icon: string; soon?: boolean }[] = [
+  { page: 'ride', title: 'Bike', text: 'Ride real-world routes in 3D on the KICKR, with the Climb, virtual gears and Zwift controllers.', icon: '🚴' },
+  { page: 'run', title: 'Treadmill', text: 'Walking and running workouts that set the speed and incline for you.', icon: '🏃' },
+  { page: 'darts', title: 'Darts', text: 'Automatic scoring from cameras on the dartboard.', icon: '🎯', soon: true },
+  { page: 'health', title: 'Health', text: 'Garmin, Withings and Hume data in one dashboard.', icon: '❤️', soon: true },
+];
+
+export function Home({ go }: { go: (p: Page) => void }) {
+  const hour = new Date().getHours();
+  const hello = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
+  return (
+    <div className="home">
+      <h1>{hello}</h1>
+      <p className="muted">What are we doing today?</p>
+      <div className="tiles">
+        {TILES.map((t) => (
+          <button key={t.page} className={`tile ${t.soon ? 'soon' : ''}`} onClick={() => !t.soon && go(t.page)} disabled={t.soon}>
+            <span className="tile-icon">{t.icon}</span>
+            <span className="tile-title">{t.title}{t.soon && <em>Coming soon</em>}</span>
+            <span className="tile-text">{t.text}</span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
