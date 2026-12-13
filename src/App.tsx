@@ -9,6 +9,8 @@ import { ElevationProfile } from './ui/ElevationProfile';
 import { Flyover, type CameraMode } from './ui/Flyover';
 import { WORLD_ROUTES, loadWorldRoute } from './sim/worldRoutes';
 import { StravaPanel } from './ui/StravaPanel';
+import { ControllersPanel } from './ui/ControllersPanel';
+import { GEAR_COUNT, NEUTRAL_GEAR, gearFactor, resistanceForGear } from './sim/gears';
 import { stravaUpload, type StravaStatus } from './strava';
 import './index.css';
 
@@ -35,6 +37,8 @@ export default function App() {
   const [simPower, setSimPower] = useState(180);
   const [state, setState] = useState<RideState>('idle');
   const [camera, setCamera] = useState<CameraMode>('chase');
+  const [gear, setGear] = useState(NEUTRAL_GEAR);
+  const shift = useCallback((d: number) => setGear((g) => Math.min(GEAR_COUNT, Math.max(1, g + d))), []);
   const [strava, setStrava] = useState<StravaStatus | null>(null);
   const [upload, setUpload] = useState<{ state: 'idle' | 'busy' | 'done' | 'error'; text?: string; url?: string | null }>({ state: 'idle' });
   const hasMap = route.points[0].lat !== undefined;
@@ -85,7 +89,7 @@ export default function App() {
         r.speed = stepSpeed(r.speed, power, grade, dt, rider);
         r.distance += r.speed * dt;
         r.elapsed += dt;
-        trainer?.setGrade(grade * (difficulty / 100));
+        trainer?.setResistance(resistanceForGear(grade * (difficulty / 100), gearFactor(gear)));
         if (r.elapsed - r.lastSample >= 1) {
           r.lastSample = r.elapsed;
           const pos = positionAt(route, r.distance);
@@ -94,7 +98,7 @@ export default function App() {
             speed: r.speed, distance: r.distance, altitude: elevationAt(route, r.distance), lat: pos?.lat, lon: pos?.lon,
           });
         }
-        if (r.distance >= route.lengthM) { r.distance = route.lengthM; setState('finished'); trainer?.setGrade(0); }
+        if (r.distance >= route.lengthM) { r.distance = route.lengthM; setState('finished'); trainer?.setResistance({ gradePct: 0 }); }
       }
       setView({
         power, cadence: Math.round(live.current.cadence ?? 0), hr: Math.round(live.current.hr ?? 0),
@@ -102,14 +106,14 @@ export default function App() {
       });
     }, DT * 1000);
     return () => clearInterval(id);
-  }, [state, route, rider, difficulty, trainer, hrm]);
+  }, [state, route, rider, difficulty, trainer, hrm, gear]);
 
   const start = () => {
     if (state === 'idle' || state === 'finished') setUpload({ state: 'idle' });
     if (state === 'idle' || state === 'finished') ride.current = { distance: 0, speed: 0, elapsed: 0, samples: [], lastSample: 0 };
     setState('riding');
   };
-  const reset = () => { ride.current = { distance: 0, speed: 0, elapsed: 0, samples: [], lastSample: 0 }; setState('idle'); trainer?.setGrade(0); };
+  const reset = () => { ride.current = { distance: 0, speed: 0, elapsed: 0, samples: [], lastSample: 0 }; setState('idle'); trainer?.setResistance({ gradePct: 0 }); };
 
   const buildFit = async () => {
     const { encodeActivity } = await import('./fit/exportFit'); // FIT SDK is large; load on demand
@@ -195,6 +199,7 @@ export default function App() {
         <Metric label="Distance" value={(view.distance / 1000).toFixed(2)} unit="km" />
         <Metric label="Time" value={fmtTime(view.elapsed)} />
         <Metric label="Gradient" value={`${view.grade.toFixed(1)}%`} className={gradeClass} big />
+        <Metric label="Gear" value={`${gear}/${GEAR_COUNT}`} />
       </section>
 
       <section className="route">
@@ -224,6 +229,8 @@ export default function App() {
           </label>
         </section>
       )}
+
+      <ControllersPanel gear={gear} onShift={shift} setError={setError} />
 
       <StravaPanel onStatus={setStrava} />
 

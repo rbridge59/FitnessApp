@@ -45,3 +45,11 @@ input[type=range] { padding: 0; }
 a { color: #8ab4ff; }
 .loading { color: #8ab4ff; font-style: normal; margin-left: 6px; }
 label small { color: #8b93a3; }
+.controllers { display: flex; flex-direction: column; gap: 10px; }
+.gear { display: flex; align-items: center; gap: 14px; }
+.gear > div { display: flex; align-items: baseline; gap: 6px; }
+.gear b { font-size: 34px; font-variant-numeric: tabular-nums; }
+.gear .label { font-size: 12px; text-transform: uppercase; color: #8b93a3; margin-right: 4px; }
+.gear button { font-size: 22px; width: 44px; height: 44px; padding: 0; }
+.ctl-list { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.raw { background: #0b0d11; color: #9fe6b8; font-size: 12px; padding: 10px; border-radius: 8px; max-height: 220px; overflow: auto; margin: 0; }

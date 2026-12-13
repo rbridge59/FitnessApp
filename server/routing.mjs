@@ -14,11 +14,16 @@ export function pointsFromBrouter(geo) {
   return coords.map(([lon, lat, ele]) => ({ lat: +lat.toFixed(6), lon: +lon.toFixed(6), ele: ele ?? null }));
 }
 
-export async function loadRoute(route, { dataDir, fetchFn = fetch }) {
+export async function loadRoute(route, { dataDir, fetchFn = fetch, retryDelayMs = 2000 }) {
   const file = `${dataDir}/routes/${route.id}.json`;
   try { return JSON.parse(await readFile(file, 'utf8')); } catch { /* not cached yet */ }
-  const res = await fetchFn(brouterUrl(route.waypoints), { headers: { 'User-Agent': 'home-fitness-app' } });
-  if (!res.ok) throw new Error(`Router error ${res.status}: ${(await res.text()).slice(0, 200)}`);
+  let res;
+  for (let attempt = 0; attempt < 3; attempt++) { // brouter.de sometimes refuses work when busy
+    res = await fetchFn(brouterUrl(route.waypoints), { headers: { 'User-Agent': 'home-fitness-app' } });
+    if (res.ok) break;
+    if (attempt < 2) await new Promise((r) => setTimeout(r, retryDelayMs * (attempt + 1)));
+  }
+  if (!res.ok) throw new Error(`Route server busy, try again in a minute (${res.status}: ${(await res.text()).slice(0, 120)})`);
   const result = { id: route.id, name: route.name, points: pointsFromBrouter(await res.json()) };
   await mkdir(`${dataDir}/routes`, { recursive: true });
   await writeFile(file, JSON.stringify(result));

@@ -53,3 +53,21 @@ describe('world routes', () => {
     for (const r of routes) for (const [lon, lat] of r.waypoints) { expect(Math.abs(lat)).toBeLessThan(70); expect(Math.abs(lon)).toBeLessThanOrEqual(180); }
   });
 });
+
+// @ts-expect-error plain JS module
+import { loadRoute } from '../../server/routing.mjs';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+describe('route loading', () => {
+  it('retries when the router is busy, then caches', async () => {
+    let calls = 0;
+    const geo = { features: [{ geometry: { coordinates: [[0, 51, 10], [0.001, 51, 11]] } }] };
+    const fetchFn = async () => (++calls < 2 ? { ok: false, status: 500, text: async () => 'busy' } : { ok: true, json: async () => geo });
+    const dir = mkdtempSync(join(tmpdir(), 'routes-'));
+    const r = await loadRoute({ id: 'x', name: 'X', waypoints: [] }, { dataDir: dir, fetchFn, retryDelayMs: 1 });
+    expect(r.points).toHaveLength(2);
+    await loadRoute({ id: 'x', name: 'X', waypoints: [] }, { dataDir: dir, fetchFn, retryDelayMs: 1 });
+    expect(calls).toBe(2); // second load came from the cache
+  });
+});

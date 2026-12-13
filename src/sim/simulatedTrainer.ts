@@ -15,7 +15,7 @@ export class SimulatedTrainer implements Trainer {
     }, 1000);
   }
 
-  async setGrade(gradePct: number) { this.lastGrade = gradePct; }
+  async setResistance(r: { gradePct: number }) { this.lastGrade = r.gradePct; }
   disconnect() { clearInterval(this.timer); }
 }
 

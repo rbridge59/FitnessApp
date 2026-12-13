@@ -66,7 +66,8 @@ export function encodeSimulation(p: SimParams): Uint8Array {
 export interface Trainer {
   readonly name: string;
   onData: (d: BikeData) => void;
-  setGrade(gradePct: number): Promise<void>;
+  /** Send road gradient (and optionally rolling/wind resistance, used for virtual gears). */
+  setResistance(r: { gradePct: number; crr?: number; cw?: number }): Promise<void>;
   disconnect(): void;
 }
 
@@ -76,7 +77,7 @@ export class FtmsTrainer implements Trainer {
   private cp?: BluetoothRemoteGATTCharacteristic;
   private device?: BluetoothDevice;
   private queue: Promise<void> = Promise.resolve();
-  private lastGrade = NaN;
+  private lastKey = '';
 
   get name() { return this.device?.name ?? 'Trainer'; }
 
@@ -107,11 +108,12 @@ export class FtmsTrainer implements Trainer {
     return this.queue;
   }
 
-  async setGrade(gradePct: number) {
-    const g = Math.round(gradePct * 10) / 10;
-    if (g === this.lastGrade) return; // avoid flooding the trainer (and moving the Climb needlessly)
-    this.lastGrade = g;
-    await this.write(encodeSimulation({ gradePct: g }));
+  async setResistance(r: { gradePct: number; crr?: number; cw?: number }) {
+    const p = { gradePct: Math.round(r.gradePct * 10) / 10, crr: Math.round((r.crr ?? 0.004) * 10000) / 10000, cw: Math.round((r.cw ?? 0.51) * 100) / 100 };
+    const key = `${p.gradePct}|${p.crr}|${p.cw}`;
+    if (key === this.lastKey) return; // avoid flooding the trainer (and moving the Climb needlessly)
+    this.lastKey = key;
+    await this.write(encodeSimulation(p));
   }
 
   disconnect() { this.device?.gatt?.disconnect(); }
