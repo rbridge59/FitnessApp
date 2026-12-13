@@ -1,1 +1,1 @@
-{ "name": "fitness-api", "private": true, "type": "module", "scripts": { "start": "node index.mjs" } }
+{"name":"fitness-api","private":true,"type":"module","scripts":{"start":"node index.mjs"},"dependencies":{"@anthropic-ai/sdk":"^1.20.0","zod":"^4.6.7"}}

@@ -26,15 +26,29 @@ export function makeHass({ url, token, fetchImpl = fetch }) {
   const base = String(url ?? '').replace(/\/+$/, '');
   const configured = Boolean(base && token);
   let cache = { at: 0, data: null };
-  async function call(path) {
+  async function call(path, body) {
     if (!configured) throw Object.assign(new Error('Home Assistant is not set up on the server yet (HASS_URL and HASS_TOKEN in .env).'), { status: 503 });
-    const res = await fetchImpl(`${base}${path}`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15000) });
+    const res = await fetchImpl(`${base}${path}`, {
+      method: body ? 'POST' : 'GET',
+      headers: { Authorization: `Bearer ${token}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(15000),
+    });
     if (res.status === 401) throw Object.assign(new Error('Home Assistant rejected the token. Make a new long-lived token and put it in HASS_TOKEN.'), { status: 502 });
     if (!res.ok) throw Object.assign(new Error(`Home Assistant error ${res.status}`), { status: 502 });
     return res.json();
   }
   return {
     configured,
+    /** Notification services (e.g. mobile_app_russells_iphone). */
+    async notifyServices() {
+      const all = await call('/api/services');
+      return Object.keys(all.find((d) => d.domain === 'notify')?.services ?? {}).filter((n) => n !== 'notify' && n !== 'send_message' && n !== 'persistent_notification').sort();
+    },
+    /** Send a notification through one notify service only (the service name is checked first). */
+    async notify(service, title, message) {
+      if (!/^[a-z0-9_]+$/.test(String(service))) throw Object.assign(new Error('Bad notify service'), { status: 400 });
+      await call(`/api/services/notify/${service}`, { title, message });
+    },
     async states() {
       if (cache.data && Date.now() - cache.at < 60_000) return cache.data;
       const data = compactStates(await call('/api/states'));

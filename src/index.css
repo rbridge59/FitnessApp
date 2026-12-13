@@ -195,3 +195,64 @@ label small { color: #8b93a3; }
 .weight-stepper input { width: 64px; text-align: center; }
 .weight-stepper .row { align-items: center; }
 .advice { margin: 4px 0; padding-left: 18px; }
+/* ---- Tabs, Today, goals, check-in ---- */
+.tabs { display: flex; gap: 8px; margin: 8px 0 14px; flex-wrap: wrap; }
+.tabs .on { background: var(--accent, #4f8cff); color: #fff; }
+.today-top { display: grid; grid-template-columns: 1.4fr 1fr; gap: 14px; }
+@media (max-width: 800px) { .today-top { grid-template-columns: 1fr; } }
+.readiness .row { display: flex; gap: 18px; align-items: center; }
+.readiness .parts { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; flex: 1; }
+.readiness .bar { display: inline-block; width: 60px; height: 8px; border-radius: 4px; background: rgba(255,255,255,.1); margin-right: 8px; vertical-align: middle; overflow: hidden; }
+.readiness .bar span { display: block; height: 100%; }
+.ring { position: relative; flex: none; }
+.ring-text { position: absolute; inset: 0; display: grid; place-items: center; font-size: 1.1rem; }
+.readiness .ring-text b { font-size: 2rem; }
+.suggestion { border-left: 4px solid; }
+.sug-title { font-size: 1.4rem; font-weight: 700; margin: 4px 0; }
+a.button { display: inline-block; padding: 8px 16px; border-radius: 8px; text-decoration: none; background: var(--accent, #4f8cff); color: #fff; font-weight: 600; }
+.goal-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+.goal-card { display: flex; gap: 12px; align-items: center; padding: 8px; border-radius: 10px; background: rgba(255,255,255,.03); }
+.goal-label { font-weight: 600; }
+.goal-editor .row { display: flex; gap: 8px; align-items: center; margin-bottom: 6px; flex-wrap: wrap; }
+.goal-editor .grow { flex: 1; min-width: 200px; }
+.goal-editor input[type=number] { width: 90px; }
+.checkin .scale { display: flex; align-items: center; gap: 6px; margin: 6px 0; flex-wrap: wrap; }
+.checkin .scale > span { width: 170px; }
+.checkin .scale button { min-width: 42px; }
+.checkin .scale button.on { background: var(--accent, #4f8cff); color: #fff; }
+.checkin input { width: 100%; max-width: 420px; margin: 6px 0; }
+.mood-strip { margin-top: 8px; font-size: 1.3rem; letter-spacing: 2px; }
+.week-lines { margin: 8px 0; padding-left: 18px; }
+.ai-review { margin-top: 10px; padding: 12px 14px; border-radius: 10px; background: rgba(79,140,255,.08); }
+.ai-review h4 { margin: 0 0 6px; }
+.ai-review ul { margin: 4px 0 8px; padding-left: 18px; }
+/* ---- Food ---- */
+.food-total .kcal-bar { height: 14px; border-radius: 7px; background: rgba(255,255,255,.1); overflow: hidden; }
+.food-total .kcal-bar div { height: 100%; transition: width .3s; }
+.food-total p { margin: 6px 0; }
+.food-actions { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0; }
+.food-actions button { flex: 1; min-width: 140px; padding: 12px; font-size: 1rem; }
+.scan-video { width: 100%; max-height: 50vh; border-radius: 10px; background: #000; object-fit: cover; }
+.product { display: flex; gap: 12px; align-items: flex-start; }
+.product img { width: 90px; border-radius: 8px; background: #fff; }
+.product .row, .photo-add .row, .manual-add .row, .scan .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin: 6px 0; }
+.manual-add input, .photo-add > input { width: 100%; margin: 4px 0; }
+.manual-add .row input { width: 90px; flex: 1; }
+.file-btn { cursor: pointer; display: inline-block; margin: 6px 0; }
+.meal-preview { max-width: 100%; max-height: 260px; border-radius: 10px; display: block; margin: 6px 0; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.food-table td:nth-child(2) { white-space: nowrap; }
+/* ---- Settings ---- */
+.settings-page section { margin-bottom: 14px; }
+.form-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; margin: 10px 0; }
+.form-grid label, .settings-page label { display: flex; flex-direction: column; gap: 4px; }
+.settings-page label.check { flex-direction: row; align-items: center; gap: 6px; }
+.settings-page .row { display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-end; margin: 8px 0; }
+.settings-page .row label { flex-direction: row; align-items: center; gap: 6px; }
+.alert-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 4px; margin: 8px 0; }
+.toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: #222b3a; color: #fff; padding: 10px 16px; border-radius: 10px; box-shadow: 0 4px 20px rgba(0,0,0,.4); cursor: pointer; z-index: 50; }
+.voice-pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; background: rgba(61,220,132,.15); font-size: .85rem; }
+.voice-pill.off { background: rgba(255,255,255,.08); }
+@media (max-width: 600px) { nav.modes { flex-wrap: wrap; } .app { padding: 10px; } }
+.food .detail-head .row { display: flex; gap: 10px; align-items: center; } .food .detail-head h3 { margin: 0; }
+.settings-page { max-width: 920px; }

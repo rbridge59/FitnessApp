@@ -6,6 +6,7 @@ import { kcalFor, lastKg, nextKg, PLANS, rememberKg, type Plan, type PlanSet } f
 import { busy, praise, say, voiceOn } from './trainer/coach';
 import { detect, loadTracker } from './trainer/tracker';
 import { reportLive, saveWorkout } from './activity';
+import { useVoiceCommands } from './voice/commands';
 
 type Stage = 'idle' | 'ready' | 'set' | 'rest' | 'done';
 interface SetResult { ex: string; reps: number; target?: number; seconds: number; targetS?: number; formPct: number; kg?: number }
@@ -154,13 +155,25 @@ export function TrainerPage() {
 
   const st = s.current; const ex = current(); const c = st.counter;
   const now = performance.now();
+  const endWorkout = () => { finishSet(); s.current.stage = 'done'; speechSynthesis.cancel(); saveSession(); redraw(); };
+  const voiceCmd = useVoiceCommands(camOn && ['ready', 'set', 'rest'].includes(st.stage), {
+    next: ['next', 'done', 'skip'], rest: ['skip rest', 'ready'], finish: ['finish', 'end workout', 'stop workout'], status: ['how many', 'status', 'repeat'],
+    heavier: ['heavier', 'add weight'], lighter: ['lighter', 'less weight'],
+  }, {
+    next: () => { if (s.current.stage === 'set') finishSet(); else if (s.current.stage === 'rest' || s.current.stage === 'ready') beginReady(s.current.stage === 'rest' ? s.current.idx + 1 : s.current.idx); },
+    rest: () => { if (s.current.stage === 'rest') beginReady(s.current.idx + 1); },
+    finish: endWorkout,
+    status: () => { const cc = s.current.counter; say(cc ? `${cc.reps} reps${s.current.set?.reps ? ` of ${s.current.set.reps}` : ''}` : 'Get ready', { urgent: true }); },
+    heavier: () => { const e = current(); if (e?.equip?.dumbbells) { rememberKg(e.id, lastKg(e.id) + 1); say(`${lastKg(e.id)} kilos`, { urgent: true }); redraw(); } },
+    lighter: () => { const e = current(); if (e?.equip?.dumbbells) { rememberKg(e.id, Math.max(0, lastKg(e.id) - 1)); say(`${lastKg(e.id)} kilos`, { urgent: true }); redraw(); } },
+  });
   const plan = PLANS.find((p) => p.id === planId)!;
   const left = (secs: number) => Math.max(0, Math.ceil(secs - (now - st.stageStart) / 1000));
   const meter = c && ex && ex.kind === 'reps' ? Math.max(0, Math.min(1, (c.value - ex.down) / (ex.up - ex.down))) : null;
 
   return (
     <div className="trainer">
-      <header className="top"><h1>Personal trainer</h1></header>
+      <header className="top"><h1>Personal trainer</h1>{voiceCmd.status !== 'off' && <span className={`voice-pill ${voiceCmd.status === 'error' ? 'off' : ''}`}>🎙️ {voiceCmd.status === 'error' ? 'Microphone blocked' : `Say "next", "skip rest", "heavier" or "finish"${voiceCmd.heard ? ` · heard: ${voiceCmd.heard}` : ''}`}</span>}</header>
       <div className="trainer-grid">
         <div className="mirror">
           <video ref={video} playsInline muted />
@@ -217,7 +230,7 @@ export function TrainerPage() {
               <WeightStepper ex={st.stage === 'rest' && st.plan && st.idx + 1 < st.plan.sets.length ? exerciseById(st.plan.sets[st.idx + 1].ex) : ex} onChange={redraw} />
               {st.stage === 'set' && <button onClick={finishSet}>{st.plan ? 'Next exercise' : 'Finish'}</button>}
               {st.stage === 'rest' && <button onClick={() => beginReady(st.idx + 1)}>Skip rest</button>}
-              <button className="danger" onClick={() => { finishSet(); s.current.stage = 'done'; speechSynthesis.cancel(); saveSession(); redraw(); }}>End workout</button>
+              <button className="danger" onClick={endWorkout}>End workout</button>
             </>
           )}
         </aside>

@@ -109,3 +109,17 @@ export const BUILT_IN_ROUTES: Route[] = [
   synthetic('Beacon Hill Climb (6 km, ~6%)', 6000, (d) => 100 + Math.min(d, 5500) * 0.06 + 8 * Math.sin(d / 300)),
   synthetic('Ridge Intervals (12 km)', 12000, (d) => 50 + 40 * Math.max(0, Math.sin(d / 800)) ** 2),
 ];
+
+/** A route from a Garmin (or any) .FIT activity file: GPS positions and altitude from its records. */
+export async function parseFit(name: string, bytes: Uint8Array): Promise<Route> {
+  const { Decoder, Stream } = await import('@garmin/fitsdk');
+  const dec = new Decoder(Stream.fromByteArray(bytes));
+  if (!dec.isFIT()) throw new Error("That isn't a .FIT file");
+  const { messages } = dec.read();
+  const semi = 180 / 2 ** 31;
+  const recs = (messages.recordMesgs ?? []) as { positionLat?: number; positionLong?: number; enhancedAltitude?: number; altitude?: number }[];
+  const pts = recs.filter((r) => r.positionLat !== undefined && r.positionLong !== undefined)
+    .map((r) => ({ lat: r.positionLat! * semi, lon: r.positionLong! * semi, ele: r.enhancedAltitude ?? r.altitude ?? null }));
+  if (pts.length < 2) throw new Error('This .FIT file has no GPS track (indoor activities have none).');
+  return routeFromLatLon(name, pts);
+}

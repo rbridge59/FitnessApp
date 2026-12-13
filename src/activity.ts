@@ -1,6 +1,7 @@
 // Shares live workout numbers and finished-workout summaries with the server, so the Health page
 // (on any device) can show them. Does nothing if no app key is set on this browser.
 import { getAppKey } from './strava';
+import { postOrQueue } from './api';
 import type { Sample } from './fit/exportFit';
 
 export interface LiveSnapshot {
@@ -17,6 +18,8 @@ const post = (path: string, body: unknown) => {
   if (!key) return Promise.resolve();
   return fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-App-Key': key }, body: JSON.stringify(body), keepalive: true }).then(() => {}, () => {});
 };
+// Finished workouts must not be lost when offline, so they go through the outbox.
+const postKeep = (path: string, body: unknown) => postOrQueue(path, body).then(() => {});
 
 let lastSent = 0;
 export function reportLive(s: LiveSnapshot, force = false) {
@@ -51,7 +54,7 @@ const saved = new Set<string>();
 export function saveWorkout(w: WorkoutSummary | null) {
   if (!w || saved.has(w.start)) return;
   saved.add(w.start);
-  post('/api/activity/workouts', w);
+  void postKeep('/api/activity/workouts', w);
 }
 
 async function get<T>(path: string): Promise<T> {

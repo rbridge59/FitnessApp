@@ -4,6 +4,10 @@ import { LineChart, Sparkline } from './health/Chart';
 import { getAppKey, setAppKey } from './strava';
 import { BodyPodSection } from './health/WeighIn';
 import { fetchLive, fetchWorkouts, type LiveSnapshot, type WorkoutSummary } from './activity';
+import { TodayView } from './health/Today';
+import { FoodView } from './health/Food';
+import { api, type Insights } from './api';
+import { shareWorkout } from './health/share';
 
 const hms = (s: number) => { const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = Math.floor(s % 60); return `${h ? `${h}:` : ''}${String(m).padStart(h ? 2 : 1, '0')}:${String(x).padStart(2, '0')}`; };
 const pace = (kmh: number) => (kmh < 1 ? '–' : `${Math.floor(60 / kmh)}:${String(Math.round((60 / kmh % 1) * 60)).padStart(2, '0')}`);
@@ -61,7 +65,7 @@ function Workouts() {
         <div className="health-card"><span className="label">Time this week</span><span className="value">{hms(wk.reduce((a, w) => a + w.durationS, 0))}</span></div>
         <div className="health-card"><span className="label">Distance this week</span><span className="value">{(wk.reduce((a, w) => a + w.distanceM, 0) / 1000).toFixed(1)} <small>km</small></span></div>
       </div>
-      <table className="steps workouts"><thead><tr><th></th><th>When</th><th>Workout</th><th>Time</th><th>Distance</th><th>Avg</th><th>Heart rate</th><th>Power</th></tr></thead><tbody>
+      <table className="steps workouts"><thead><tr><th></th><th>When</th><th>Workout</th><th>Time</th><th>Distance</th><th>Avg</th><th>Heart rate</th><th>Power</th><th></th></tr></thead><tbody>
         {list.slice(0, 20).map((w) => (
           <tr key={w.start}>
             <td>{w.kind === 'bike' ? '🚴' : w.kind === 'strength' ? '💪' : '🏃'}</td>
@@ -70,6 +74,7 @@ function Workouts() {
             <td>{w.kind === 'strength' ? `${w.formPct ?? '–'}% form${w.volumeKg ? ` · ${w.volumeKg} kg lifted` : ''}` : w.kind === 'run' ? `${pace(w.avgSpeedKmh)} /km` : `${w.avgSpeedKmh} km/h`}</td>
             <td>{w.avgHr ? `${w.avgHr} avg · ${w.maxHr} max` : '–'}</td>
             <td>{w.avgPower ? `${w.avgPower} W avg` : '–'}</td>
+            <td><button className="secondary" title="Share" onClick={() => shareWorkout(w)}>Share</button></td>
           </tr>
         ))}
       </tbody></table>
@@ -94,6 +99,10 @@ export function HealthPage() {
   const [days, setDays] = useState(30);
   const [detail, setDetail] = useState<[number, number][] | null>(null);
   const [filter, setFilter] = useState('');
+  const [tab, setTab] = useState<'today' | 'food' | 'data'>((localStorage.getItem('health.tab') as 'today') ?? 'today');
+  const [kcalTarget, setKcalTarget] = useState<number | undefined>();
+  useEffect(() => { localStorage.setItem('health.tab', tab); }, [tab]);
+  useEffect(() => { if (key && tab === 'food') api<Insights>('/api/insights').then((r) => setKcalTarget(r.calorieTarget), () => {}); }, [key, tab]);
 
   const load = useCallback(async () => {
     setError('');
@@ -152,9 +161,16 @@ export function HealthPage() {
       </header>
       {error && <p className="warn" onClick={() => setError('')}>{error}{/key/i.test(error) && <> <button className="secondary" onClick={() => { setAppKey(''); setKey(''); }}>Change key</button></>}</p>}
       {!configured && <p className="warn">The server isn't connected to Home Assistant yet. Add HASS_URL and HASS_TOKEN to the server's .env file (see docs/health.md).</p>}
-      {!sensors && !error && <p className="muted">Loading…</p>}
+      <div className="tabs">
+        {(['today', 'food', 'data'] as const).map((t) => <button key={t} className={tab === t ? 'on' : 'secondary'} onClick={() => setTab(t)}>{t === 'today' ? 'Today' : t === 'food' ? 'Food' : 'Body & data'}</button>)}
+      </div>
 
       <LivePanel />
+
+      {tab === 'today' && <TodayView />}
+      {tab === 'food' && <FoodView target={kcalTarget} />}
+      {tab === 'data' && <>
+      {!sensors && !error && <p className="muted">Loading…</p>}
 
       {selected && (
         <div className="panel">
@@ -220,6 +236,7 @@ export function HealthPage() {
           })}
         </details>
       )}
+      </>}
     </>
   );
 }

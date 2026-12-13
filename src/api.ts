@@ -1,0 +1,76 @@
+// Shared client for the private API. Writes that fail because the server can't be reached
+// are kept in an outbox in this browser and sent when it's back (offline mode).
+import { getAppKey } from './strava';
+
+export async function api<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
+  const res = await fetch(path, {
+    method: init.method ?? 'GET',
+    headers: { 'X-App-Key': getAppKey(), ...(init.body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
+    body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
+  });
+  const body = await res.json().catch(() => ({ error: `Server error ${res.status}` }));
+  if (!res.ok) throw Object.assign(new Error(body.error ?? `Server error ${res.status}`), { status: res.status });
+  return body as T;
+}
+
+interface Pending { path: string; body: unknown; at: number }
+const OUTBOX = 'outbox';
+const readOutbox = (): Pending[] => { try { return JSON.parse(localStorage.getItem(OUTBOX) ?? '[]'); } catch { return []; } };
+const writeOutbox = (p: Pending[]) => localStorage.setItem(OUTBOX, JSON.stringify(p.slice(-500)));
+export const outboxSize = () => readOutbox().length;
+
+/** POST that survives being offline: queued and retried later if the network fails. */
+export async function postOrQueue(path: string, body: unknown): Promise<'sent' | 'queued' | 'nokey'> {
+  if (!getAppKey()) return 'nokey';
+  try {
+    const res = await fetch(path, { method: 'POST', headers: { 'X-App-Key': getAppKey(), 'Content-Type': 'application/json' }, body: JSON.stringify(body), keepalive: true });
+    if (res.status >= 500 && res.status !== 501) throw new Error('server');
+    return 'sent';
+  } catch {
+    writeOutbox([...readOutbox(), { path, body, at: Date.now() }]);
+    return 'queued';
+  }
+}
+
+let flushing = false;
+export async function flushOutbox() {
+  if (flushing || !getAppKey()) return;
+  flushing = true;
+  try {
+    let list = readOutbox();
+    while (list.length) {
+      const p = list[0];
+      const res = await fetch(p.path, { method: 'POST', headers: { 'X-App-Key': getAppKey(), 'Content-Type': 'application/json' }, body: JSON.stringify(p.body) }).catch(() => null);
+      if (!res || res.status >= 500) break;
+      list = list.slice(1); writeOutbox(list);
+    }
+  } finally { flushing = false; }
+}
+if (typeof window !== 'undefined') {
+  window.addEventListener('online', () => { void flushOutbox(); });
+  setInterval(() => { if (readOutbox().length) void flushOutbox(); }, 60_000);
+  setTimeout(() => { void flushOutbox(); }, 3000);
+}
+
+/** Download a file from the private API (export). */
+export async function download(path: string, filename: string) {
+  const res = await fetch(path, { headers: { 'X-App-Key': getAppKey() } });
+  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? `Server error ${res.status}`);
+  const url = URL.createObjectURL(await res.blob());
+  const a = Object.assign(document.createElement('a'), { href: url, download: filename });
+  a.click(); setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
+// ---------- Types shared with the server ----------
+export interface Profile {
+  name?: string; heightCm?: number; birthYear?: number; sex?: 'male' | 'female'; activity?: number;
+  maxHr?: number; ftp?: number; notifyService?: string; alertsOn?: boolean; alerts?: Record<string, boolean>;
+  quietStart?: number; quietEnd?: number; inactiveDays?: number; voiceCommands?: boolean;
+}
+export interface Goal { id: string; type: string; target: number; adaptive?: boolean; startKg?: number; label?: string; unit?: string; period?: string; progress?: { current: number; pct: number; trendKgPerWeek?: number }; history?: { week: string; target: number; pct: number }[] }
+export interface Readiness { score: number | null; parts: { key: string; label: string; score: number; note: string }[]; suggestion: { level: string; title: string; text: string; link: string; workout?: string } }
+export interface WeekStats { sessions: number; minutes: number; bikeKm: number; runKm: number; strengthKg: number; kcal: number; steps?: number; sleepH?: number; rhr?: number; weightKg?: number; mood?: number; stress?: number; kcalInAvg?: number }
+export interface AiReview { headline: string; summary: string; wins: string[]; watch: string[]; nextWeek: string[] }
+export interface Insights { readiness: Readiness; summary: { weekOf: string; thisWeek: WeekStats; lastWeek: WeekStats; lines: string[] }; goals: Goal[]; calorieTarget?: number; ai: AiReview | null; aiAt: string | null; aiConfigured: boolean }
+export interface MoodEntry { time: string; mood?: number; stress?: number; energy?: number; note?: string }
+export interface FoodEntry { time: string; name: string; kcal: number; protein?: number; carbs?: number; fat?: number; source?: 'barcode' | 'photo' | 'manual'; barcode?: string; grams?: number; meal?: string }

@@ -6,8 +6,10 @@ import { Home, type Page } from './Home.tsx';
 import { DartsPage } from './DartsPage.tsx';
 import { HealthPage } from './HealthPage.tsx';
 import { TrainerPage } from './TrainerPage.tsx';
+import { SettingsPage, KeyGate } from './SettingsPage.tsx';
+import { FoodView } from './health/Food.tsx';
 
-const PAGES: Page[] = ['home', 'ride', 'run', 'darts', 'health', 'trainer'];
+const PAGES: Page[] = ['home', 'ride', 'run', 'darts', 'health', 'trainer', 'food', 'settings'];
 const fromHash = (): Page => { const p = location.hash.replace('#/', '') as Page; return PAGES.includes(p) ? p : 'home'; };
 
 function Root() {
@@ -23,15 +25,21 @@ function Root() {
         <button className={page === 'trainer' ? 'on' : ''} onClick={() => go('trainer')}>Trainer</button>
         <button className={page === 'darts' ? 'on' : ''} onClick={() => go('darts')}>Darts</button>
         <button className={page === 'health' ? 'on' : ''} onClick={() => go('health')}>Health</button>
+        <button className={page === 'food' ? 'on' : ''} onClick={() => go('food')}>Food</button>
+        <button className={page === 'settings' ? 'on' : ''} onClick={() => go('settings')} title="Settings">⚙️</button>
       </nav>
       {page === 'home' && <Home go={go} />}
       {page === 'ride' && <App />}
       {page === 'run' && <div className="app"><RunPage /></div>}
       {page === 'darts' && <div className="app"><DartsPage /></div>}
+      {page === 'food' && <div className="app"><header><h1>Food</h1></header><KeyGate><FoodView /></KeyGate></div>}
+      {page === 'settings' && <div className="app"><SettingsPage /></div>}
       {page === 'trainer' && <div className="app"><TrainerPage /></div>}
       {page === 'health' && <div className="app"><HealthPage /></div>}
     </>
   );
 }
+
+if ('serviceWorker' in navigator && import.meta.env.PROD) window.addEventListener('load', () => { navigator.serviceWorker.register('/sw.js').catch(() => {}); });
 
 createRoot(document.getElementById('root')!).render(<StrictMode><Root /></StrictMode>);

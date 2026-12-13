@@ -1,9 +1,10 @@
-export type Page = 'home' | 'ride' | 'run' | 'darts' | 'health' | 'trainer';
+export type Page = 'home' | 'ride' | 'run' | 'darts' | 'health' | 'trainer' | 'food' | 'settings';
 
 const TILES: { page: Page; title: string; text: string; icon: string; soon?: boolean }[] = [
   { page: 'ride', title: 'Bike', text: 'Ride real-world routes in 3D on the KICKR, with the Climb, virtual gears and Zwift controllers.', icon: '🚴' },
   { page: 'run', title: 'Treadmill', text: 'Walking and running workouts that set the speed and incline for you.', icon: '🏃' },
   { page: 'trainer', title: 'Trainer', text: 'A camera coach that counts your reps, checks your form and talks you through guided workouts.', icon: '💪' },
+  { page: 'food', title: 'Food', text: 'Scan barcodes or photograph meals with your phone to log calories and macros.', icon: '🥗' },
   { page: 'darts', title: 'Darts', text: 'Automatic scoring from three cameras on the dartboard: 501, Cricket and more.', icon: '🎯' },
   { page: 'health', title: 'Health', text: 'Garmin, Withings and Apple Health (Hume) from Home Assistant in one dashboard.', icon: '❤️' },
 ];

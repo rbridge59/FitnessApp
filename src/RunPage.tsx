@@ -1,3 +1,4 @@
+import { useVoiceCommands } from './voice/commands';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { FtmsTreadmill, SimulatedTreadmill, type Treadmill } from './ble/treadmill';
 import { HeartRateMonitor } from './ble/heartRate';
@@ -146,6 +147,17 @@ export function RunPage() {
   };
   const pause = () => { stopBelt(); setState('paused'); };
   const finish = () => { stopBelt(); tm?.setIncline(0); setState('finished'); saveWorkout(summarise('run', workout.name, run.current.samples, run.current.climb)); };
+  const voice = useVoiceCommands(state === 'running' || state === 'paused' || state === 'countdown', {
+    stop: ['stop', 'emergency'], pause: ['pause', 'hold on'], resume: ['resume', 'go', 'start', 'continue'],
+    faster: ['faster', 'speed up'], slower: ['slower', 'slow down'], steeper: ['steeper', 'incline up', 'higher'], flatter: ['flatter', 'incline down', 'lower'], finish: ['finish', 'end workout'],
+  }, {
+    stop: () => { stopBelt(); setState((s) => (s === 'running' || s === 'countdown' ? 'paused' : s)); },
+    pause: () => { if (state === 'running') pause(); },
+    resume: () => { if (state === 'paused') begin(); },
+    faster: () => { run.current.adjSpeed += 0.5; }, slower: () => { run.current.adjSpeed -= 0.5; },
+    steeper: () => { run.current.adjIncline += 1; }, flatter: () => { run.current.adjIncline -= 1; },
+    finish: () => { if (state === 'running' || state === 'paused') finish(); },
+  });
   useEffect(() => () => saveWorkout(summarise('run', 'Treadmill', run.current.samples, run.current.climb)), []);
 
   const buildFit = async () => (await import('./fit/exportFit')).encodeActivity(run.current.samples, 'running');
@@ -172,6 +184,7 @@ export function RunPage() {
     <>
       <header>
         <h1>Treadmill</h1>
+        {voice.status !== 'off' && <span className={`voice-pill ${voice.status === 'error' ? 'off' : ''}`}>🎙️ {voice.status === 'error' ? 'Microphone blocked' : `Listening${voice.heard ? ` · ${voice.heard}` : ''}`}</span>}
         <div className="devices">
           <span className={`pill ${tm ? 'on' : ''}`}>{tm ? tm.name : 'No treadmill'}</span>
           <button onClick={connectTreadmill}>Connect treadmill</button>

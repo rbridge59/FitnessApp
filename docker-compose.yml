@@ -17,6 +17,8 @@ services:
       - STRAVA_CLIENT_SECRET=${STRAVA_CLIENT_SECRET:-}
       - HASS_URL=${HASS_URL:-}
       - HASS_TOKEN=${HASS_TOKEN:-}
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      - TZ=Europe/London
     volumes:
       - ./data:/data
 

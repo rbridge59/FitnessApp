@@ -5,6 +5,8 @@ import { readFile, writeFile, mkdir, rm } from 'node:fs/promises';
 import { authorizeUrl, exchangeCode, freshTokens, uploadFit } from './strava.mjs';
 import { loadRoute } from './routing.mjs';
 import { makeHass } from './hass.mjs';
+import { pickSensors, readiness, goalProgress, adaptGoal, weekSummary, dueAlerts, calorieTarget, toCsv, GOAL_TYPES, ALERTS, weekStart } from './wellbeing.mjs';
+import { aiConfigured, weeklyReview, mealFromPhoto } from './ai.mjs';
 
 const ROUTES = JSON.parse(await readFile(new URL('./routes.json', import.meta.url), 'utf8'));
 
@@ -35,6 +37,68 @@ function keyOk(supplied) {
   const a = Buffer.from(String(supplied ?? '')), b = Buffer.from(APP_KEY);
   return a.length === b.length && timingSafeEqual(a, b);
 }
+
+
+// ---------- Small JSON documents in the data folder ----------
+const docPath = (name) => `${DATA_DIR}/${name}.json`;
+async function loadDoc(name, fallback) { try { return JSON.parse(await readFile(docPath(name), 'utf8')); } catch { return fallback; } }
+async function saveDoc(name, value) { await mkdir(DATA_DIR, { recursive: true }); await writeFile(docPath(name), JSON.stringify(value)); }
+const jsonBody = async (req, limit = 65536) => JSON.parse((await readBody(req, limit)).toString() || '{}');
+
+/** Everything the coach features need, from the data folder and Home Assistant (cached for 5 minutes). */
+let ctxCache = { at: 0, data: null };
+async function gather() {
+  if (ctxCache.data && Date.now() - ctxCache.at < 5 * 60_000) return ctxCache.data;
+  const [workouts, body, mood, food, goals, profile] = await Promise.all([loadWorkouts(), loadJson(BODY), loadDoc('mood', []), loadDoc('food', []), loadDoc('goals', []), loadDoc('profile', {})]);
+  let sensors = {}, hist = {};
+  if (hass.configured) {
+    try {
+      sensors = pickSensors(await hass.states());
+      const ids = Object.values(sensors).map((x) => x.id);
+      hist = ids.length ? await hass.history(ids, 45) : {};
+    } catch (e) { console.error('Home Assistant:', e.message); }
+  }
+  const series = (k) => (sensors[k] ? hist[sensors[k].id] ?? [] : undefined);
+  const weights = [...body.map((w) => [Date.parse(w.time), w.weightKg]), ...(series('weight') ?? [])].filter(([t, v]) => Number.isFinite(t) && v > 20).sort((a, b) => a[0] - b[0]);
+  const data = {
+    workouts, mood, food, goals, profile, weights,
+    rhr: series('rhr'), hrv: series('hrv'), sleep: series('sleep'), sleepUnit: sensors.sleep?.unit, steps: series('steps'),
+    sleepScore: sensors.sleepScore ? Number(sensors.sleepScore.state) : undefined, kcalIn: series('kcalIn'),
+  };
+  ctxCache = { at: Date.now(), data };
+  return data;
+}
+const invalidate = () => { ctxCache.at = 0; };
+
+/** Apply adaptive goal changes (once a week) and attach this week's progress. */
+async function goalsWithProgress(ctx) {
+  let changed = false;
+  const goals = ctx.goals.map((g) => { const n = adaptGoal(g, ctx); if (n !== g) changed = true; return n; });
+  if (changed) { await saveDoc('goals', goals); ctx.goals = goals; }
+  return goals.map((g) => ({ ...g, ...GOAL_TYPES[g.type], progress: goalProgress(g, ctx) }));
+}
+
+// ---------- Alerts to the phone through Home Assistant ----------
+async function runAlerts(force = false) {
+  const profile = await loadDoc('profile', {});
+  if (!hass.configured || !profile.notifyService || (!force && profile.alertsOn === false)) return [];
+  const ctx = await gather();
+  const state = await loadDoc('alerts-state', { sent: {}, log: [] });
+  const due = dueAlerts({ ...ctx, profile, goalCtx: ctx, sent: state.sent });
+  for (const a of due) {
+    try {
+      await hass.notify(profile.notifyService, a.title, a.message);
+      state.sent[a.id] = a.key;
+      state.log = [{ at: new Date().toISOString(), id: a.id, title: a.title, message: a.message }, ...state.log].slice(0, 50);
+    } catch (e) { console.error('Notify failed:', e.message); }
+  }
+  if (due.length) await saveDoc('alerts-state', state);
+  return due;
+}
+setInterval(() => { runAlerts().catch((e) => console.error('Alerts:', e.message)); }, 15 * 60_000);
+setTimeout(() => { runAlerts().catch(() => {}); }, 30_000);
+
+const EXPORTABLE = { workouts: () => loadWorkouts(), body: () => loadJson(BODY), mood: () => loadDoc('mood', []), food: () => loadDoc('food', []), goals: () => loadDoc('goals', []) };
 
 const send = (res, status, body) => { res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(body)); };
 const redirect = (res, to) => { res.writeHead(302, { Location: to }); res.end(); };
@@ -70,13 +134,101 @@ const server = http.createServer(async (req, res) => {
         const list = await loadWorkouts();
         if (req.method === 'POST') {
           const w = JSON.parse((await readBody(req, 8192)).toString());
-          if (!w?.start || !['bike', 'run'].includes(w.kind)) return send(res, 400, { error: 'Bad workout' });
+          if (!w?.start || !['bike', 'run', 'strength'].includes(w.kind)) return send(res, 400, { error: 'Bad workout' });
           const next = [w, ...list.filter((x) => x.start !== w.start)].slice(0, 1000);
           await mkdir(DATA_DIR, { recursive: true });
-          await writeFile(WORKOUTS, JSON.stringify(next));
+          await writeFile(WORKOUTS, JSON.stringify(next)); invalidate();
           return send(res, 200, { ok: true });
         }
         return send(res, 200, { workouts: list.slice(0, 100) });
+      }
+      return send(res, 404, { error: 'Not found' });
+    }
+
+
+    // ---------- Profile, goals, logs, insights, alerts, export (all private) ----------
+    const COACH = /^\/api\/(profile|goals|log\/(mood|food)|insights(\/ai)?|food\/photo|alerts\/(services|test|log)|export)$/;
+    if (COACH.test(url.pathname)) {
+      if (!keyOk(key)) return send(res, 401, { error: 'Wrong or missing app key' });
+      const p = url.pathname;
+      if (p === '/api/profile') {
+        if (req.method === 'PUT') { const b = await jsonBody(req); await saveDoc('profile', b); invalidate(); return send(res, 200, b); }
+        return send(res, 200, { profile: await loadDoc('profile', {}), aiConfigured: aiConfigured(), hassConfigured: hass.configured, alertTypes: ALERTS });
+      }
+      if (p === '/api/goals') {
+        if (req.method === 'PUT') {
+          const list = (await jsonBody(req)).goals;
+          if (!Array.isArray(list) || list.some((g) => !GOAL_TYPES[g.type] || !(Number(g.target) > 0))) return send(res, 400, { error: 'Bad goals' });
+          const latest = (await gather()).weights.at(-1)?.[1];
+          await saveDoc('goals', list.map((g) => ({ ...g, target: Number(g.target), created: g.created ?? new Date().toISOString(), ...(g.type === 'weight' && g.startKg === undefined && latest ? { startKg: latest } : {}) })));
+          invalidate();
+        }
+        const ctx = await gather();
+        return send(res, 200, { goals: await goalsWithProgress(ctx), types: GOAL_TYPES });
+      }
+      const log = url.pathname.match(/^\/api\/log\/(mood|food)$/);
+      if (log) {
+        const name = log[1]; const list = await loadDoc(name, []);
+        if (req.method === 'POST') {
+          const e = await jsonBody(req);
+          if (!e.time) e.time = new Date().toISOString();
+          if (name === 'mood' && ![e.mood, e.stress, e.energy].every((v) => v === undefined || (v >= 1 && v <= 5))) return send(res, 400, { error: 'Scores are 1 to 5' });
+          if (name === 'food' && !(typeof e.name === 'string' && Number(e.kcal) >= 0)) return send(res, 400, { error: 'Food needs a name and calories' });
+          await saveDoc(name, [e, ...list.filter((x) => x.time !== e.time)].slice(0, 20000)); invalidate();
+          return send(res, 200, { ok: true });
+        }
+        if (req.method === 'DELETE') { const t = url.searchParams.get('time'); await saveDoc(name, list.filter((x) => x.time !== t)); invalidate(); return send(res, 200, { ok: true }); }
+        const days = Number(url.searchParams.get('days') ?? 30);
+        return send(res, 200, { entries: list.filter((x) => Date.parse(x.time) > Date.now() - days * 86400_000) });
+      }
+      if (p === '/api/insights' && req.method === 'GET') {
+        const ctx = await gather();
+        const goals = await goalsWithProgress(ctx);
+        const latestW = ctx.weights.at(-1)?.[1];
+        const ai = await loadDoc('insights-ai', {});
+        const week = new Date(weekStart(Date.now())).toISOString();
+        return send(res, 200, {
+          readiness: readiness(ctx), summary: weekSummary(ctx), goals,
+          calorieTarget: calorieTarget(ctx.profile, latestW, ctx.goals.find((g) => g.type === 'weight')),
+          ai: ai.week === week ? ai.review : null, aiAt: ai.week === week ? ai.at : null, aiConfigured: aiConfigured(),
+        });
+      }
+      if (p === '/api/insights/ai' && req.method === 'POST') {
+        if (!aiConfigured()) return send(res, 409, { error: 'Add ANTHROPIC_API_KEY to the server .env to turn on AI write-ups.' });
+        const ctx = await gather();
+        const goals = await goalsWithProgress(ctx);
+        const sum = weekSummary(ctx);
+        const r = readiness(ctx);
+        const review = await weeklyReview({ thisWeek: sum.thisWeek, lastWeek: sum.lastWeek, readiness: { score: r.score, parts: r.parts.map((x) => x.note) }, goals: goals.map((g) => ({ goal: g.label, target: g.target, unit: g.unit, progress: g.progress })) });
+        const week = new Date(weekStart(Date.now())).toISOString();
+        await saveDoc('insights-ai', { week, at: new Date().toISOString(), review });
+        return send(res, 200, { ai: review });
+      }
+      if (p === '/api/food/photo' && req.method === 'POST') {
+        if (!aiConfigured()) return send(res, 409, { error: 'Photo estimates need ANTHROPIC_API_KEY in the server .env. Barcode scanning works without it.' });
+        const b = await jsonBody(req, 12 * 1024 * 1024);
+        if (!['image/jpeg', 'image/png', 'image/webp'].includes(b.mediaType) || typeof b.image !== 'string') return send(res, 400, { error: 'Send a JPEG, PNG or WebP photo' });
+        return send(res, 200, await mealFromPhoto(b.image, b.mediaType, String(b.hint ?? '').slice(0, 300)));
+      }
+      if (p === '/api/alerts/services') return send(res, 200, { services: hass.configured ? await hass.notifyServices() : [] });
+      if (p === '/api/alerts/test' && req.method === 'POST') {
+        const profile = await loadDoc('profile', {});
+        if (!profile.notifyService) return send(res, 400, { error: 'Pick your phone in Settings first' });
+        await hass.notify(profile.notifyService, 'Fitness app', 'Test notification: alerts are working.');
+        return send(res, 200, { ok: true });
+      }
+      if (p === '/api/alerts/log') return send(res, 200, { log: (await loadDoc('alerts-state', { log: [] })).log });
+      if (p === '/api/export') {
+        const type = url.searchParams.get('type') ?? 'all';
+        if (type === 'all') {
+          const all = Object.fromEntries(await Promise.all(Object.entries(EXPORTABLE).map(async ([k, f]) => [k, await f()])));
+          all.profile = await loadDoc('profile', {}); all.exportedAt = new Date().toISOString();
+          res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Disposition': 'attachment; filename="fitness-export.json"', 'Cache-Control': 'no-store' });
+          return res.end(JSON.stringify(all, null, 1));
+        }
+        if (!EXPORTABLE[type]) return send(res, 400, { error: 'Unknown export' });
+        res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="fitness-${type}.csv"`, 'Cache-Control': 'no-store' });
+        return res.end(toCsv(await EXPORTABLE[type]()));
       }
       return send(res, 404, { error: 'Not found' });
     }
@@ -90,7 +242,7 @@ const server = http.createServer(async (req, res) => {
         if (!w?.time || typeof w.weightKg !== 'number') return send(res, 400, { error: 'Bad weigh-in' });
         const next = [w, ...list.filter((x) => x.time !== w.time)].slice(0, 5000);
         await mkdir(DATA_DIR, { recursive: true });
-        await writeFile(BODY, JSON.stringify(next));
+        await writeFile(BODY, JSON.stringify(next)); invalidate();
         return send(res, 200, { ok: true });
       }
       if (req.method === 'DELETE') {

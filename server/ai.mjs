@@ -1,0 +1,66 @@
+// Optional AI features (weekly write-up, meal photo estimates) through the Claude API.
+// Off unless ANTHROPIC_API_KEY is set in the server's .env.
+import Anthropic from '@anthropic-ai/sdk';
+import { z } from 'zod';
+import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod';
+
+const MODEL = 'claude-opus-5-5';
+let client = null;
+export const aiConfigured = () => Boolean(process.env.ANTHROPIC_API_KEY);
+const getClient = () => (client ??= new Anthropic());
+
+function check(response) {
+  if (response.stop_reason === 'refusal') throw Object.assign(new Error('The AI declined this request.'), { status: 422 });
+}
+
+const Weekly = z.object({
+  headline: z.string(),
+  summary: z.string(),
+  wins: z.array(z.string()),
+  watch: z.array(z.string()),
+  nextWeek: z.array(z.string()),
+});
+
+/** A short, friendly coach's review of the week from the computed numbers (no raw health records are sent). */
+export async function weeklyReview(stats) {
+  const response = await getClient().messages.parse({
+    model: MODEL,
+    max_tokens: 4000,
+    output_config: { effort: 'low', format: zodOutputFormat(Weekly) },
+    system: 'You are a supportive, practical personal trainer and health coach writing a short weekly review for one person in the UK. Use British English and plain words. Base everything only on the numbers given; if something is missing, do not guess it. Keep each item to one sentence. Never diagnose illness: if the numbers suggest strain (raised resting heart rate, poor sleep), suggest rest and, if it persists, speaking to a GP.',
+    messages: [{ role: 'user', content: `Here is my week (thisWeek) compared with the week before (lastWeek), plus my goals and readiness. Write the review: a headline, a 2-3 sentence summary, up to 3 wins, up to 3 things to watch, and 3 concrete suggestions for next week.\n\n${JSON.stringify(stats)}` }],
+  });
+  check(response);
+  if (!response.parsed_output) throw new Error('The AI reply could not be read.');
+  return response.parsed_output;
+}
+
+const Meal = z.object({
+  items: z.array(z.object({
+    name: z.string(),
+    portion: z.string(),
+    kcal: z.number(),
+    protein: z.number(),
+    carbs: z.number(),
+    fat: z.number(),
+  })),
+  confidence: z.enum(['low', 'medium', 'high']),
+  note: z.string(),
+});
+
+/** Estimate the nutrition of a meal from a photo. */
+export async function mealFromPhoto(base64, mediaType, hint = '') {
+  const response = await getClient().messages.parse({
+    model: MODEL,
+    max_tokens: 4000,
+    output_config: { effort: 'low', format: zodOutputFormat(Meal) },
+    system: 'You estimate the nutrition of food in photos for a personal food log. List each distinct food with a realistic UK portion estimate and its calories (kcal) and protein, carbs and fat in grams. Be honest about uncertainty in the note (for example hidden oil or sauces). If the photo has no food, return no items and say so in the note.',
+    messages: [{ role: 'user', content: [
+      { type: 'image', source: { type: 'base64', media_type: mediaType, data: base64 } },
+      { type: 'text', text: `Estimate the nutrition of this meal.${hint ? ` Extra detail from me: ${hint}` : ''}` },
+    ] }],
+  });
+  check(response);
+  if (!response.parsed_output) throw new Error('The AI reply could not be read.');
+  return response.parsed_output;
+}

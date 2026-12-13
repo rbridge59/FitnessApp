@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { FtmsTrainer, type BikeData, type Trainer } from './ble/ftms';
 import { HeartRateMonitor } from './ble/heartRate';
 import { SimulatedTrainer, simulatedHeartRate } from './sim/simulatedTrainer';
-import { BUILT_IN_ROUTES, elevationAt, gradeAt, parseGpx, positionAt, type Route } from './sim/route';
+import { BUILT_IN_ROUTES, elevationAt, gradeAt, parseFit, parseGpx, positionAt, type Route } from './sim/route';
 import { DEFAULT_RIDER, stepSpeed, type RiderSetup } from './sim/physics';
 import type { Sample } from './fit/exportFit';
 import { ElevationProfile } from './ui/ElevationProfile';
@@ -157,7 +157,8 @@ export default function App() {
 
   const loadGpx = async (file: File) => {
     try {
-      const r = parseGpx(file.name.replace(/\.gpx$/i, ''), await file.text());
+      const name = file.name.replace(/\.(gpx|fit)$/i, '');
+      const r = /\.fit$/i.test(file.name) ? await parseFit(name, new Uint8Array(await file.arrayBuffer())) : parseGpx(name, await file.text());
       setRoutes((rs) => { setRouteKey(`b:${rs.length}`); return [...rs, r]; });
       setRoute(r);
       reset();
@@ -250,8 +251,8 @@ export default function App() {
           </select>
           {routeKey.startsWith('w:') && <small>{WORLD_ROUTES.find((r) => `w:${r.id}` === routeKey)?.blurb}</small>}
         </label>
-        <label>Load GPX route
-          <input type="file" accept=".gpx" disabled={state === 'riding'} onChange={(e) => e.target.files?.[0] && loadGpx(e.target.files[0])} />
+        <label>Load GPX route or Garmin .FIT ride
+          <input type="file" accept=".gpx,.fit" title="GPX route or Garmin .FIT activity" disabled={state === 'riding'} onChange={(e) => e.target.files?.[0] && loadGpx(e.target.files[0])} />
         </label>
         <label>Rider weight (kg)
           <input type="number" min={30} max={200} value={rider.riderKg} onChange={(e) => setRider({ ...rider, riderKg: +e.target.value || DEFAULT_RIDER.riderKg })} />

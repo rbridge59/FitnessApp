@@ -1,0 +1,108 @@
+// Settings: profile, phone alerts through Home Assistant, voice commands, data export, app key.
+import { useEffect, useState } from 'react';
+import { api, download, outboxSize, flushOutbox, type Profile } from './api';
+import { getAppKey, setAppKey } from './strava';
+
+interface ProfileResp { profile: Profile; aiConfigured: boolean; hassConfigured: boolean; alertTypes: Record<string, string> }
+
+export function KeyGate({ children }: { children: React.ReactNode }) {
+  const [key, setKey] = useState(getAppKey());
+  if (key) return <>{children}</>;
+  return (
+    <div className="panel">
+      <p>This page shows private data, so enter your app key to unlock it on this device.</p>
+      <form onSubmit={(e) => { e.preventDefault(); const v = new FormData(e.currentTarget).get('k') as string; setAppKey(v); setKey(v); }}>
+        <input name="k" type="password" placeholder="App key" autoComplete="current-password" /> <button>Unlock</button>
+      </form>
+    </div>
+  );
+}
+
+export function SettingsPage() {
+  return <><header><h1>Settings</h1></header><KeyGate><SettingsBody /></KeyGate></>;
+}
+
+function SettingsBody() {
+  const [data, setData] = useState<ProfileResp | null>(null);
+  const [p, setP] = useState<Profile>({});
+  const [services, setServices] = useState<string[]>([]);
+  const [msg, setMsg] = useState('');
+  const [log, setLog] = useState<{ at: string; title: string; message: string }[]>([]);
+  useEffect(() => {
+    api<ProfileResp>('/api/profile').then((r) => { setData(r); setP(r.profile); }, (e) => setMsg(e.message));
+    api<{ services: string[] }>('/api/alerts/services').then((r) => setServices(r.services), () => {});
+    api<{ log: typeof log }>('/api/alerts/log').then((r) => setLog(r.log), () => {});
+  }, []);
+  const save = async (next = p) => { try { await api('/api/profile', { method: 'PUT', body: next }); setMsg('Saved.'); localStorage.setItem('voiceCommands', next.voiceCommands ? '1' : '0'); } catch (e) { setMsg((e as Error).message); } };
+  const num = (k: keyof Profile) => (e: React.ChangeEvent<HTMLInputElement>) => setP({ ...p, [k]: e.target.value === '' ? undefined : Number(e.target.value) });
+  if (!data) return <p className="muted">{msg || 'Loading…'}</p>;
+  const pending = outboxSize();
+
+  return (
+    <div className="settings-page">
+      <section className="panel">
+        <h3>About you</h3>
+        <p className="muted small">Used for calories, heart-rate zones, readiness and your calorie target.</p>
+        <div className="form-grid">
+          <label>Name <input value={p.name ?? ''} onChange={(e) => setP({ ...p, name: e.target.value })} /></label>
+          <label>Height (cm) <input type="number" value={p.heightCm ?? ''} onChange={num('heightCm')} /></label>
+          <label>Year of birth <input type="number" value={p.birthYear ?? ''} onChange={num('birthYear')} /></label>
+          <label>Sex (for calorie maths) <select value={p.sex ?? 'male'} onChange={(e) => setP({ ...p, sex: e.target.value as Profile['sex'] })}><option value="male">Male</option><option value="female">Female</option></select></label>
+          <label>Day-to-day activity <select value={p.activity ?? 1.45} onChange={(e) => setP({ ...p, activity: Number(e.target.value) })}>
+            <option value={1.25}>Mostly sitting</option><option value={1.45}>Some walking</option><option value={1.65}>On my feet a lot</option><option value={1.85}>Physical job</option></select></label>
+          <label>Max heart rate (bpm) <input type="number" value={p.maxHr ?? ''} placeholder={p.birthYear ? String(220 - (new Date().getFullYear() - p.birthYear)) : ''} onChange={num('maxHr')} /></label>
+          <label>FTP (watts) <input type="number" value={p.ftp ?? ''} onChange={num('ftp')} /></label>
+        </div>
+        <button className="primary" onClick={() => save()}>Save</button>
+      </section>
+
+      <section className="panel">
+        <h3>Alerts on your phone</h3>
+        {!data.hassConfigured ? <p className="warn">Alerts are sent through Home Assistant, which isn't connected to the server yet.</p> : <>
+          <p className="muted small">Sent through the Home Assistant app on your iPhone. Checked every 15 minutes; each alert at most once a day.</p>
+          <label>Send to <select value={p.notifyService ?? ''} onChange={(e) => setP({ ...p, notifyService: e.target.value })}>
+            <option value="">Choose your phone…</option>{services.map((s) => <option key={s} value={s}>{s.replace(/^mobile_app_/, '').replace(/_/g, ' ')}</option>)}</select></label>
+          <label className="check"><input type="checkbox" checked={p.alertsOn !== false} onChange={(e) => setP({ ...p, alertsOn: e.target.checked })} /> Alerts on</label>
+          <div className="alert-list">{Object.entries(data.alertTypes).map(([id, label]) => (
+            <label key={id} className="check"><input type="checkbox" checked={p.alerts?.[id] !== false} onChange={(e) => setP({ ...p, alerts: { ...p.alerts, [id]: e.target.checked } })} /> {label}</label>
+          ))}</div>
+          <div className="row">
+            <label>Quiet from <input type="number" min={0} max={23} value={p.quietStart ?? 22} onChange={num('quietStart')} style={{ width: 56 }} />:00</label>
+            <label>until <input type="number" min={0} max={23} value={p.quietEnd ?? 7} onChange={num('quietEnd')} style={{ width: 56 }} />:00</label>
+            <label>Nudge after <input type="number" min={1} max={14} value={p.inactiveDays ?? 3} onChange={num('inactiveDays')} style={{ width: 56 }} /> days without a workout</label>
+          </div>
+          <div className="row"><button className="primary" onClick={() => save()}>Save</button>
+            <button className="secondary" onClick={async () => { await save(); try { await api('/api/alerts/test', { method: 'POST' }); setMsg('Test sent. Check your phone.'); } catch (e) { setMsg((e as Error).message); } }}>Send a test</button></div>
+          {log.length > 0 && <details><summary>Recent alerts</summary><ul>{log.slice(0, 10).map((l) => <li key={l.at}><span className="muted">{new Date(l.at).toLocaleString('en-GB')}</span> {l.title}: {l.message}</li>)}</ul></details>}
+        </>}
+      </section>
+
+      <section className="panel">
+        <h3>Voice commands</h3>
+        <label className="check"><input type="checkbox" checked={!!p.voiceCommands || localStorage.getItem('voiceCommands') === '1'} onChange={(e) => { const n = { ...p, voiceCommands: e.target.checked }; setP(n); void save(n); }} /> Listen for commands in Trainer and Treadmill</label>
+        <p className="muted small">Say "next", "skip rest", "heavier", "lighter", "how many" or "finish" in the trainer; "faster", "slower", "steeper", "flatter", "pause" or "stop" on the treadmill. Uses Chrome's speech recognition (audio is processed by Google). Only listens while a workout is running.</p>
+      </section>
+
+      <section className="panel">
+        <h3>AI features</h3>
+        <p>{data.aiConfigured ? '✅ On: weekly AI review and meal-photo estimates.' : 'Off. Add ANTHROPIC_API_KEY to the server .env to turn on the weekly AI review and meal-photo estimates. Everything else works without it.'}</p>
+      </section>
+
+      <section className="panel">
+        <h3>Export your data</h3>
+        <div className="row wrap">
+          {(['workouts', 'body', 'food', 'mood', 'goals'] as const).map((t) => <button key={t} className="secondary" onClick={() => download(`/api/export?type=${t}`, `fitness-${t}.csv`).catch((e) => setMsg(e.message))}>{t[0].toUpperCase() + t.slice(1)} (CSV)</button>)}
+          <button className="secondary" onClick={() => download('/api/export?type=all', 'fitness-export.json').catch((e) => setMsg(e.message))}>Everything (JSON)</button>
+        </div>
+        <p className="muted small">Ride and run files (.FIT) can be saved at the end of each session.</p>
+      </section>
+
+      <section className="panel">
+        <h3>This device</h3>
+        <p>{pending ? `${pending} item(s) waiting to sync. ` : 'Everything is synced. '}{pending > 0 && <button className="secondary" onClick={() => flushOutbox().then(() => setMsg('Synced.'))}>Sync now</button>}</p>
+        <button className="secondary" onClick={() => { setAppKey(''); location.reload(); }}>Forget app key on this device</button>
+      </section>
+      {msg && <p className="toast" onClick={() => setMsg('')}>{msg}</p>}
+    </div>
+  );
+}
