@@ -17,6 +17,9 @@ A browser app for indoor riding on a Wahoo KICKR with a KICKR CLIMB. It reads po
 
 Before connecting: close Zwift, the Wahoo app and any other app using the trainer, since a trainer accepts only one controlling app. Pair the Climb to the KICKR in the Wahoo app first; the KICKR then passes gradient to it. To use a Garmin watch for heart rate, turn on "Broadcast Heart Rate" on the watch.
 
+## Host it
+See [docs/proxmox.md](docs/proxmox.md) to run it on a Proxmox server behind a Cloudflare Tunnel (`docker compose up -d --build`).
+
 ## Develop
 - `npm test` runs unit tests (FTMS parsing, physics, routes, FIT export)
 - `npm run build` type-checks and builds to `dist/`

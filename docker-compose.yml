@@ -1,0 +1,17 @@
+# Runs the app and a Cloudflare Tunnel that publishes it over HTTPS.
+# Put your tunnel token in a .env file next to this one (see deploy/.env.example).
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "8080:80"   # also reachable on your LAN at http://<server-ip>:8080 (Bluetooth needs the HTTPS address though)
+
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      - TUNNEL_TOKEN=${TUNNEL_TOKEN:?Set TUNNEL_TOKEN in .env}
+    depends_on:
+      - app
