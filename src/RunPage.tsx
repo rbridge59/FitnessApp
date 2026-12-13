@@ -9,6 +9,9 @@ import { reportLive, saveWorkout, summarise } from './activity';
 import { WORLD_ROUTES, loadWorldRoute } from './sim/worldRoutes';
 import { gradeAt, type Route } from './sim/route';
 import { Flyover, type CameraMode } from './ui/Flyover';
+import { makeRace, results as raceResults, stepRace, type Placing, type Race } from './sim/race';
+import { RaceLive, RacePicker, RaceResults, type RaceChoice } from './ui/RacePanels';
+import { say } from './trainer/coach';
 
 type RunState = 'idle' | 'countdown' | 'running' | 'paused' | 'finished';
 const FREE: Workout = { id: 'free', name: 'Free run (manual)', kind: 'run', description: 'You set speed and incline with the buttons or keys.', steps: [{ label: 'Free', minutes: 600, speedKmh: 0, inclinePct: 0 }] };
@@ -34,6 +37,13 @@ export function RunPage() {
   const [route, setRoute] = useState<Route | null>(null);
   const [followHills, setFollowHills] = useState(() => localStorage.getItem('runFollowHills') !== '0');
   const [camera, setCamera] = useState<CameraMode>('chase');
+  const [raceChoice, setRaceChoice] = useState<RaceChoice>(() => { try { return { on: false, distanceM: 5000, difficulty: 'matched', size: 5, ...JSON.parse(localStorage.getItem('run.race') ?? '{}') }; } catch { return { on: false, distanceM: 5000, difficulty: 'matched', size: 5 }; } });
+  const [racePace, setRacePace] = useState(() => loadNum('run.racePace', 360)); // seconds per km
+  useEffect(() => { localStorage.setItem('run.race', JSON.stringify(raceChoice)); localStorage.setItem('run.racePace', String(racePace)); }, [raceChoice, racePace]);
+  const raceRef = useRef<Race | null>(null);
+  const [raceView, setRaceView] = useState<Race | null>(null);
+  const [raceDone, setRaceDone] = useState<Placing[] | null>(null);
+  const lastEvent = useRef('');
   useEffect(() => {
     localStorage.setItem('runRoute', routeId);
     if (!routeId) { setRoute(null); return; }
@@ -129,18 +139,33 @@ export function RunPage() {
           r.lastSample = r.elapsed;
           r.samples.push({ time: new Date(), speed: speed / 3.6, distance: r.distance, altitude: r.climb, heartRate: L.hr === undefined ? undefined : Math.round(L.hr) });
         }
+        const race = raceRef.current;
+        if (race) {
+          stepRace(race, dt, { gradeAt: (d) => (route && followHills ? gradeAt(route, d % route.lengthM) : L.incline ?? 0), me: r.distance, run: { refSpeedKmh: 3600 / racePace } });
+          const ev = race.events[race.events.length - 1];
+          if (ev && ev.text !== lastEvent.current) { lastEvent.current = ev.text; say(ev.text, { gapMs: 5000 }); }
+          if (r.distance >= race.distanceM) {
+            stopBelt(); tm?.setIncline(0); setState('finished');
+            setRaceDone(raceResults(race, r.elapsed - (r.distance - race.distanceM) / Math.max(0.5, speed / 3.6)));
+            saveWorkout(summarise('run', `Race ${(race.distanceM / 1000).toFixed(1)} km`, r.samples, r.climb));
+          }
+          setRaceView({ ...race, bots: race.bots.map((b) => ({ ...b })) });
+        }
         if (!stepAt(workout, r.elapsed)) { stopBelt(); setState('finished'); saveWorkout(summarise('run', workout.name, r.samples, r.climb)); }
       }
       reportLive({ kind: 'run', state: state === 'running' || state === 'countdown' ? 'riding' : state, name: route ? `${workout.name} · ${route.name}` : workout.name, elapsedS: r.elapsed, distanceM: r.distance, speedKmh: L.speed ?? 0, hr: L.hr === undefined ? undefined : Math.round(L.hr), inclinePct: L.incline ?? 0 });
       setView({ speed: L.speed ?? 0, incline: L.incline ?? 0, distance: r.distance, elapsed: r.elapsed, hr: Math.round(L.hr ?? 0), targetSpeed: tSpeed, targetIncline: tIncline, step: at?.index ?? -1, remaining: at?.remaining ?? 0 });
     }, 1000);
     return () => clearInterval(id);
-  }, [state, workout, intensity, maxSpeed, tm, stopBelt, route, followHills]);
+  }, [state, workout, intensity, maxSpeed, tm, stopBelt, route, followHills, racePace]);
 
   const begin = () => {
     if (state === 'idle' || state === 'finished') {
       run.current = { elapsed: 0, distance: 0, lastTmDist: live.current.dist ?? -1, samples: [], lastSample: 0, step: -1, adjSpeed: workout === FREE ? 3 : 0, adjIncline: 0, sentSpeed: -1, sentIncline: NaN, climb: 0 };
       setUpload({ state: 'idle' });
+      setRaceDone(null); lastEvent.current = '';
+      raceRef.current = raceChoice.on ? makeRace('run', raceChoice.distanceM, raceChoice.size, raceChoice.difficulty) : null;
+      setRaceView(raceRef.current);
     }
     run.current.sentSpeed = -1; run.current.sentIncline = NaN;
     setCountdown(3); setState('countdown');
@@ -215,6 +240,9 @@ export function RunPage() {
         </section>
       )}
 
+      {raceView && state !== 'idle' && !raceDone && <RaceLive race={raceView} me={view.distance} />}
+      {raceDone && <RaceResults list={raceDone} onClose={() => setRaceDone(null)} />}
+
       <div className="metrics">
         <div className="metric big"><span className="label">Speed</span><span className="value">{view.speed.toFixed(1)} <small>km/h</small></span><small>target {view.targetSpeed.toFixed(1)}</small></div>
         <div className="metric big"><span className="label">Incline</span><span className="value">{view.incline.toFixed(1)} <small>%</small></span><small>target {view.targetIncline.toFixed(1)}</small></div>
@@ -265,6 +293,11 @@ export function RunPage() {
               {workout.steps.map((s, i) => <tr key={i}><td>{s.label}</td><td>{s.minutes} min</td><td>{targetSpeed(s, intensity, maxSpeed).toFixed(1)} km/h</td><td>{s.inclinePct}%</td></tr>)}
             </tbody></table>
           )}
+          <RacePicker value={raceChoice} onChange={setRaceChoice} disabled={false}
+            distances={[1000, 3000, 5000, 10000, 21097].map((m) => ({ m, label: m === 21097 ? 'Half marathon' : `${m / 1000} km` }))}
+            extra={<label>Your race pace <input type="text" style={{ width: 70 }} defaultValue={`${Math.floor(racePace / 60)}:${String(racePace % 60).padStart(2, '0')}`}
+              onBlur={(e) => { const [m, sec] = e.target.value.split(':').map(Number); const v = m * 60 + (sec || 0); if (v >= 150 && v <= 900) setRacePace(v); }} /> min/km
+              <small className="muted">The runners are set around this. Free run lets you pick your own speed.</small></label>} />
           <p className="muted">Safety: wear the treadmill's safety clip. Space or Escape stops the belt from the keyboard, and the treadmill's own stop button always works.</p>
         </div>
       )}

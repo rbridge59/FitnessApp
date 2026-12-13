@@ -8,3 +8,11 @@ All on the Bike page (`#/ride`).
 - **Ghost racing**: finish a route in free ride and your time becomes that route's ghost (stored in this browser). Next time you'll see the gap in seconds and the ghost on the profile. A faster finish replaces it.
 - **Pace partners**: Steady Sam 2.0, Cruising Kit 2.5, Tempo Tess 3.0, Rapid Ray 3.5, Flying Flo 4.0 W/kg. They ride the same physics at that W/kg of *your* weight.
 - **Badges and levels**: worked out from your saved workouts (needs the app key). XP comes from km, climbing, badges and other sessions.
+
+## AI races (Bike and Treadmill)
+
+Tick **Race the AI riders**, then pick a distance, difficulty (easy / matched / hard) and field size (3-9). Everyone starts together.
+Each bot has a style: *diesel* (steady), *attacker* (surges then recovers), *climber* (stronger on hills over 3%), *sprinter* (big kick in the last 400 m bike / 250 m run) and *sitter* (sits in, then kicks).
+- Bike: bots are set around your FTP and ride the same physics. Riding 1-12 m behind anyone gives you a draft (30% less drag). Bots draft each other too. Races longer than the route are ridden as laps.
+- Treadmill: bots are set around *Your race pace* (min/km) and slow down on inclines. Race events are spoken out loud. Free run is the best workout to race in, because you choose the speed.
+- At the line you get a results table with gaps. The race is saved to Health.

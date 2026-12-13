@@ -296,3 +296,18 @@ a.button { display: inline-block; padding: 8px 16px; border-radius: 8px; text-de
 .badges li .medal { grid-row: span 2; font-size: 20px; color: #f2c94c; }
 .badges li small { color: #8b93a3; }
 @media (max-width: 700px) { .wo-hud { grid-template-columns: 1fr 1fr; } .wo-now { grid-column: 1 / -1; } }
+/* ---- AI races ---- */
+.race-pick { display: flex; flex-wrap: wrap; gap: 12px 22px; align-items: flex-start; }
+.race-pick > label { display: flex; flex-direction: column; gap: 4px; font-size: 14px; }
+.race-pick > label.check { flex-direction: row; align-items: center; gap: 6px; width: 100%; }
+.race-pick p { width: 100%; margin: 0; }
+.race-live .race-head { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: baseline; margin-bottom: 6px; }
+.race-pos { font-size: 34px; font-weight: 750; color: #f2c94c; }
+.race-pos small { font-size: 15px; color: #8b93a3; font-weight: 400; }
+.race-event { background: #3b2a12; color: #ffcf8a; padding: 6px 10px; border-radius: 8px; margin-bottom: 8px; font-weight: 600; }
+.race li .status { font-size: 12px; color: #ffcf8a; background: #2a2416; padding: 1px 6px; border-radius: 999px; }
+.drafting { background: #173d2a; color: #6ee7a1; padding: 2px 8px; border-radius: 999px; font-size: 13px; }
+.race-results h3 { margin: 0 0 8px; }
+.race-results table { border-collapse: collapse; margin-bottom: 10px; }
+.race-results td { padding: 4px 12px 4px 0; font-variant-numeric: tabular-nums; }
+.race-results tr.me td { color: #f2c94c; font-weight: 650; }
