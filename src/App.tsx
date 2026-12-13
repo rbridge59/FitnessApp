@@ -12,6 +12,7 @@ import { StravaPanel } from './ui/StravaPanel';
 import { ControllersPanel } from './ui/ControllersPanel';
 import { GEAR_COUNT, NEUTRAL_GEAR, gearFactor, resistanceForGear } from './sim/gears';
 import { stravaUpload, type StravaStatus } from './strava';
+import { reportLive, saveWorkout, summarise } from './activity';
 import './index.css';
 
 type RideState = 'idle' | 'riding' | 'paused' | 'finished';
@@ -98,8 +99,9 @@ export default function App() {
             speed: r.speed, distance: r.distance, altitude: elevationAt(route, r.distance), lat: pos?.lat, lon: pos?.lon,
           });
         }
-        if (r.distance >= route.lengthM) { r.distance = route.lengthM; setState('finished'); trainer?.setResistance({ gradePct: 0 }); }
+        if (r.distance >= route.lengthM) { r.distance = route.lengthM; setState('finished'); trainer?.setResistance({ gradePct: 0 }); saveWorkout(summarise('bike', route.name, r.samples)); }
       }
+      reportLive({ kind: 'bike', state, name: route.name, elapsedS: r.elapsed, distanceM: r.distance, speedKmh: r.speed * 3.6, hr: live.current.hr === undefined ? undefined : Math.round(live.current.hr), power, cadence: Math.round(live.current.cadence ?? 0), gradePct: grade, gear });
       setView({
         power, cadence: Math.round(live.current.cadence ?? 0), hr: Math.round(live.current.hr ?? 0),
         speed: r.speed * 3.6, distance: r.distance, elapsed: r.elapsed, grade, ele: elevationAt(route, r.distance),
@@ -113,7 +115,9 @@ export default function App() {
     if (state === 'idle' || state === 'finished') ride.current = { distance: 0, speed: 0, elapsed: 0, samples: [], lastSample: 0 };
     setState('riding');
   };
-  const reset = () => { ride.current = { distance: 0, speed: 0, elapsed: 0, samples: [], lastSample: 0 }; setState('idle'); trainer?.setResistance({ gradePct: 0 }); };
+  // Keep a record of the ride when it is reset or the page is left.
+  useEffect(() => () => saveWorkout(summarise('bike', route.name, ride.current.samples)), [route]);
+  const reset = () => { saveWorkout(summarise('bike', route.name, ride.current.samples)); reportLive({ kind: 'bike', state: 'idle', name: route.name, elapsedS: 0, distanceM: 0, speedKmh: 0 }, true); ride.current = { distance: 0, speed: 0, elapsed: 0, samples: [], lastSample: 0 }; setState('idle'); trainer?.setResistance({ gradePct: 0 }); };
 
   const buildFit = async () => {
     const { encodeActivity } = await import('./fit/exportFit'); // FIT SDK is large; load on demand

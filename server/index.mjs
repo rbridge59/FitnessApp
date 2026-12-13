@@ -16,6 +16,9 @@ const hass = makeHass({ url: HASS_URL, token: HASS_TOKEN });
 const strava = { clientId: STRAVA_CLIENT_ID, clientSecret: STRAVA_CLIENT_SECRET };
 const TOKENS = `${DATA_DIR}/strava.json`;
 const pendingStates = new Map(); // OAuth state -> expiry time
+const WORKOUTS = `${DATA_DIR}/workouts.json`;
+let live = null; // latest live snapshot from a ride or run
+const loadWorkouts = async () => { try { return JSON.parse(await readFile(WORKOUTS, 'utf8')); } catch { return []; } };
 
 const loadTokens = async () => { try { return JSON.parse(await readFile(TOKENS, 'utf8')); } catch { return null; } };
 const saveTokens = async (t) => {
@@ -52,6 +55,28 @@ const server = http.createServer(async (req, res) => {
       const route = ROUTES.find((r) => r.id === routeMatch[1]);
       if (!route) return send(res, 404, { error: 'Unknown route' });
       return send(res, 200, await loadRoute(route, { dataDir: DATA_DIR }));
+    }
+
+    // Live workout numbers and finished workouts from the Bike and Treadmill screens (private).
+    if (url.pathname.startsWith('/api/activity/')) {
+      if (!keyOk(key)) return send(res, 401, { error: 'Wrong or missing app key' });
+      if (url.pathname === '/api/activity/live') {
+        if (req.method === 'POST') { live = { ...JSON.parse((await readBody(req, 4096)).toString() || '{}'), at: Date.now() }; return send(res, 200, { ok: true }); }
+        return send(res, 200, { live: live && Date.now() - live.at < 15000 && live.state !== 'idle' ? live : null });
+      }
+      if (url.pathname === '/api/activity/workouts') {
+        const list = await loadWorkouts();
+        if (req.method === 'POST') {
+          const w = JSON.parse((await readBody(req, 8192)).toString());
+          if (!w?.start || !['bike', 'run'].includes(w.kind)) return send(res, 400, { error: 'Bad workout' });
+          const next = [w, ...list.filter((x) => x.start !== w.start)].slice(0, 1000);
+          await mkdir(DATA_DIR, { recursive: true });
+          await writeFile(WORKOUTS, JSON.stringify(next));
+          return send(res, 200, { ok: true });
+        }
+        return send(res, 200, { workouts: list.slice(0, 100) });
+      }
+      return send(res, 404, { error: 'Not found' });
     }
 
     // Health data from Home Assistant (private: needs the app key).

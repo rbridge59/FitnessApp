@@ -2,6 +2,68 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { dailyLast, formatValue, healthHistory, healthStates, isNum, METRICS, resolveMetrics, type Metric, type Sensor, type Series } from './health/api';
 import { LineChart, Sparkline } from './health/Chart';
 import { getAppKey, setAppKey } from './strava';
+import { fetchLive, fetchWorkouts, type LiveSnapshot, type WorkoutSummary } from './activity';
+
+const hms = (s: number) => { const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = Math.floor(s % 60); return `${h ? `${h}:` : ''}${String(m).padStart(h ? 2 : 1, '0')}:${String(x).padStart(2, '0')}`; };
+const pace = (kmh: number) => (kmh < 1 ? '–' : `${Math.floor(60 / kmh)}:${String(Math.round((60 / kmh % 1) * 60)).padStart(2, '0')}`);
+
+function LivePanel() {
+  const [live, setLive] = useState<LiveSnapshot | null>(null);
+  useEffect(() => {
+    let stop = false;
+    const tick = () => fetchLive().then((r) => { if (!stop) setLive(r.live); }, () => {});
+    tick();
+    const id = setInterval(tick, 2000);
+    return () => { stop = true; clearInterval(id); };
+  }, []);
+  if (!live) return null;
+  const bike = live.kind === 'bike';
+  const tiles: [string, string, string][] = [
+    ['Time', hms(live.elapsedS), ''],
+    ['Distance', (live.distanceM / 1000).toFixed(2), 'km'],
+    bike ? ['Power', String(live.power ?? 0), 'W'] : ['Pace', pace(live.speedKmh), '/km'],
+    ['Speed', live.speedKmh.toFixed(1), 'km/h'],
+    ['Heart rate', live.hr ? String(live.hr) : '–', 'bpm'],
+    bike ? ['Cadence', String(live.cadence ?? 0), 'rpm'] : ['Incline', (live.inclinePct ?? 0).toFixed(1), '%'],
+    bike ? ['Gradient', `${(live.gradePct ?? 0).toFixed(1)}`, '%'] : ['', '', ''],
+  ];
+  return (
+    <div className="panel live-panel">
+      <div className="live-head"><span className="live-dot" />{live.state === 'paused' ? 'Paused' : 'Live'}: {bike ? 'Bike' : 'Treadmill'} · {live.name}</div>
+      <div className="metrics">{tiles.filter((t) => t[0]).map(([l, v, u]) => <div key={l} className="metric"><span className="label">{l}</span><span className="value">{v} <small>{u}</small></span></div>)}</div>
+    </div>
+  );
+}
+
+function Workouts() {
+  const [list, setList] = useState<WorkoutSummary[] | null>(null);
+  useEffect(() => { fetchWorkouts().then((r) => setList(r.workouts), () => setList([])); }, []);
+  if (!list || !list.length) return null;
+  const weekAgo = Date.now() - 7 * 86400_000;
+  const wk = list.filter((w) => Date.parse(w.start) > weekAgo);
+  return (
+    <section>
+      <h3 className="group-title">Indoor workouts</h3>
+      <div className="health-cards">
+        <div className="health-card"><span className="label">This week</span><span className="value">{wk.length} <small>sessions</small></span></div>
+        <div className="health-card"><span className="label">Time this week</span><span className="value">{hms(wk.reduce((a, w) => a + w.durationS, 0))}</span></div>
+        <div className="health-card"><span className="label">Distance this week</span><span className="value">{(wk.reduce((a, w) => a + w.distanceM, 0) / 1000).toFixed(1)} <small>km</small></span></div>
+      </div>
+      <table className="steps workouts"><thead><tr><th></th><th>When</th><th>Workout</th><th>Time</th><th>Distance</th><th>Avg</th><th>Heart rate</th><th>Power</th></tr></thead><tbody>
+        {list.slice(0, 20).map((w) => (
+          <tr key={w.start}>
+            <td>{w.kind === 'bike' ? '🚴' : '🏃'}</td>
+            <td>{new Date(w.start).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</td>
+            <td>{w.name}</td><td>{hms(w.durationS)}</td><td>{(w.distanceM / 1000).toFixed(2)} km</td>
+            <td>{w.kind === 'run' ? `${pace(w.avgSpeedKmh)} /km` : `${w.avgSpeedKmh} km/h`}</td>
+            <td>{w.avgHr ? `${w.avgHr} avg · ${w.maxHr} max` : '–'}</td>
+            <td>{w.avgPower ? `${w.avgPower} W avg` : '–'}</td>
+          </tr>
+        ))}
+      </tbody></table>
+    </section>
+  );
+}
 
 const SOURCE_NAMES = { garmin: 'Garmin', withings: 'Withings', apple: 'Apple Health' } as const;
 const GROUPS = ['Activity', 'Heart', 'Sleep', 'Recovery', 'Body'] as const;
@@ -80,6 +142,8 @@ export function HealthPage() {
       {!configured && <p className="warn">The server isn't connected to Home Assistant yet. Add HASS_URL and HASS_TOKEN to the server's .env file (see docs/health.md).</p>}
       {!sensors && !error && <p className="muted">Loading…</p>}
 
+      <LivePanel />
+
       {selected && (
         <div className="panel">
           <div className="detail-head">
@@ -117,6 +181,8 @@ export function HealthPage() {
           </section>
         );
       })}
+
+      <Workouts />
 
       {sensors && sensors.length > 0 && (
         <details className="panel all-sensors">

@@ -130,3 +130,9 @@ label small { color: #8b93a3; }
 .all-sensors input { margin: 10px 0; width: 240px; }
 .all-sensors tr.clickable { cursor: pointer; }
 .all-sensors tr.clickable:hover td { background: #20242e; }
+.live-panel { border: 1px solid #1fa64a; }
+.live-head { font-weight: 600; display: flex; align-items: center; gap: 8px; }
+.live-dot { width: 10px; height: 10px; border-radius: 50%; background: #1fa64a; animation: pulse 1s infinite alternate; }
+.live-panel .metrics { margin: 10px 0 0; }
+.workouts { margin-top: 12px; }
+.workouts th { text-align: left; font-weight: 500; color: #8b93a3; padding: 4px 6px; }

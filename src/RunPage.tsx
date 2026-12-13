@@ -4,6 +4,7 @@ import { HeartRateMonitor } from './ble/heartRate';
 import { WORKOUTS, stepAt, targetSpeed, totalSeconds, type Workout } from './sim/workouts';
 import type { Sample } from './fit/exportFit';
 import { stravaUpload } from './strava';
+import { reportLive, saveWorkout, summarise } from './activity';
 import { WORLD_ROUTES, loadWorldRoute } from './sim/worldRoutes';
 import { gradeAt, type Route } from './sim/route';
 import { Flyover, type CameraMode } from './ui/Flyover';
@@ -127,8 +128,9 @@ export function RunPage() {
           r.lastSample = r.elapsed;
           r.samples.push({ time: new Date(), speed: speed / 3.6, distance: r.distance, altitude: r.climb, heartRate: L.hr === undefined ? undefined : Math.round(L.hr) });
         }
-        if (!stepAt(workout, r.elapsed)) { stopBelt(); setState('finished'); }
+        if (!stepAt(workout, r.elapsed)) { stopBelt(); setState('finished'); saveWorkout(summarise('run', workout.name, r.samples, r.climb)); }
       }
+      reportLive({ kind: 'run', state: state === 'running' || state === 'countdown' ? 'riding' : state, name: route ? `${workout.name} · ${route.name}` : workout.name, elapsedS: r.elapsed, distanceM: r.distance, speedKmh: L.speed ?? 0, hr: L.hr === undefined ? undefined : Math.round(L.hr), inclinePct: L.incline ?? 0 });
       setView({ speed: L.speed ?? 0, incline: L.incline ?? 0, distance: r.distance, elapsed: r.elapsed, hr: Math.round(L.hr ?? 0), targetSpeed: tSpeed, targetIncline: tIncline, step: at?.index ?? -1, remaining: at?.remaining ?? 0 });
     }, 1000);
     return () => clearInterval(id);
@@ -143,7 +145,8 @@ export function RunPage() {
     setCountdown(3); setState('countdown');
   };
   const pause = () => { stopBelt(); setState('paused'); };
-  const finish = () => { stopBelt(); tm?.setIncline(0); setState('finished'); };
+  const finish = () => { stopBelt(); tm?.setIncline(0); setState('finished'); saveWorkout(summarise('run', workout.name, run.current.samples, run.current.climb)); };
+  useEffect(() => () => saveWorkout(summarise('run', 'Treadmill', run.current.samples, run.current.climb)), []);
 
   const buildFit = async () => (await import('./fit/exportFit')).encodeActivity(run.current.samples, 'running');
   const saveFit = async () => {
