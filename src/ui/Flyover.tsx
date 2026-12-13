@@ -55,7 +55,7 @@ export type CameraMode = 'chase' | 'overhead';
 interface Live { distance: number; speedMs: number; at: number; cadence: number; mode: CameraMode; grade: number }
 
 /** 3D view that follows the rider along a real-world route, animated at the display's frame rate. */
-export function Flyover({ route, distance, gradePct, mode, cadence, speedMs }: { route: Route; distance: number; gradePct: number; mode: CameraMode; cadence: number; speedMs: number }) {
+export function Flyover({ route, distance, gradePct, mode, cadence, speedMs, kind = 'bike' }: { route: Route; distance: number; gradePct: number; mode: CameraMode; cadence: number; speedMs: number; kind?: 'bike' | 'run' }) {
   const el = useRef<HTMLDivElement>(null);
   const live = useRef<Live>({ distance, speedMs, at: 0, cadence, mode, grade: gradePct });
 
@@ -72,7 +72,7 @@ export function Flyover({ route, distance, gradePct, mode, cadence, speedMs }: {
       container: el.current, style: STYLE, center: [start.lon, start.lat], zoom: 18, pitch: 75,
       maxPitch: 85, maxZoom: 22, attributionControl: { compact: true }, interactive: false,
     });
-    const rider = createRiderLayer();
+    const rider = createRiderLayer(kind);
     let raf = 0, ready = false, shown = live.current.distance, heading: number | null = null, last = performance.now();
 
     m.on('load', () => {
@@ -123,7 +123,7 @@ export function Flyover({ route, distance, gradePct, mode, cadence, speedMs }: {
     };
     raf = requestAnimationFrame(frame);
     return () => { cancelAnimationFrame(raf); m.remove(); };
-  }, [route]);
+  }, [route, kind]);
 
   return <div ref={el} className="flyover" />;
 }

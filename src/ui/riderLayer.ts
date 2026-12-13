@@ -98,14 +98,64 @@ function buildRider() {
   return { root, wheels, pose };
 }
 
+
+/** A runner in metres. Model space: Y up, facing -Z. Gait driven by a phase angle. */
+function buildRunner() {
+  const shirtM = mat(0xf26b1d, 0.6), shortsM = mat(0x0f172a, 0.7), skinM = mat(0xd9a27e, 0.7), shoeM = mat(0xfafafa, 0.4), capM = mat(0x2563eb, 0.5);
+  const root = new THREE.Group();
+  const body = new THREE.Group(); root.add(body);
+  const shadow = new THREE.Mesh(new THREE.CircleGeometry(1, 24), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.28, depthWrite: false }));
+  shadow.rotation.x = -Math.PI / 2; shadow.scale.set(0.3, 0.4, 1); shadow.position.y = 0.01; root.add(shadow);
+  const limbs = new THREE.Group(); root.add(limbs);
+  let speedMs = 0;
+  function pose(phase: number) {
+    body.clear(); limbs.clear();
+    const run = speedMs > 2.2; // jogging pace and up
+    const bounce = run ? Math.abs(Math.sin(phase)) * 0.06 : Math.abs(Math.sin(phase)) * 0.02;
+    const lean = run ? 0.12 : 0.04;
+    const hip = new THREE.Vector3(0, 0.95 + bounce, 0);
+    const shoulder = new THREE.Vector3(0, 1.45 + bounce, -lean);
+    body.add(limb(hip, shoulder, 0.14, shirtM));
+    const pelvis = new THREE.Mesh(new THREE.SphereGeometry(0.14, 14, 10), shortsM); pelvis.position.copy(hip); pelvis.scale.set(1.05, 0.8, 0.85); body.add(pelvis);
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.1, 16, 12), skinM); head.position.set(0, 1.66 + bounce, -lean - 0.03); body.add(head);
+    const cap = new THREE.Mesh(new THREE.SphereGeometry(0.105, 16, 8, 0, Math.PI * 2, 0, Math.PI * 0.5), capM); cap.position.copy(head.position).add(new THREE.Vector3(0, 0.02, 0)); body.add(cap);
+    const peak = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.015, 0.08), capM); peak.position.copy(head.position).add(new THREE.Vector3(0, 0.03, -0.11)); body.add(peak);
+    body.add(limb(shoulder, head.position.clone().add(new THREE.Vector3(0, -0.08, 0.02)), 0.045, skinM));
+    const stride = run ? 0.55 : 0.35, lift = run ? 0.32 : 0.12;
+    for (const i of [0, 1]) {
+      const side = i ? 0.1 : -0.1, ph = phase + i * Math.PI;
+      // Leg: foot swings fore/aft; lifts during the forward (swing) half.
+      const fz = -Math.sin(ph) * stride, fy = 0.08 + Math.max(0, Math.cos(ph)) * lift + bounce * 0.3;
+      const h = new THREE.Vector3(side, hip.y - 0.05, hip.z);
+      const foot = new THREE.Vector3(side, fy, fz);
+      const L1 = 0.46, L2 = 0.46, d = Math.min(h.distanceTo(foot), L1 + L2 - 0.01);
+      const dir = foot.clone().sub(h).normalize();
+      const along = (L1 * L1 - L2 * L2 + d * d) / (2 * d), up = Math.sqrt(Math.max(0, L1 * L1 - along * along));
+      const perp = new THREE.Vector3(0, -dir.z, dir.y).normalize(); if (perp.z > 0) perp.negate();
+      const knee = h.clone().add(dir.clone().multiplyScalar(along)).add(perp.multiplyScalar(up));
+      limbs.add(limb(h, knee, 0.07, shortsM), limb(knee, foot, 0.05, skinM));
+      const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.07, 0.26), shoeM); shoe.position.copy(foot).add(new THREE.Vector3(0, -0.02, -0.05)); limbs.add(shoe);
+      // Arms swing opposite to legs, bent at the elbow.
+      const sh = shoulder.clone().add(new THREE.Vector3(side * 1.9, -0.05, 0));
+      const swing = Math.sin(ph) * (run ? 0.5 : 0.35);
+      const elbow = sh.clone().add(new THREE.Vector3(side * 0.3, -0.27 * Math.cos(swing), 0.27 * Math.sin(swing)));
+      const hand = elbow.clone().add(new THREE.Vector3(0, run ? 0.02 : -0.18, run ? -0.24 : -0.08 + 0.1 * Math.sin(swing)));
+      limbs.add(limb(sh, elbow, 0.045, shirtM), limb(elbow, hand, 0.04, skinM));
+    }
+  }
+  pose(0);
+  return { root, pose, setSpeed: (v: number) => { speedMs = v; } };
+}
+
 export interface RiderState { lng: number; lat: number; headingDeg: number; cadence: number; speedMs: number; elevation: number; scale: number }
 
-export function createRiderLayer(): CustomLayerInterface & { update(s: RiderState): void } {
+export function createRiderLayer(kind: 'bike' | 'run' = 'bike'): CustomLayerInterface & { update(s: RiderState): void } {
   let map: MlMap;
   let renderer: THREE.WebGLRenderer;
   const scene = new THREE.Scene(), camera = new THREE.Camera();
-  const rider = buildRider();
-  scene.add(rider.root);
+  const rider = kind === 'bike' ? buildRider() : null;
+  const runner = kind === 'run' ? buildRunner() : null;
+  scene.add((rider ?? runner)!.root);
   scene.add(new THREE.HemisphereLight(0xdfeeff, 0x4a4038, 1.6));
   const sun = new THREE.DirectionalLight(0xfff4e0, 2.4); sun.position.set(0.6, 1, 0.4); scene.add(sun);
   let state: RiderState | null = null;
@@ -126,8 +176,8 @@ export function createRiderLayer(): CustomLayerInterface & { update(s: RiderStat
       const now = performance.now(), dt = Math.min(0.1, (now - last) / 1000); last = now;
       crank += (state.cadence / 60) * Math.PI * 2 * dt;
       wheelAngle += (state.speedMs / 0.34) * dt;
-      rider.pose(crank);
-      rider.wheels.forEach((w) => { w.rotation.x = -wheelAngle; });
+      if (rider) { rider.pose(crank); rider.wheels.forEach((w) => { w.rotation.x = -wheelAngle; }); }
+      if (runner) { runner.setSpeed(state.speedMs); runner.pose(crank); }
 
       const mc = maplibregl.MercatorCoordinate.fromLngLat([state.lng, state.lat], state.elevation);
       const s = mc.meterInMercatorCoordinateUnits() * state.scale;

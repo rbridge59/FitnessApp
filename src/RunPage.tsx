@@ -4,11 +4,16 @@ import { HeartRateMonitor } from './ble/heartRate';
 import { WORKOUTS, stepAt, targetSpeed, totalSeconds, type Workout } from './sim/workouts';
 import type { Sample } from './fit/exportFit';
 import { stravaUpload } from './strava';
+import { WORLD_ROUTES, loadWorldRoute } from './sim/worldRoutes';
+import { gradeAt, type Route } from './sim/route';
+import { Flyover, type CameraMode } from './ui/Flyover';
 
 type RunState = 'idle' | 'countdown' | 'running' | 'paused' | 'finished';
 const FREE: Workout = { id: 'free', name: 'Free run (manual)', kind: 'run', description: 'You set speed and incline with the buttons or keys.', steps: [{ label: 'Free', minutes: 600, speedKmh: 0, inclinePct: 0 }] };
 
 const fmt = (s: number) => { const m = Math.floor(s / 60), x = Math.floor(s % 60); return `${m}:${String(x).padStart(2, '0')}`; };
+/** Gait cycles per minute (two steps each) for the runner animation. */
+const strideRate = (kmh: number) => (kmh < 0.5 ? 0 : kmh < 7 ? 50 + kmh * 2 : 78 + (kmh - 7) * 1.5);
 const pace = (kmh: number) => (kmh < 1 ? '–' : fmt(3600 / kmh));
 
 function loadNum(k: string, d: number) { const v = Number(localStorage.getItem(k)); return Number.isFinite(v) && v > 0 ? v : d; }
@@ -23,6 +28,18 @@ export function RunPage() {
   const [state, setState] = useState<RunState>('idle');
   const [countdown, setCountdown] = useState(0);
   const [upload, setUpload] = useState<{ state: 'idle' | 'busy' | 'done' | 'error'; text?: string; url?: string | null }>({ state: 'idle' });
+  const [routeId, setRouteId] = useState(() => localStorage.getItem('runRoute') ?? '');
+  const [route, setRoute] = useState<Route | null>(null);
+  const [followHills, setFollowHills] = useState(() => localStorage.getItem('runFollowHills') !== '0');
+  const [camera, setCamera] = useState<CameraMode>('chase');
+  useEffect(() => {
+    localStorage.setItem('runRoute', routeId);
+    if (!routeId) { setRoute(null); return; }
+    let live = true;
+    loadWorldRoute(routeId).then((r) => { if (live) setRoute(r); }).catch((e) => setError((e as Error).message));
+    return () => { live = false; };
+  }, [routeId]);
+  useEffect(() => { localStorage.setItem('runFollowHills', followHills ? '1' : '0'); }, [followHills]);
   const workout = workoutId === 'free' ? FREE : WORKOUTS.find((w) => w.id === workoutId)!;
 
   const live = useRef<{ speed?: number; incline?: number; dist?: number; hr?: number }>({});
@@ -93,7 +110,7 @@ export function RunPage() {
       if (at) {
         if (at.index !== r.step) { r.step = at.index; if (workout !== FREE) { r.adjSpeed = 0; r.adjIncline = 0; } }
         tSpeed = Math.max(0, Math.min(maxSpeed, targetSpeed(at.step, intensity, maxSpeed) + r.adjSpeed));
-        tIncline = at.step.inclinePct + r.adjIncline;
+        tIncline = (route && followHills ? Math.max(0, Math.round(gradeAt(route, r.distance % route.lengthM) * 2) / 2) : at.step.inclinePct) + r.adjIncline;
         if (tm) { tSpeed = Math.min(tm.speedRange.max, tSpeed); tIncline = Math.min(tm.inclineRange.max, Math.max(tm.inclineRange.min, tIncline)); }
       }
       if (state === 'running') {
@@ -115,7 +132,7 @@ export function RunPage() {
       setView({ speed: L.speed ?? 0, incline: L.incline ?? 0, distance: r.distance, elapsed: r.elapsed, hr: Math.round(L.hr ?? 0), targetSpeed: tSpeed, targetIncline: tIncline, step: at?.index ?? -1, remaining: at?.remaining ?? 0 });
     }, 1000);
     return () => clearInterval(id);
-  }, [state, workout, intensity, maxSpeed, tm, stopBelt]);
+  }, [state, workout, intensity, maxSpeed, tm, stopBelt, route, followHills]);
 
   const begin = () => {
     if (state === 'idle' || state === 'finished') {
@@ -171,6 +188,17 @@ export function RunPage() {
         {state === 'countdown' && <span className="countdown">Starting in {countdown}…</span>}
       </div>
 
+      {route && (
+        <section className="map-wrap">
+          <Flyover kind="run" route={route} distance={view.distance % route.lengthM} gradePct={view.incline} mode={camera}
+            cadence={state === 'running' ? strideRate(view.speed) : 0} speedMs={state === 'running' ? view.speed / 3.6 : 0} />
+          <div className="map-buttons">
+            <button className={camera === 'chase' ? '' : 'secondary'} onClick={() => setCamera('chase')}>Chase</button>
+            <button className={camera === 'overhead' ? '' : 'secondary'} onClick={() => setCamera('overhead')}>Overhead</button>
+          </div>
+        </section>
+      )}
+
       <div className="metrics">
         <div className="metric big"><span className="label">Speed</span><span className="value">{view.speed.toFixed(1)} <small>km/h</small></span><small>target {view.targetSpeed.toFixed(1)}</small></div>
         <div className="metric big"><span className="label">Incline</span><span className="value">{view.incline.toFixed(1)} <small>%</small></span><small>target {view.targetIncline.toFixed(1)}</small></div>
@@ -203,6 +231,15 @@ export function RunPage() {
             </select>
           </label>
           <p className="muted">{workout.description}</p>
+          <div className="adjust">
+            <label>Run through{' '}
+              <select value={routeId} onChange={(e) => setRouteId(e.target.value)}>
+                <option value="">No map</option>
+                {WORLD_ROUTES.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+              </select>
+            </label>
+            {routeId && <label><input type="checkbox" checked={followHills} onChange={(e) => setFollowHills(e.target.checked)} /> Incline follows the route's hills (instead of the workout)</label>}
+          </div>
           <div className="adjust">
             <label>Intensity <input type="number" min={50} max={150} step={5} value={intensity} onChange={(e) => setIntensity(+e.target.value || 100)} /> %</label>
             <label>Max speed <input type="number" min={3} max={20} step={0.5} value={maxSpeed} onChange={(e) => setMaxSpeed(+e.target.value || 14)} /> km/h</label>
