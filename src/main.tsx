@@ -4,9 +4,10 @@ import App from './App.tsx';
 import { RunPage } from './RunPage.tsx';
 import { Home, type Page } from './Home.tsx';
 import { DartsPage } from './DartsPage.tsx';
+import { HealthPage } from './HealthPage.tsx';
 
 const PAGES: Page[] = ['home', 'ride', 'run', 'darts', 'health'];
-const fromHash = (): Page => { const p = location.hash.replace('#/', '') as Page; return PAGES.includes(p) && p !== 'health' ? p : 'home'; };
+const fromHash = (): Page => { const p = location.hash.replace('#/', '') as Page; return PAGES.includes(p) ? p : 'home'; };
 
 function Root() {
   const [page, setPage] = useState<Page>(fromHash);
@@ -19,11 +20,13 @@ function Root() {
         <button className={page === 'ride' ? 'on' : ''} onClick={() => go('ride')}>Bike</button>
         <button className={page === 'run' ? 'on' : ''} onClick={() => go('run')}>Treadmill</button>
         <button className={page === 'darts' ? 'on' : ''} onClick={() => go('darts')}>Darts</button>
+        <button className={page === 'health' ? 'on' : ''} onClick={() => go('health')}>Health</button>
       </nav>
       {page === 'home' && <Home go={go} />}
       {page === 'ride' && <App />}
       {page === 'run' && <div className="app"><RunPage /></div>}
       {page === 'darts' && <div className="app"><DartsPage /></div>}
+      {page === 'health' && <div className="app"><HealthPage /></div>}
     </>
   );
 }

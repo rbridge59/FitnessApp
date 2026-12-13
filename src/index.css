@@ -114,3 +114,19 @@ label small { color: #8b93a3; }
 .player-input { display: inline-flex; gap: 2px; }
 .player-input input { width: 120px; }
 .player-input button { padding: 4px 8px; }
+.group-title { margin: 20px 0 8px; font-size: 14px; text-transform: uppercase; letter-spacing: .6px; color: #8b93a3; }
+.health-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 10px; }
+.health-card { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; background: #181b22; border: 1px solid #262a35; border-radius: 12px; padding: 12px 14px; color: #e6e9ef; text-align: left; }
+.health-card:hover, .health-card.sel { border-color: #2b6fff; }
+.health-card .label { font-size: 12px; text-transform: uppercase; color: #8b93a3; letter-spacing: .6px; }
+.health-card .value { font-size: 28px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.health-card .value small { font-size: 13px; color: #8b93a3; font-weight: 400; }
+.small { font-size: 12px; }
+.detail-head { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 10px; align-items: flex-start; }
+.detail-head h2 { margin: 0; }
+.chart { position: relative; margin-top: 8px; }
+.chart-tip { position: absolute; top: 4px; transform: translateX(-50%); background: #0f1115; border: 1px solid #2a2f3a; border-radius: 8px; padding: 6px 10px; font-size: 13px; pointer-events: none; white-space: nowrap; }
+.all-sensors summary { cursor: pointer; font-weight: 600; }
+.all-sensors input { margin: 10px 0; width: 240px; }
+.all-sensors tr.clickable { cursor: pointer; }
+.all-sensors tr.clickable:hover td { background: #20242e; }

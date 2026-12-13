@@ -1,0 +1,145 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { dailyLast, formatValue, healthHistory, healthStates, isNum, METRICS, resolveMetrics, type Metric, type Sensor, type Series } from './health/api';
+import { LineChart, Sparkline } from './health/Chart';
+import { getAppKey, setAppKey } from './strava';
+
+const SOURCE_NAMES = { garmin: 'Garmin', withings: 'Withings', apple: 'Apple Health' } as const;
+const GROUPS = ['Activity', 'Heart', 'Sleep', 'Recovery', 'Body'] as const;
+const ago = (iso: string) => {
+  const m = Math.round((Date.now() - Date.parse(iso)) / 60000);
+  return m < 60 ? `${m} min ago` : m < 48 * 60 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`;
+};
+
+export function HealthPage() {
+  const [key, setKey] = useState(getAppKey());
+  const [sensors, setSensors] = useState<Sensor[] | null>(null);
+  const [configured, setConfigured] = useState(true);
+  const [error, setError] = useState('');
+  const [week, setWeek] = useState<Series>({});
+  const [selected, setSelected] = useState<{ sensor: Sensor; metric?: Metric } | null>(null);
+  const [days, setDays] = useState(30);
+  const [detail, setDetail] = useState<[number, number][] | null>(null);
+  const [filter, setFilter] = useState('');
+
+  const load = useCallback(async () => {
+    setError('');
+    try {
+      const r = await healthStates();
+      setConfigured(r.configured); setSensors(r.sensors);
+    } catch (e) { setError((e as Error).message); }
+  }, []);
+  useEffect(() => { if (key) load(); }, [key, load]);
+  useEffect(() => { const id = setInterval(() => { if (getAppKey()) load(); }, 5 * 60_000); return () => clearInterval(id); }, [load]);
+
+  const headline = useMemo(() => (sensors ? resolveMetrics(sensors) : []), [sensors]);
+
+  // 7-day sparklines for the headline cards.
+  useEffect(() => {
+    if (!headline.length) return;
+    healthHistory(headline.map((h) => h.sensor.id), 7).then(setWeek).catch(() => {});
+  }, [headline]);
+
+  // Big chart for the selected sensor.
+  useEffect(() => {
+    if (!selected) return;
+    setDetail(null);
+    healthHistory([selected.sensor.id], days).then((s) => setDetail(s[selected.sensor.id] ?? [])).catch((e) => setError((e as Error).message));
+  }, [selected, days]);
+
+  if (!key) return (
+    <>
+      <header><h1>Health</h1></header>
+      <div className="panel">
+        <p>Your health data is private, so enter your app key (the same one as the Strava panel) to see it on this browser.</p>
+        <form onSubmit={(e) => { e.preventDefault(); const v = new FormData(e.currentTarget).get('k') as string; setAppKey(v); setKey(v); }}>
+          <input name="k" type="password" placeholder="App key" /> <button>Unlock</button>
+        </form>
+      </div>
+    </>
+  );
+
+  const sources = (['garmin', 'withings', 'apple'] as const).map((src) => {
+    const list = (sensors ?? []).filter((s) => s.source === src);
+    const latest = list.reduce((a, s) => (s.updated > a ? s.updated : a), '');
+    return { src, count: list.length, latest };
+  });
+  const aboutSel = selected && (selected.metric ?? METRICS.find(() => false));
+  const daily = selected?.metric && ['steps', 'active', 'intensity', 'sleepScore', 'sleep', 'deep', 'rhr', 'hrv', 'stress', 'recovery'].includes(selected.metric.key);
+  const chartPoints = detail && (daily && days > 2 ? dailyLast(detail) : detail);
+
+  return (
+    <>
+      <header>
+        <h1>Health</h1>
+        <div className="devices">
+          {sources.map((s) => <span key={s.src} className={`pill ${s.count ? 'on' : ''}`} title={s.latest ? `Updated ${ago(s.latest)}` : 'No data'}>{SOURCE_NAMES[s.src]}{s.latest ? ` · ${ago(s.latest)}` : ''}</span>)}
+          <button className="secondary" onClick={load}>Refresh</button>
+        </div>
+      </header>
+      {error && <p className="warn" onClick={() => setError('')}>{error}{/key/i.test(error) && <> <button className="secondary" onClick={() => { setAppKey(''); setKey(''); }}>Change key</button></>}</p>}
+      {!configured && <p className="warn">The server isn't connected to Home Assistant yet. Add HASS_URL and HASS_TOKEN to the server's .env file (see docs/health.md).</p>}
+      {!sensors && !error && <p className="muted">Loading…</p>}
+
+      {selected && (
+        <div className="panel">
+          <div className="detail-head">
+            <div><h2>{selected.metric?.label ?? selected.sensor.name}</h2><span className="muted">{SOURCE_NAMES[selected.sensor.source]} · now {formatValue(aboutSel ?? undefined, selected.sensor)} {selected.sensor.unit}</span></div>
+            <div className="adjust">
+              {[1, 7, 30, 90, 365].map((d) => <button key={d} className={days === d ? '' : 'secondary'} onClick={() => setDays(d)}>{d === 1 ? '24 h' : d === 365 ? '1 year' : `${d} days`}</button>)}
+              <button className="secondary" onClick={() => setSelected(null)}>Close</button>
+            </div>
+          </div>
+          {chartPoints ? <LineChart points={chartPoints} unit={selected.sensor.unit} /> : <p className="muted">Loading history…</p>}
+          {daily && days > 2 && <p className="muted">One point per day (the day's final reading).</p>}
+        </div>
+      )}
+
+      {GROUPS.map((g) => {
+        const cards = headline.filter((h) => h.metric.group === g);
+        if (!cards.length) return null;
+        return (
+          <section key={g}>
+            <h3 className="group-title">{g}</h3>
+            <div className="health-cards">
+              {cards.map(({ metric, sensor }) => {
+                const pts = week[sensor.id] ? dailyLast(week[sensor.id]) : [];
+                const sys = metric.key === 'bp' ? sensors?.find((s) => /diastolic/.test(s.id) && s.source === sensor.source && isNum(s)) : undefined;
+                return (
+                  <button key={metric.key} className={`health-card ${selected?.sensor.id === sensor.id ? 'sel' : ''}`} onClick={() => { setSelected({ sensor, metric }); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>
+                    <span className="label">{metric.label}</span>
+                    <span className="value">{formatValue(metric, sensor)}{sys ? `/${Math.round(Number(sys.state))}` : ''} <small>{metric.fmt ? '' : sensor.unit}</small></span>
+                    <Sparkline points={pts} />
+                    <span className="muted small">{SOURCE_NAMES[sensor.source]} · {ago(sensor.updated)}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        );
+      })}
+
+      {sensors && sensors.length > 0 && (
+        <details className="panel all-sensors">
+          <summary>All health sensors ({sensors.length})</summary>
+          <input placeholder="Search" value={filter} onChange={(e) => setFilter(e.target.value)} />
+          {(['garmin', 'withings', 'apple'] as const).map((src) => {
+            const list = sensors.filter((s) => s.source === src && s.name.toLowerCase().includes(filter.toLowerCase()));
+            if (!list.length) return null;
+            return (
+              <div key={src}>
+                <h4>{SOURCE_NAMES[src]}</h4>
+                <table className="steps"><tbody>
+                  {list.map((s) => (
+                    <tr key={s.id} className={isNum(s) ? 'clickable' : ''} onClick={() => isNum(s) && (setSelected({ sensor: s }), window.scrollTo({ top: 0, behavior: 'smooth' }))}>
+                      <td>{s.name}</td><td>{formatValue(undefined, s)} {s.unit}</td><td className="muted">{ago(s.updated)}</td>
+                    </tr>
+                  ))}
+                </tbody></table>
+              </div>
+            );
+          })}
+        </details>
+      )}
+    </>
+  );
+}
