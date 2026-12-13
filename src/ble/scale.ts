@@ -67,10 +67,13 @@ export class BodyScale {
   onRaw: (s: string) => void = () => {};
   get name() { return this.device?.name ?? 'Scale'; }
 
-  static async connect(onDisconnect: () => void): Promise<BodyScale> {
+  static async connect(onDisconnect: () => void, showAll = false): Promise<BodyScale> {
     if (!navigator.bluetooth) throw new Error('This browser has no Web Bluetooth. Use Chrome or Edge on a PC or Mac (or the Bluefy app on iPhone).');
     const s = new BodyScale();
-    s.device = await navigator.bluetooth.requestDevice({ filters: [{ services: [BODY_COMPOSITION] }, { services: [WEIGHT_SCALE] }, { namePrefix: 'Hume' }], optionalServices: [BODY_COMPOSITION, WEIGHT_SCALE] });
+    // Scales often don't list their services when advertising, so "show all" lets you pick it by name.
+    s.device = await navigator.bluetooth.requestDevice(showAll
+      ? { acceptAllDevices: true, optionalServices: [BODY_COMPOSITION, WEIGHT_SCALE] }
+      : { filters: [{ services: [BODY_COMPOSITION] }, { services: [WEIGHT_SCALE] }, { namePrefix: 'Body' }, { namePrefix: 'Hume B' }], optionalServices: [BODY_COMPOSITION, WEIGHT_SCALE] });
     s.device.addEventListener('gattserverdisconnected', onDisconnect);
     const server = await s.device.gatt!.connect();
     let acc: BodyReading = {};

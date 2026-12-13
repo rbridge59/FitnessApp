@@ -41,10 +41,10 @@ export function BodyPodSection() {
   useEffect(() => { api<{ weighIns: WeighIn[] }>('GET').then((r) => setList([...r.weighIns].sort((a, b) => b.time.localeCompare(a.time))), () => {}); }, []);
   useEffect(() => { if (height) localStorage.setItem('heightCm', String(height)); }, [height]);
 
-  const connect = async () => {
+  const connect = async (showAll = false) => {
     setStatus(''); setRaw([]);
     try {
-      const s = await BodyScale.connect(() => { setScale(null); setStatus((x) => x || 'Scale disconnected.'); });
+      const s = await BodyScale.connect(() => { setScale(null); setStatus((x) => x || 'Scale disconnected.'); }, showAll);
       s.onRaw = (line) => setRaw((r) => [...r.slice(-20), line]);
       s.onReading = (r, final) => {
         setLive(r);
@@ -67,10 +67,12 @@ export function BodyPodSection() {
       <h3 className="group-title">Body Pod (Bluetooth scale)</h3>
       <div className="panel">
         <div className="adjust">
-          <button onClick={connect} disabled={!!scale}>{scale ? `Connected: ${scale.name}` : 'Weigh in'}</button>
+          <button onClick={() => connect()} disabled={!!scale}>{scale ? `Connected: ${scale.name}` : 'Weigh in'}</button>
+          {!scale && <button className="secondary" onClick={() => connect(true)}>Can't see it? Show all devices</button>}
           <label>Your height <input type="number" min={100} max={230} value={height || ''} onChange={(e) => setHeight(+e.target.value)} /> cm</label>
           {status && <span className="muted">{status}</span>}
         </div>
+        {!scale && <p className="muted small">Before connecting: step on the scale to wake it, and close the Hume app on your phone (or turn your phone's Bluetooth off), because the scale only talks to one device at a time.</p>}
         {live && (
           <div className="metrics">
             {FIELDS.map((f) => { const v = derive(live, height || undefined)[f.key] as number | undefined; return v === undefined ? null : <div key={String(f.key) + f.unit} className="metric"><span className="label">{f.label}</span><span className="value">{fmt(v, f.dp)} <small>{f.unit}</small></span></div>; })}
