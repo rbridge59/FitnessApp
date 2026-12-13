@@ -3,7 +3,7 @@ export type Page = 'home' | 'ride' | 'run' | 'darts' | 'health';
 const TILES: { page: Page; title: string; text: string; icon: string; soon?: boolean }[] = [
   { page: 'ride', title: 'Bike', text: 'Ride real-world routes in 3D on the KICKR, with the Climb, virtual gears and Zwift controllers.', icon: '🚴' },
   { page: 'run', title: 'Treadmill', text: 'Walking and running workouts that set the speed and incline for you.', icon: '🏃' },
-  { page: 'darts', title: 'Darts', text: 'Automatic scoring from cameras on the dartboard.', icon: '🎯', soon: true },
+  { page: 'darts', title: 'Darts', text: 'Automatic scoring from three cameras on the dartboard: 501, Cricket and more.', icon: '🎯' },
   { page: 'health', title: 'Health', text: 'Garmin, Withings and Hume data in one dashboard.', icon: '❤️', soon: true },
 ];
 

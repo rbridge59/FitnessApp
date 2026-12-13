@@ -1,0 +1,73 @@
+// Watches all cameras and turns changes into dart events.
+import { changed, findTip, type CamSetup, type Gray } from './detect';
+import { intersect, ray, type CamParams } from './camModel';
+import type { CamFeed } from './cameras';
+
+export interface EngineCam { feed: CamFeed; setup: CamSetup; params?: CamParams }
+export type EngineEvent =
+  | { type: 'dart'; x?: number; y?: number; spread?: number; tips: (number | null)[] }
+  | { type: 'takeout' }
+  | { type: 'motion'; moving: boolean };
+
+export class DartEngine {
+  private ref: (Gray | null)[] = [];
+  private prev: (Gray | null)[] = [];
+  private lastMotion = 0;
+  private settled = true;
+  private timer = 0;
+  onEvent: (e: EngineEvent) => void = () => {};
+  /** Live diagnostics for the setup screen. */
+  lastTips: (number | null)[] = [];
+  cams: EngineCam[];
+  constructor(cams: EngineCam[]) { this.cams = cams; }
+
+  start(fps = 10) { this.stop(); this.resetReference(); this.timer = window.setInterval(() => this.tick(), 1000 / fps); }
+  stop() { clearInterval(this.timer); }
+  resetReference() { this.ref = this.cams.map((c) => c.feed.grab()); this.prev = [...this.ref]; }
+
+  private band(c: EngineCam, g: Gray) {
+    const sy = c.setup.surfaceY * g.h, bh = c.setup.band * g.h;
+    return c.setup.up ? [Math.round(sy - bh), Math.round(sy + 2)] : [Math.round(sy - 2), Math.round(sy + bh)];
+  }
+
+  private tick() {
+    const now = performance.now();
+    const cur = this.cams.map((c) => c.feed.grab());
+    let motion = 0;
+    cur.forEach((g, i) => {
+      const p = this.prev[i]; if (!g || !p || p.w !== g.w || p.h !== g.h) return;
+      const [y0, y1] = this.band(this.cams[i], g);
+      motion = Math.max(motion, changed(p, g, 30, y0, y1) / (g.w * Math.max(1, y1 - y0)));
+    });
+    this.prev = cur;
+    if (motion > 0.0015) {
+      if (this.settled) this.onEvent({ type: 'motion', moving: true });
+      this.lastMotion = now; this.settled = false; return;
+    }
+    if (this.settled || now - this.lastMotion < 400) return;
+    this.settled = true;
+    this.onEvent({ type: 'motion', moving: false });
+
+    // Things have stopped moving: compare with the reference (the board before this dart).
+    const frac = cur.map((g, i) => {
+      const r = this.ref[i]; if (!g || !r || r.w !== g.w) return 0;
+      const [y0, y1] = this.band(this.cams[i], g);
+      return changed(r, g, 30, y0, y1) / (g.w * Math.max(1, y1 - y0));
+    });
+    if (frac.some((f) => f > 0.08)) { this.ref = cur; this.onEvent({ type: 'takeout' }); return; } // darts pulled out / big change
+    const tips = cur.map((g, i) => { const r = this.ref[i]; return g && r && r.w === g.w ? findTip(r, g, this.cams[i].setup)?.u ?? null : null; });
+    this.lastTips = tips;
+    const seen = tips.filter((t) => t !== null).length;
+    if (seen === 0) { this.ref = cur; return; } // tiny change (light flicker): adapt
+    const rays = tips.flatMap((u, i) => (u !== null && this.cams[i].params ? [ray(this.cams[i].params!, u)] : []));
+    let p = intersect(rays);
+    // With three cameras, one may be blocked by an earlier dart: drop the ray that disagrees most.
+    if (p && rays.length >= 3 && p.spread > 8) {
+      const dist = rays.map((r) => Math.abs((p!.x - r.ox) * r.dy - (p!.y - r.oy) * r.dx));
+      const worst = dist.indexOf(Math.max(...dist));
+      p = intersect(rays.filter((_, i) => i !== worst)) ?? p;
+    }
+    this.ref = cur;
+    this.onEvent({ type: 'dart', tips, x: p?.x, y: p?.y, spread: p?.spread });
+  }
+}

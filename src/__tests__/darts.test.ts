@@ -1,0 +1,89 @@
+import { describe, expect, it } from 'vitest';
+import { scoreAt, positionOf, makeHit, CAL_MARKS } from '../darts/board';
+import { calibrateCamera, intersect, project, ray, type CamParams } from '../darts/camModel';
+import { findTip, type Gray } from '../darts/detect';
+import { checkout, cricketThrow, newCricket, newX01, x01Average, x01Throw, atcThrow, newAtc } from '../darts/games';
+
+describe('board', () => {
+  it('scores rings and segments', () => {
+    expect(scoreAt(0, 0).label).toBe('Bull');
+    expect(scoreAt(0, 10).label).toBe('25');
+    expect(scoreAt(0, 103).label).toBe('T20');
+    expect(scoreAt(0, 166).label).toBe('D20');
+    expect(scoreAt(0, 60).label).toBe('S20');
+    expect(scoreAt(166, 0).label).toBe('D6');
+    expect(scoreAt(-103, 0).label).toBe('T11');
+    expect(scoreAt(0, -166).label).toBe('D3');
+    expect(scoreAt(0, 200).label).toBe('Miss');
+    for (const [seg, ring] of [[19, 'triple'], [5, 'double'], [14, 'single']] as const) {
+      const p = positionOf(seg, ring); expect(scoreAt(p.x, p.y)).toEqual(makeHit(seg, ring));
+    }
+  });
+});
+
+describe('camera calibration and triangulation', () => {
+  const truth: CamParams[] = [
+    { cx: 0, cy: 420, phi: -Math.PI / 2 + 0.05, f: 560, u0: 318 },
+    { cx: 390, cy: -230, phi: Math.atan2(230, -390) - 0.03, f: 600, u0: 322 },
+    { cx: -380, cy: -250, phi: Math.atan2(250, 380) + 0.02, f: 580, u0: 315 },
+  ];
+  const marks = CAL_MARKS.map((m) => [m.segment, m.ring] as const);
+  it('recovers cameras and scores darts within a few mm', () => {
+    const fitted = truth.map((c) => calibrateCamera(marks.map(([s, r]) => { const p = positionOf(s, r); return { ...p, u: project(c, p.x, p.y) + (Math.random() - 0.5) * 0.6 }; }), 640));
+    for (const f of fitted) expect(f.rmsPx).toBeLessThan(1);
+    for (let k = 0; k < 40; k++) {
+      const a = Math.random() * 6.28, rr = Math.sqrt(Math.random()) * 170, x = Math.cos(a) * rr, y = Math.sin(a) * rr;
+      const rays = truth.map((c, i) => ray(fitted[i].params, project(c, x, y)));
+      const p = intersect(rays)!;
+      expect(Math.hypot(p.x - x, p.y - y)).toBeLessThan(2);
+    }
+  });
+});
+
+describe('tip detection', () => {
+  it('finds a slanted dart where it meets the surface line', () => {
+    const w = 160, h = 90, ref: Gray = { w, h, data: new Uint8Array(w * h).fill(100) };
+    const cur: Gray = { w, h, data: ref.data.slice() };
+    const sy = 60; // dart from (80,60) up to (95,20)
+    for (let t = 0; t <= 1; t += 0.01) { const x = Math.round(80 + 15 * t), y = Math.round(60 - 40 * t); for (const o of [-1, 0, 1]) cur.data[y * w + x + o] = 20; }
+    const tip = findTip(ref, cur, { surfaceY: sy / h, band: 0.5, up: true })!;
+    expect(Math.abs(tip.u - 80)).toBeLessThan(2);
+  });
+});
+
+describe('games', () => {
+  it('x01 scores, busts and checks out on a double', () => {
+    let g = newX01([{ name: 'A' }, { name: 'B' }], { start: 301, doubleOut: true, doubleIn: false });
+    for (const l of ['T20', 'T20', 'T20']) g = x01Throw(g, scoreAt(...xy(l)));
+    expect(g.remaining[0]).toBe(121); expect(g.current).toBe(1);
+    g = x01Throw(g, scoreAt(0, 60)); g = x01Throw(g, scoreAt(0, 60)); g = x01Throw(g, scoreAt(0, 60));
+    for (const l of ['T20', 'T20']) g = x01Throw(g, scoreAt(...xy(l))); // leaves 1 on double out -> bust
+    expect(g.remaining[0]).toBe(121); expect(g.turns.at(-1)!.bust).toBe(true);
+    g = x01Throw(g, scoreAt(0, 60)); g = x01Throw(g, scoreAt(0, 60)); g = x01Throw(g, scoreAt(0, 60));
+    for (const l of ['T20', 'T11', 'D14']) g = x01Throw(g, scoreAt(...xy(l)));
+    expect(g.winner).toBe(0);
+    expect(Math.round(x01Average(g, 0))).toBe(113); // 301 points from 8 darts
+  });
+  it('suggests checkouts', () => {
+    expect(checkout(170)).toEqual(['T20', 'T20', 'Bull']);
+    expect(checkout(40)).toEqual(['D20']);
+    expect(checkout(169)).toBeNull();
+    expect(checkout(2)).toEqual(['D1']);
+  });
+  it('cricket marks and points', () => {
+    let g = newCricket([{ name: 'A' }, { name: 'B' }]);
+    g = cricketThrow(g, makeHit(20, 'triple')); g = cricketThrow(g, makeHit(20, 'triple'));
+    expect(g.marks[0][0]).toBe(3); expect(g.points[0]).toBe(60);
+  });
+  it('around the clock advances', () => {
+    let g = newAtc([{ name: 'A' }]);
+    g = atcThrow(g, makeHit(1, 'single')); g = atcThrow(g, makeHit(2, 'double'));
+    expect(g.target[0]).toBe(3);
+  });
+});
+
+function xy(label: string): [number, number] {
+  const ring = label[0] === 'T' ? 'triple' : label[0] === 'D' ? 'double' : 'single';
+  const p = positionOf(+label.slice(1), ring);
+  return [p.x, p.y];
+}

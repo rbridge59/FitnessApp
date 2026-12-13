@@ -81,3 +81,32 @@ label small { color: #8b93a3; }
 .tile-title em { font-size: 11px; font-style: normal; background: #2a2f3a; padding: 2px 8px; border-radius: 999px; color: #a9b1c1; font-weight: 500; }
 .tile-text { font-size: 14px; color: #a9b1c1; }
 .look-toggle { position: absolute; top: 10px; right: 10px; padding: 6px 10px; font-size: 13px; }
+.subtabs { display: flex; gap: 6px; margin: 14px 0 4px; }
+.subtabs button { background: #232733; color: #c9d1e0; }
+.subtabs button.on { background: #2b6fff; color: #fff; }
+.warnpill { background: #6b4a12 !important; color: #ffd166 !important; }
+.cam-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; margin-top: 12px; }
+.cam-cell select { width: 100%; margin-bottom: 6px; }
+.cam-preview { width: 100%; border-radius: 8px; background: #000; cursor: crosshair; display: block; }
+.cam-empty { aspect-ratio: 16/9; background: #0c0d10; border-radius: 8px; display: grid; place-items: center; color: #555; }
+.cal { display: flex; flex-wrap: wrap; gap: 20px; justify-content: space-between; }
+.cal > div:first-child { flex: 1; min-width: 280px; }
+.cal .target { color: #ffd166; }
+.cal-result { white-space: pre-wrap; background: #101114; padding: 10px; border-radius: 8px; font-size: 13px; }
+.dartboard .hl { fill: #ffd166 !important; animation: pulse 1s infinite alternate; }
+@keyframes pulse { from { opacity: 1 } to { opacity: .5 } }
+.darts-play { display: grid; grid-template-columns: 1fr auto; gap: 16px; margin-top: 12px; align-items: start; }
+@media (max-width: 900px) { .darts-play { grid-template-columns: 1fr; } }
+.scoreboard { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
+.player { background: #181b22; border-radius: 12px; padding: 12px 14px; border: 2px solid transparent; }
+.player.active { border-color: #2b6fff; }
+.player.won { border-color: #1fa64a; }
+.pname { font-weight: 600; }
+.premain { font-size: 52px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.1; }
+.cricket-marks { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; font-size: 13px; text-align: center; }
+.cricket-marks span { display: flex; flex-direction: column; }
+.turn { display: flex; justify-content: space-between; align-items: center; font-size: 20px; flex-wrap: wrap; gap: 8px; }
+.chips { display: flex; gap: 6px; align-items: center; }
+.chip { background: #232733; border-radius: 8px; padding: 6px 12px; min-width: 52px; text-align: center; font-weight: 600; }
+.checkout { color: #6ee7a0; font-size: 18px; font-weight: 600; }
+.adjust label { display: inline-flex; align-items: center; gap: 6px; }

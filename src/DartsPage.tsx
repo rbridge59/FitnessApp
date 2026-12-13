@@ -1,0 +1,343 @@
+import { useEffect, useRef, useState } from 'react';
+import { CamFeed, listCameras } from './darts/cameras';
+import { DartEngine, type EngineEvent } from './darts/engine';
+import { calibrateCamera, intersect, ray, type CamParams } from './darts/camModel';
+import type { CamSetup } from './darts/detect';
+import { CAL_MARKS, positionOf, scoreAt, type Hit } from './darts/board';
+import { DartBoard, type Marker } from './darts/Board';
+import {
+  CRICKET_TARGETS, checkout, endTurn, newAtc, newCricket, newX01, throwDart, x01Average, x01Live, type GameState,
+} from './darts/games';
+
+interface SavedCam { deviceId: string; setup: CamSetup; params?: CamParams; rms?: number }
+const DEFAULT_SETUP: CamSetup = { surfaceY: 0.62, band: 0.4, up: true };
+const SLOTS = 3;
+const load = (): (SavedCam | null)[] => { try { const v = JSON.parse(localStorage.getItem('darts.cams') ?? '[]'); return Array.from({ length: SLOTS }, (_, i) => v[i] ?? null); } catch { return [null, null, null]; } };
+
+type Tab = 'play' | 'cameras' | 'calibrate';
+type GameKind = 'x01-501' | 'x01-301' | 'x01-501-straight' | 'cricket' | 'atc';
+const GAME_NAMES: Record<GameKind, string> = { 'x01-501': '501 (double out)', 'x01-301': '301 (double out)', 'x01-501-straight': '501 (straight out)', cricket: 'Cricket', atc: 'Around the clock' };
+
+const say = (text: string) => { try { if (localStorage.getItem('darts.caller') !== '0') { speechSynthesis.cancel(); speechSynthesis.speak(new SpeechSynthesisUtterance(text)); } } catch { /* no speech */ } };
+
+export function DartsPage() {
+  const [tab, setTab] = useState<Tab>('play');
+  const [saved, setSaved] = useState<(SavedCam | null)[]>(load);
+  const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
+  const [feeds, setFeeds] = useState<(CamFeed | null)[]>([null, null, null]);
+  const [error, setError] = useState('');
+  const [moving, setMoving] = useState(false);
+  const engine = useRef<DartEngine | null>(null);
+  const handler = useRef<(e: EngineEvent) => void>(() => {});
+
+  useEffect(() => { localStorage.setItem('darts.cams', JSON.stringify(saved)); }, [saved]);
+
+  const findCameras = async () => {
+    setError('');
+    try { setDevices(await listCameras()); } catch (e) { setError((e as Error).message); }
+  };
+
+  // Start the saved cameras when the page opens.
+  useEffect(() => {
+    const ids = load().map((s) => s?.deviceId);
+    if (!ids.some(Boolean)) return;
+    let stop = false;
+    (async () => {
+      try {
+        setDevices(await listCameras());
+        const fs = await Promise.all(ids.map(async (id) => { if (!id) return null; const f = new CamFeed(id); try { await f.start(); return f; } catch { return null; } }));
+        if (stop) fs.forEach((f) => f?.stop()); else setFeeds(fs);
+      } catch (e) { setError((e as Error).message); }
+    })();
+    return () => { stop = true; };
+  }, []);
+  useEffect(() => () => feeds.forEach((f) => f?.stop()), [feeds]);
+
+  const pickCamera = async (slot: number, deviceId: string) => {
+    feeds[slot]?.stop();
+    let f: CamFeed | null = null;
+    if (deviceId) {
+      f = new CamFeed(deviceId);
+      try { await f.start(); } catch (e) { setError(`Camera ${slot + 1}: ${(e as Error).message}`); f = null; }
+    }
+    setFeeds((fs) => fs.map((x, i) => (i === slot ? f : x)));
+    setSaved((s) => s.map((x, i) => (i === slot ? (deviceId ? { deviceId, setup: x?.setup ?? DEFAULT_SETUP } : null) : x)));
+  };
+  const setSetup = (slot: number, patch: Partial<CamSetup>) =>
+    setSaved((s) => s.map((x, i) => (i === slot && x ? { ...x, setup: { ...x.setup, ...patch }, params: x.params } : x)));
+
+  // (Re)build the detection engine whenever cameras or their settings change.
+  useEffect(() => {
+    const cams = feeds.flatMap((f, i) => (f && saved[i] ? [{ feed: f, setup: saved[i]!.setup, params: saved[i]!.params, slot: i }] : []));
+    if (!cams.length) { engine.current?.stop(); engine.current = null; return; }
+    const e = new DartEngine(cams);
+    e.onEvent = (ev) => { if (ev.type === 'motion') setMoving(ev.moving); handler.current(ev); };
+    const t = setTimeout(() => e.start(), 800); // let exposure settle
+    engine.current = e;
+    return () => { clearTimeout(t); e.stop(); };
+  }, [feeds, saved]);
+
+  const slotsInEngine = feeds.flatMap((f, i) => (f && saved[i] ? [i] : []));
+  const calibrated = slotsInEngine.filter((i) => saved[i]?.params).length >= 2;
+
+  return (
+    <>
+      <header>
+        <h1>Darts</h1>
+        <div className="devices">
+          {[0, 1, 2].map((i) => <span key={i} className={`pill ${feeds[i] ? 'on' : ''}`}>Cam {i + 1}{saved[i]?.params ? ' ✓' : ''}</span>)}
+          <span className={`pill ${moving ? 'warnpill' : ''}`}>{moving ? 'Movement' : 'Still'}</span>
+        </div>
+      </header>
+      <nav className="subtabs">
+        {(['play', 'cameras', 'calibrate'] as Tab[]).map((t) => <button key={t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>{t === 'play' ? 'Play' : t === 'cameras' ? 'Cameras' : 'Calibrate'}</button>)}
+      </nav>
+      {error && <p className="warn" onClick={() => setError('')}>{error}</p>}
+      {tab === 'cameras' && <CamerasTab devices={devices} feeds={feeds} saved={saved} onFind={findCameras} onPick={pickCamera} onSetup={setSetup} engine={engine} />}
+      {tab === 'calibrate' && <CalibrateTab handler={handler} engine={engine} slots={slotsInEngine} feeds={feeds} saved={saved}
+        onSolved={(params) => setSaved((s) => s.map((x, i) => (x && params[i] ? { ...x, params: params[i]!.params, rms: params[i]!.rms } : x)))} />}
+      {tab === 'play' && <PlayTab handler={handler} auto={calibrated} engine={engine} />}
+    </>
+  );
+}
+
+// ---------------- Cameras ----------------
+function CamerasTab({ devices, feeds, saved, onFind, onPick, onSetup, engine }: {
+  devices: MediaDeviceInfo[]; feeds: (CamFeed | null)[]; saved: (SavedCam | null)[]; onFind: () => void;
+  onPick: (slot: number, id: string) => void; onSetup: (slot: number, p: Partial<CamSetup>) => void; engine: React.RefObject<DartEngine | null>;
+}) {
+  return (
+    <div className="panel">
+      <p>Connect the three USB cameras to this PC, then click <strong>Find cameras</strong> and choose one for each slot. On each preview, <strong>click on the board's surface line</strong> (where the darts go into the board). Then tick whether the darts stick up or down from that line in the picture.</p>
+      <button onClick={onFind}>Find cameras</button>{' '}
+      <button className="secondary" onClick={() => engine.current?.resetReference()}>Board is empty: reset</button>
+      <div className="cam-grid">
+        {[0, 1, 2].map((i) => (
+          <div key={i} className="cam-cell">
+            <select value={saved[i]?.deviceId ?? ''} onChange={(e) => onPick(i, e.target.value)}>
+              <option value="">Camera {i + 1}: none</option>
+              {devices.map((d, k) => <option key={d.deviceId} value={d.deviceId}>{d.label || `Camera ${k + 1}`}</option>)}
+            </select>
+            {feeds[i] && saved[i] ? <Preview feed={feeds[i]!} setup={saved[i]!.setup} slot={i} engine={engine} onSetup={(p) => onSetup(i, p)} /> : <div className="cam-empty">No camera</div>}
+            {saved[i] && (
+              <div className="adjust">
+                <label><input type="checkbox" checked={saved[i]!.setup.up} onChange={(e) => onSetup(i, { up: e.target.checked })} /> Darts point up</label>
+                <label>Search height <input type="range" min={0.1} max={0.8} step={0.05} value={saved[i]!.setup.band} onChange={(e) => onSetup(i, { band: +e.target.value })} /></label>
+                {saved[i]!.rms !== undefined && <span className="muted">calibrated, {saved[i]!.rms!.toFixed(1)} px fit</span>}
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function Preview({ feed, setup, slot, engine, onSetup }: { feed: CamFeed; setup: CamSetup; slot: number; engine: React.RefObject<DartEngine | null>; onSetup: (p: Partial<CamSetup>) => void }) {
+  const cv = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    let raf = 0;
+    const draw = () => {
+      raf = requestAnimationFrame(draw);
+      const c = cv.current; if (!c || !feed.ready) return;
+      const w = c.width = 480, h = c.height = Math.round(480 * feed.video.videoHeight / feed.video.videoWidth);
+      const g = c.getContext('2d')!;
+      g.drawImage(feed.video, 0, 0, w, h);
+      const sy = setup.surfaceY * h, bh = setup.band * h;
+      g.fillStyle = 'rgba(43,111,255,0.15)'; g.fillRect(0, setup.up ? sy - bh : sy, w, bh);
+      g.strokeStyle = '#ffd166'; g.lineWidth = 2; g.beginPath(); g.moveTo(0, sy); g.lineTo(w, sy); g.stroke();
+      const e = engine.current; const k = e?.cams.findIndex((c) => c.feed === feed) ?? -1;
+      const u = k >= 0 ? e!.lastTips[k] : null;
+      if (u !== null && u !== undefined) { const x = (u / feed.width) * w; g.strokeStyle = '#ff4d4d'; g.beginPath(); g.moveTo(x, sy - 30); g.lineTo(x, sy + 10); g.stroke(); }
+    };
+    draw();
+    return () => cancelAnimationFrame(raf);
+  }, [feed, setup, engine, slot]);
+  return <canvas ref={cv} className="cam-preview" onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); onSetup({ surfaceY: (e.clientY - r.top) / r.height }); }} />;
+}
+
+// ---------------- Calibrate ----------------
+function CalibrateTab({ handler, engine, slots, feeds, saved, onSolved }: {
+  handler: React.RefObject<(e: EngineEvent) => void>; engine: React.RefObject<DartEngine | null>; slots: number[];
+  feeds: (CamFeed | null)[]; saved: (SavedCam | null)[]; onSolved: (p: ({ params: CamParams; rms: number } | null)[]) => void;
+}) {
+  const [step, setStep] = useState(0);
+  const [waitPull, setWaitPull] = useState(false);
+  const [tips, setTips] = useState<((number | null)[] | null)[]>(() => CAL_MARKS.map(() => null));
+  const [result, setResult] = useState('');
+  const done = step >= CAL_MARKS.length;
+
+  useEffect(() => {
+    handler.current = (e) => {
+      if (e.type === 'dart' && !waitPull && !done) { setTips((t) => t.map((x, i) => (i === step ? e.tips : x))); setWaitPull(true); }
+      if (e.type === 'takeout' && waitPull) { setWaitPull(false); setStep((s) => s + 1); }
+    };
+    return () => { handler.current = () => {}; };
+  }, [handler, step, waitPull, done]);
+
+  const solve = () => {
+    const out: ({ params: CamParams; rms: number } | null)[] = [null, null, null];
+    const msgs: string[] = [];
+    slots.forEach((slot, k) => {
+      const pts = CAL_MARKS.flatMap((m, i) => { const u = tips[i]?.[k]; if (u === null || u === undefined) return []; const p = positionOf(m.segment, m.ring); return [{ ...p, u }]; });
+      try { const r = calibrateCamera(pts, feeds[slot]!.width); out[slot] = { params: r.params, rms: r.rmsPx }; msgs.push(`Camera ${slot + 1}: ${pts.length} darts, fit ${r.rmsPx.toFixed(1)} px`); }
+      catch (err) { msgs.push(`Camera ${slot + 1}: ${(err as Error).message}`); }
+    });
+    // Check: where would each calibration dart have been scored?
+    let right = 0, total = 0, errSum = 0;
+    CAL_MARKS.forEach((m, i) => {
+      const rays = slots.flatMap((slot, k) => { const u = tips[i]?.[k]; return u !== null && u !== undefined && out[slot] ? [ray(out[slot]!.params, u)] : []; });
+      const p = intersect(rays); if (!p) return;
+      total++; const want = positionOf(m.segment, m.ring); errSum += Math.hypot(p.x - want.x, p.y - want.y);
+      if (scoreAt(p.x, p.y).label === m.label) right++;
+    });
+    msgs.push(total ? `Check: ${right} of ${total} calibration darts score correctly, average error ${(errSum / total).toFixed(1)} mm.` : 'Not enough cameras saw the darts.');
+    setResult(msgs.join('\n'));
+    onSolved(out);
+  };
+  useEffect(() => { if (done && !result) solve(); }); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const mark = CAL_MARKS[Math.min(step, CAL_MARKS.length - 1)];
+  const already = saved.some((s) => s?.params);
+  return (
+    <div className="panel cal">
+      <div>
+        {slots.length < 2 ? <p className="warn">Set up at least two cameras on the Cameras tab first.</p> : !done ? (
+          <>
+            <h2>Dart {step + 1} of {CAL_MARKS.length}: <span className="target">{mark.label}</span></h2>
+            <p>{waitPull ? 'Got it. Now pull the dart out and step back.' : `Push a dart into the middle of ${mark.label} (shown on the board), then step away so the cameras can see it.`}</p>
+            <div className="adjust">
+              <button className="secondary" onClick={() => { setWaitPull(false); engine.current?.resetReference(); }}>Redo this dart</button>
+              <button className="secondary" onClick={() => { setWaitPull(false); setStep((s) => s + 1); engine.current?.resetReference(); }}>Skip</button>
+              <button className="secondary" onClick={() => { setStep(0); setTips(CAL_MARKS.map(() => null)); setResult(''); setWaitPull(false); engine.current?.resetReference(); }}>Start over</button>
+            </div>
+            <p className="muted">Seen by: {tips[step] ? tips[step]!.map((u, k) => `Cam ${slots[k] + 1} ${u === null ? '✗' : '✓'}`).join(', ') : 'waiting…'}</p>
+            {already && <p className="muted">These cameras are already calibrated. Only redo this if you moved a camera or the board.</p>}
+          </>
+        ) : (
+          <>
+            <h2>Calibration done</h2>
+            <pre className="cal-result">{result}</pre>
+            <button onClick={() => { setStep(0); setTips(CAL_MARKS.map(() => null)); setResult(''); }}>Calibrate again</button>
+          </>
+        )}
+      </div>
+      <DartBoard size={360} highlight={done ? undefined : mark.label} markers={CAL_MARKS.slice(0, step).map((m) => ({ ...positionOf(m.segment, m.ring), colour: tips[CAL_MARKS.indexOf(m)] ? '#1fa64a' : '#888' }))} />
+    </div>
+  );
+}
+
+// ---------------- Play ----------------
+interface ShownDart extends Marker { hit: Hit }
+
+function PlayTab({ handler, auto, engine }: { handler: React.RefObject<(e: EngineEvent) => void>; auto: boolean; engine: React.RefObject<DartEngine | null> }) {
+  const [kind, setKind] = useState<GameKind>(() => (localStorage.getItem('darts.game') as GameKind) ?? 'x01-501');
+  const [names, setNames] = useState(() => localStorage.getItem('darts.players') ?? 'Russell');
+  const [game, setGame] = useState<GameState | null>(null);
+  const [history, setHistory] = useState<GameState[]>([]);
+  const [shown, setShown] = useState<ShownDart[]>([]);
+  const [caller, setCaller] = useState(() => localStorage.getItem('darts.caller') !== '0');
+  const [note, setNote] = useState('');
+
+  useEffect(() => { localStorage.setItem('darts.game', kind); localStorage.setItem('darts.players', names); localStorage.setItem('darts.caller', caller ? '1' : '0'); }, [kind, names, caller]);
+
+  const start = () => {
+    const players = names.split(',').map((n) => n.trim()).filter(Boolean).map((name) => ({ name }));
+    if (!players.length) return;
+    const g: GameState = kind === 'cricket' ? newCricket(players) : kind === 'atc' ? newAtc(players)
+      : newX01(players, { start: kind === 'x01-301' ? 301 : 501, doubleOut: kind !== 'x01-501-straight', doubleIn: false });
+    setGame(g); setHistory([]); setShown([]); setNote('');
+    engine.current?.resetReference();
+    say(`Game on. ${players[0].name} to throw`);
+  };
+
+  const apply = (hit: Hit, x: number, y: number) => {
+    setGame((g) => {
+      if (!g || g.winner !== undefined || g.darts.length >= 3) return g;
+      const before = g, next = throwDart(g, hit);
+      setHistory((h) => [...h, before]);
+      setShown((s) => [...s, { x, y, hit, label: hit.label }]);
+      const turnEnded = next.darts.length === 0 && next.turns.length > before.turns.length;
+      if (next.winner !== undefined) say(`Game shot! ${next.players[next.winner].name} wins`);
+      else if (turnEnded) {
+        const t = next.turns[next.turns.length - 1];
+        say(t.bust ? 'Bust' : `${t.darts.reduce((a, d) => a + d.score, 0)}`);
+        setNote('Pull your darts out, then the next player throws.');
+      }
+      return next;
+    });
+  };
+
+  useEffect(() => {
+    handler.current = (e) => {
+      if (e.type === 'dart' && e.x !== undefined && e.y !== undefined) apply(scoreAt(e.x, e.y), e.x, e.y);
+      if (e.type === 'takeout') {
+        setShown([]); setNote('');
+        setGame((g) => (g && g.darts.length > 0 && g.winner === undefined ? endTurn(g) : g));
+      }
+    };
+    return () => { handler.current = () => {}; };
+  });
+
+  const undo = () => {
+    setHistory((h) => { if (!h.length) return h; setGame(h[h.length - 1]); setShown((s) => s.slice(0, -1)); return h.slice(0, -1); });
+  };
+  const nextPlayer = () => { setGame((g) => (g && g.winner === undefined ? endTurn(g) : g)); setShown([]); setNote(''); engine.current?.resetReference(); };
+
+  if (!game) return (
+    <div className="panel">
+      <div className="adjust">
+        <label>Game <select value={kind} onChange={(e) => setKind(e.target.value as GameKind)}>{(Object.keys(GAME_NAMES) as GameKind[]).map((k) => <option key={k} value={k}>{GAME_NAMES[k]}</option>)}</select></label>
+        <label>Players <input style={{ width: 260 }} value={names} onChange={(e) => setNames(e.target.value)} placeholder="Names, separated by commas" /></label>
+        <label><input type="checkbox" checked={caller} onChange={(e) => setCaller(e.target.checked)} /> Score caller (voice)</label>
+        <button className="go" onClick={start}>Start game</button>
+      </div>
+      <p className="muted">{auto ? 'Cameras are calibrated: darts are scored automatically. You can also tap the board to enter or fix a dart.' : 'Cameras are not calibrated yet, so tap the board to score each dart. Set up the Cameras and Calibrate tabs for automatic scoring.'}</p>
+    </div>
+  );
+
+  const cur = game.current;
+  const live = game.kind === 'x01' ? x01Live(game) : null;
+  const co = game.kind === 'x01' && game.opts.doubleOut && live && !live.bust && live.remaining <= 170 ? checkout(live.remaining, 3 - game.darts.length) : null;
+  const turnTotal = game.darts.reduce((a, d) => a + d.score, 0);
+
+  return (
+    <div className="darts-play">
+      <div>
+        <div className="scoreboard">
+          {game.players.map((p, i) => (
+            <div key={i} className={`player ${i === cur && game.winner === undefined ? 'active' : ''} ${game.winner === i ? 'won' : ''}`}>
+              <div className="pname">{p.name}{game.winner === i && ' 🏆'}</div>
+              {game.kind === 'x01' && <>
+                <div className="premain">{i === cur && live ? live.remaining : game.remaining[i]}</div>
+                <div className="muted">Avg {x01Average(game, i).toFixed(1)} · Last {(() => { const t = [...game.turns].reverse().find((t) => t.player === i); return t ? (t.bust ? 'bust' : t.darts.reduce((a, d) => a + d.score, 0)) : '–'; })()}</div>
+              </>}
+              {game.kind === 'cricket' && <>
+                <div className="premain">{game.points[i]}</div>
+                <div className="cricket-marks">{CRICKET_TARGETS.map((t, k) => <span key={t}><b>{t === 25 ? 'B' : t}</b>{['', '/', 'X', 'Ⓧ'][Math.min(3, game.marks[i][k])]}</span>)}</div>
+              </>}
+              {game.kind === 'atc' && <div className="premain">{game.target[i] > 25 ? 'Done' : game.target[i] === 25 ? 'Bull' : game.target[i]}</div>}
+            </div>
+          ))}
+        </div>
+        <div className="panel">
+          <div className="turn">
+            <span>{game.winner !== undefined ? `${game.players[game.winner].name} wins!` : `${game.players[cur].name} to throw`}</span>
+            <span className="chips">{[0, 1, 2].map((k) => <span key={k} className="chip">{game.darts[k]?.label ?? '·'}</span>)} <b>{turnTotal || ''}</b></span>
+          </div>
+          {live?.bust && <p className="warn-text">Bust</p>}
+          {co && <p className="checkout">Checkout: {co.join('  ')}</p>}
+          {note && <p className="muted">{note}</p>}
+          <div className="adjust">
+            <button className="secondary" onClick={undo} disabled={!history.length}>Undo dart</button>
+            <button className="secondary" onClick={() => apply(scoreAt(0, 999), 0, 200)}>Missed board</button>
+            <button className="secondary" onClick={nextPlayer}>Next player</button>
+            <button className="secondary" onClick={() => setGame(null)}>New game</button>
+          </div>
+          <p className="muted">{auto ? 'Auto-scoring is on. Tap the board to add a dart the cameras missed; use Undo to remove a wrong one.' : 'Tap the board where each dart landed.'}</p>
+        </div>
+      </div>
+      <DartBoard size={460} markers={shown} onPick={(h, x, y) => apply(h, x, y)} />
+    </div>
+  );
+}
