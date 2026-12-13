@@ -6,7 +6,12 @@ const BINDINGS_KEY = 'controllerBindings';
 function loadBindings(): Bindings {
   try {
     const saved = JSON.parse(localStorage.getItem(BINDINGS_KEY) ?? 'null') as Bindings | null;
-    if (saved) return { shiftUp: [...saved.shiftUp, ...DEFAULT_BINDINGS.shiftUp], shiftDown: [...saved.shiftDown, ...DEFAULT_BINDINGS.shiftDown] };
+    if (saved) {
+      // A taught button replaces any built-in default for that same button.
+      const taught = new Set([...saved.shiftUp, ...saved.shiftDown].map((b) => b.signal));
+      const keep = (l: typeof saved.shiftUp) => l.filter((b) => !taught.has(b.signal));
+      return { shiftUp: [...saved.shiftUp, ...keep(DEFAULT_BINDINGS.shiftUp)], shiftDown: [...saved.shiftDown, ...keep(DEFAULT_BINDINGS.shiftDown)] };
+    }
   } catch { /* ignore */ }
   return DEFAULT_BINDINGS;
 }
