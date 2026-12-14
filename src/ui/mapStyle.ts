@@ -50,8 +50,6 @@ const CARTOON_LAYERS = [
   { id: 'water', type: 'fill', source: 'osm', 'source-layer': 'water', paint: { 'fill-color': '#5ec4f2' } },
   { id: 'waterway', type: 'line', source: 'osm', 'source-layer': 'waterway', paint: { 'line-color': '#5ec4f2', 'line-width': ['interpolate', ['exponential', 2], ['zoom'], 12, 1, 20, 40] } },
   { id: 'hills', type: 'hillshade', source: 'terrain', paint: { 'hillshade-shadow-color': '#4f7a3a', 'hillshade-highlight-color': '#fffbe0', 'hillshade-exaggeration': 0.35 } },
-  { id: 'trees', type: 'fill-extrusion', source: 'osm', 'source-layer': 'landcover', filter: ['==', ['get', 'class'], 'wood'], minzoom: 13,
-    paint: { 'fill-extrusion-color': '#3f9e45', 'fill-extrusion-height': 9, 'fill-extrusion-opacity': 0.95, 'fill-extrusion-vertical-gradient': true } },
   { id: 'paths', type: 'line', source: 'osm', 'source-layer': 'transportation', filter: ['match', ['get', 'class'], ['path', 'track'], true, false],
     paint: { 'line-color': '#e8cf98', 'line-width': ['interpolate', ['exponential', 2], ['zoom'], 14, 1, 20, 40], 'line-dasharray': [2, 1] } },
   { id: 'road-edge', type: 'line', source: 'osm', 'source-layer': 'transportation', filter: ['match', ['get', 'class'], ['path', 'track', 'rail', 'transit', 'ferry'], false, true],
@@ -64,17 +62,16 @@ const CARTOON_LAYERS = [
     paint: { 'line-color': '#fff4c2', 'line-width': ['interpolate', ['exponential', 2], ['zoom'], 16, 0.5, 20, 8], 'line-dasharray': [4, 4] } },
 ] as never[];
 
-export function styleFor(look: MapLook): StyleSpecification {
+import { skyFor, type SunPos } from './sun';
+
+export function styleFor(look: MapLook, sun?: SunPos): StyleSpecification {
   const cartoon = look === 'cartoon';
   return {
     version: 8,
     sources: SOURCES,
     layers: cartoon ? [...CARTOON_LAYERS, BUILDINGS(true)] : [
       { id: 'satellite', type: 'raster', source: 'satellite', paint: { 'raster-saturation': -0.1, 'raster-contrast': 0.05 } }, BUILDINGS(false)],
-    sky: cartoon
-      ? { 'sky-color': '#5fb4ff', 'horizon-color': '#d9f1ff', 'fog-color': '#e6f6ff', 'sky-horizon-blend': 0.6, 'horizon-fog-blend': 0.6, 'fog-ground-blend': 0.9, 'atmosphere-blend': 0.4 }
-      : { 'sky-color': '#79a8dd', 'horizon-color': '#dfe9f3', 'fog-color': '#e3ebf2', 'sky-horizon-blend': 0.5, 'horizon-fog-blend': 0.7, 'fog-ground-blend': 0.85, 'atmosphere-blend': 0.6 },
-    light: { anchor: 'map', position: [1.3, 210, 40], intensity: cartoon ? 0.45 : 0.35 },
+    ...(() => { const k = skyFor(sun ?? { azimuthDeg: 210, altitudeDeg: 40 }, cartoon); return { sky: k.sky as never, light: k.light }; })(),
   };
 }
 

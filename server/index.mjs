@@ -22,6 +22,7 @@ const CONFIG = [
   { key: 'STRAVA_CLIENT_ID', label: 'Strava client ID', secret: false },
   { key: 'STRAVA_CLIENT_SECRET', label: 'Strava client secret', secret: true },
   { key: 'ANTHROPIC_API_KEY', label: 'Anthropic API key (weekly review, food photos)', secret: true },
+  { key: 'GOOGLE_MAPS_KEY', label: 'Google Maps key (Photoreal 3D view; restrict it to your site)', secret: false },
 ];
 const CONFIG_FILE = `${process.env.DATA_DIR ?? '/data'}/config.json`;
 const ENV_AT_START = Object.fromEntries(CONFIG.map(({ key }) => [key, process.env[key] ?? '']));
@@ -532,6 +533,12 @@ async function handle(req, res, who) {
         return send(res, 200, { ok: true });
       }
       if (url.pathname === '/api/garmin/signout' && req.method === 'POST') { await garmin.signOut(); garmins.delete(cur()?.id ?? 'owner'); return send(res, 200, { ok: true }); }
+    }
+
+    // The Google key is a browser key (Google checks the site it's used from), so signed-in pages may read it.
+    if (url.pathname === '/api/maps/config') {
+      if (!authed) return send(res, 401, { error: 'Please sign in' });
+      return send(res, 200, { googleKey: process.env.GOOGLE_MAPS_KEY || null });
     }
 
     // ---------- PT coaching: plans, set logs and notes (per person), and the coach's view ----------

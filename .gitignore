@@ -28,3 +28,4 @@ data/
 
 # Copied from node_modules at build time
 public/mediapipe/
+public/draco/

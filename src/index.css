@@ -554,3 +554,10 @@ tr.clickable:hover td { background: #ffffff0a; }
 td.warn { color: #ffb36b; font-weight: 600; }
 .session-log { margin: 4px 0; }
 .pt-ex .row { display: flex; gap: 10px; align-items: baseline; }
+/* ---- View controls and photoreal ---- */
+.view-controls { position: absolute; top: 10px; right: 10px; display: flex; gap: 6px; z-index: 3; flex-wrap: wrap; justify-content: flex-end; }
+.view-controls select { font-size: 12px; padding: 4px 6px; background: #000a; color: #fff; border: 1px solid #ffffff33; border-radius: 8px; }
+.duel-map .view-controls { top: auto; bottom: 30px; right: 8px; }
+.flyover.photoreal { position: relative; overflow: hidden; }
+.flyover.photoreal canvas { display: block; width: 100%; height: 100%; }
+.tile-credits { position: absolute; left: 6px; bottom: 4px; font-size: 10px; color: #fff; text-shadow: 0 0 3px #000; z-index: 2; max-width: 70%; }

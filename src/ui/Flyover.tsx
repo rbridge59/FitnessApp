@@ -7,6 +7,10 @@ import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import { elevationAt, positionAt, type Route } from '../sim/route';
 import { bearing, lerpAngle } from '../sim/bearing';
 import { createRiderLayer } from './riderLayer';
+import { createTreeLayer } from './treeLayer';
+import { skyFor, sunFor, type TimeOfDay } from './sun';
+import * as THREE from 'three';
+import { PhotorealView } from './PhotorealView';
 
 // The bundler moves files around, so tell MapLibre where its background worker ended up.
 maplibregl.setWorkerUrl(workerUrl);
@@ -20,12 +24,46 @@ interface Live { distance: number; speedMs: number; at: number; cadence: number;
 /** Someone else on the same route (shown as a 3D rider or runner with a name tag). */
 export interface Other { id: string; kind: 'bike' | 'run'; distance: number; speedMs: number; label: string }
 
-/** 3D view that follows the rider along a real-world route, animated at the display's frame rate. */
+export type ViewStyle = MapLook | 'photoreal' | 'world';
+export type Quality = 'high' | 'balanced';
+export interface ViewProps { route: Route; distance: number; gradePct: number; mode: CameraMode; cadence: number; speedMs: number; kind: 'bike' | 'run'; others: Other[]; time: TimeOfDay; quality: Quality; onFail: (why: string) => void }
+
+const VIEWS: { id: ViewStyle; label: string }[] = [
+  { id: 'cartoon', label: 'Cartoon map' }, { id: 'satellite', label: 'Satellite map' },
+  { id: 'photoreal', label: 'Photoreal 3D (Google)' },
+];
+const TIMES: { id: TimeOfDay; label: string }[] = [{ id: 'now', label: 'Real time' }, { id: 'morning', label: 'Morning' }, { id: 'midday', label: 'Midday' }, { id: 'evening', label: 'Golden hour' }, { id: 'night', label: 'Night' }];
+const stored = <T extends string>(k: string, ok: readonly T[], d: T): T => { const v = localStorage.getItem(k) as T; return ok.includes(v) ? v : d; };
+
+/** sun direction in model space (x east, y up, z south). */
+export function sunVector(az: number, alt: number) {
+  const a = (az * Math.PI) / 180, e = (Math.max(alt, 3) * Math.PI) / 180;
+  return new THREE.Vector3(Math.sin(a) * Math.cos(e), Math.sin(e), -Math.cos(a) * Math.cos(e));
+}
+
+/** 3D view that follows the rider along a real-world route, in one of several styles. */
 export function Flyover({ route, distance, gradePct, mode, cadence, speedMs, kind = 'bike', others = [] }: { route: Route; distance: number; gradePct: number; mode: CameraMode; cadence: number; speedMs: number; kind?: 'bike' | 'run'; others?: Other[] }) {
-  const el = useRef<HTMLDivElement>(null);
-  const [look, setLook] = useState<MapLook>(() => (localStorage.getItem('mapLook') === 'satellite' ? 'satellite' : 'cartoon'));
-  const toggleLook = () => setLook((l) => { const n = l === 'cartoon' ? 'satellite' : 'cartoon'; localStorage.setItem('mapLook', n); return n; });
+  const [view, setView] = useState<ViewStyle>(() => stored('mapLook', ['cartoon', 'satellite', 'photoreal', 'world'] as const, 'cartoon'));
+  const [time, setTime] = useState<TimeOfDay>(() => stored('viewTime', ['now', 'morning', 'midday', 'evening', 'night'] as const, 'midday'));
+  const [quality, setQuality] = useState<Quality>(() => stored('gfx', ['high', 'balanced'] as const, 'high'));
   const [notice, setNotice] = useState('');
+  const pick = (v: ViewStyle) => { localStorage.setItem('mapLook', v); setView(v); setNotice(''); };
+  const props: ViewProps = { route, distance, gradePct, mode, cadence, speedMs, kind, others, time, quality, onFail: (why) => { const n = view === 'cartoon' ? 'satellite' : 'cartoon'; localStorage.setItem('mapLook', n); setView(n); setNotice(why); } };
+  return (
+    <>
+      {view === 'photoreal' ? <PhotorealView key="p" {...props} /> : <MapView key={view} look={view === 'world' ? 'cartoon' : view} {...props} />}
+      {notice && <div className="map-notice" onClick={() => setNotice('')}>{notice}</div>}
+      <div className="view-controls">
+        <select value={view} onChange={(e) => pick(e.target.value as ViewStyle)} title="View">{VIEWS.map((v) => <option key={v.id} value={v.id}>{v.label}</option>)}</select>
+        <select value={time} onChange={(e) => { localStorage.setItem('viewTime', e.target.value); setTime(e.target.value as TimeOfDay); }} title="Time of day">{TIMES.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}</select>
+        <select value={quality} onChange={(e) => { localStorage.setItem('gfx', e.target.value); setQuality(e.target.value as Quality); }} title="Graphics quality"><option value="high">High detail</option><option value="balanced">Balanced (faster)</option></select>
+      </div>
+    </>
+  );
+}
+
+function MapView({ look, route, distance, gradePct, mode, cadence, speedMs, kind, others, time, quality, onFail }: ViewProps & { look: MapLook }) {
+  const el = useRef<HTMLDivElement>(null);
   const live = useRef<Live>({ distance, speedMs, at: 0, cadence, mode, grade: gradePct, others });
 
   // Latest values from the ride loop (4 times a second); the animation loop fills in between.
@@ -37,11 +75,18 @@ export function Flyover({ route, distance, gradePct, mode, cadence, speedMs, kin
     if (!el.current) return;
     const coords = route.points.filter((p) => p.lat !== undefined).map((p) => [p.lon!, p.lat!]);
     const start = positionAt(route, 0)!;
+    const sun = sunFor(time, start.lat, start.lon), sky = skyFor(sun, look === 'cartoon');
     const m = new maplibregl.Map({
-      container: el.current, style: styleFor(look), center: [start.lon, start.lat], zoom: 18, pitch: 75,
+      container: el.current, style: styleFor(look, sun), center: [start.lon, start.lat], zoom: 18, pitch: 75,
       maxPitch: 85, maxZoom: 22, attributionControl: { compact: true }, interactive: false,
+      canvasContextAttributes: { antialias: quality === 'high' }, pixelRatio: quality === 'high' ? Math.min(2, devicePixelRatio) : 1,
     });
+    const sunDir = sunVector(sun.azimuthDeg, sun.altitudeDeg);
     const rider = createRiderLayer(kind);
+    rider.setSun(sunDir, sky.sunColor, sky.sunIntensity, sky.ambient);
+    const trees = createTreeLayer(quality === 'high' ? 6000 : 2000);
+    trees.setSun(sunDir, sky.sunColor, sky.sunIntensity, sky.ambient);
+    let treeTick = 0;
     let raf = 0, ready = false, shown = live.current.distance, heading: number | null = null, last = performance.now();
 
     m.on('load', () => {
@@ -53,6 +98,7 @@ export function Flyover({ route, distance, gradePct, mode, cadence, speedMs, kin
       }, 'buildings');
       m.addSource('rider', { type: 'geojson', data: { type: 'Point', coordinates: [start.lon, start.lat] } });
       m.addLayer({ id: 'rider-dot', type: 'circle', source: 'rider', maxzoom: 17, paint: { 'circle-radius': 7, 'circle-color': '#2b6fff', 'circle-stroke-color': '#fff', 'circle-stroke-width': 2 } });
+      m.addLayer(trees);
       m.addLayer(rider);
       ready = true;
     });
@@ -63,8 +109,7 @@ export function Flyover({ route, distance, gradePct, mode, cadence, speedMs, kin
       const src = (e as unknown as { sourceId?: string }).sourceId;
       if (src === 'osm' && look === 'cartoon' && ++osmErrors >= 4) {
         osmErrors = -1e9;
-        setNotice("The street map couldn't be loaded, so this is the satellite view.");
-        setLook('satellite');
+        onFail("The street map couldn't be loaded, so this is the satellite view.");
       }
     });
 
@@ -79,7 +124,8 @@ export function Flyover({ route, distance, gradePct, mode, cadence, speedMs, kin
         let x = extra.get(o.id);
         if (!x) {
           const tagEl = document.createElement('div'); tagEl.className = `map-tag ${o.kind}`; tagEl.textContent = o.label;
-          x = { layer: createRiderLayer(o.kind, `other-${o.id}`), tag: new maplibregl.Marker({ element: tagEl, anchor: 'bottom', offset: [0, -40] }).setLngLat([0, 0]).addTo(m), shown: o.distance, heading: null, phase: 0 };
+          const layer = createRiderLayer(o.kind, `other-${o.id}`); layer.setSun(sunDir, sky.sunColor, sky.sunIntensity, sky.ambient);
+          x = { layer, tag: new maplibregl.Marker({ element: tagEl, anchor: 'bottom', offset: [0, -40] }).setLngLat([0, 0]).addTo(m), shown: o.distance, heading: null, phase: 0 };
           m.addLayer(x.layer);
           extra.set(o.id, x);
         }
@@ -111,6 +157,7 @@ export function Flyover({ route, distance, gradePct, mode, cadence, speedMs, kin
       const ground = groundAt(here.lon, here.lat, shown);
 
       drawOthers(dt, now);
+      if (now - treeTick > 1500) { treeTick = now; trees.refresh(here.lon, here.lat); }
       rider.update({ lng: here.lon, lat: here.lat, headingDeg: heading, cadence: L.cadence, speedMs: L.speedMs, elevation: ground, scale: L.mode === 'chase' ? 1 : 10 });
       (m.getSource('rider') as GeoJSONSource | undefined)?.setData({ type: 'Point', coordinates: [here.lon, here.lat] });
 
@@ -130,13 +177,8 @@ export function Flyover({ route, distance, gradePct, mode, cadence, speedMs, kin
     };
     raf = requestAnimationFrame(frame);
     return () => { cancelAnimationFrame(raf); m.remove(); };
-  }, [route, kind, look]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [route, kind, look, time, quality]);
 
-  return (
-    <>
-      <div ref={el} className="flyover" />
-      {notice && <div className="map-notice" onClick={() => setNotice('')}>{notice}</div>}
-      <button className="look-toggle secondary" onClick={toggleLook}>{look === 'cartoon' ? 'Satellite view' : 'Cartoon view'}</button>
-    </>
-  );
+  return <div ref={el} className="flyover" />;
 }
