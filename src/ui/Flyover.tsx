@@ -11,6 +11,7 @@ import { createTreeLayer } from './treeLayer';
 import { skyFor, sunFor, type TimeOfDay } from './sun';
 import * as THREE from 'three';
 import { PhotorealView } from './PhotorealView';
+import { WorldView, type Weather } from './WorldView';
 
 // The bundler moves files around, so tell MapLibre where its background worker ended up.
 maplibregl.setWorkerUrl(workerUrl);
@@ -30,8 +31,9 @@ export interface ViewProps { route: Route; distance: number; gradePct: number; m
 
 const VIEWS: { id: ViewStyle; label: string }[] = [
   { id: 'cartoon', label: 'Cartoon map' }, { id: 'satellite', label: 'Satellite map' },
-  { id: 'photoreal', label: 'Photoreal 3D (Google)' },
+  { id: 'photoreal', label: 'Photoreal 3D (Google)' }, { id: 'world', label: 'Game world' },
 ];
+const WEATHER: { id: Weather; label: string }[] = [{ id: 'clear', label: 'Sunny' }, { id: 'cloudy', label: 'Cloudy' }, { id: 'rain', label: 'Rain' }, { id: 'fog', label: 'Fog' }];
 const TIMES: { id: TimeOfDay; label: string }[] = [{ id: 'now', label: 'Real time' }, { id: 'morning', label: 'Morning' }, { id: 'midday', label: 'Midday' }, { id: 'evening', label: 'Golden hour' }, { id: 'night', label: 'Night' }];
 const stored = <T extends string>(k: string, ok: readonly T[], d: T): T => { const v = localStorage.getItem(k) as T; return ok.includes(v) ? v : d; };
 
@@ -46,16 +48,18 @@ export function Flyover({ route, distance, gradePct, mode, cadence, speedMs, kin
   const [view, setView] = useState<ViewStyle>(() => stored('mapLook', ['cartoon', 'satellite', 'photoreal', 'world'] as const, 'cartoon'));
   const [time, setTime] = useState<TimeOfDay>(() => stored('viewTime', ['now', 'morning', 'midday', 'evening', 'night'] as const, 'midday'));
   const [quality, setQuality] = useState<Quality>(() => stored('gfx', ['high', 'balanced'] as const, 'high'));
+  const [weather, setWeather] = useState<Weather>(() => stored('weather', ['clear', 'cloudy', 'rain', 'fog'] as const, 'clear'));
   const [notice, setNotice] = useState('');
   const pick = (v: ViewStyle) => { localStorage.setItem('mapLook', v); setView(v); setNotice(''); };
   const props: ViewProps = { route, distance, gradePct, mode, cadence, speedMs, kind, others, time, quality, onFail: (why) => { const n = view === 'cartoon' ? 'satellite' : 'cartoon'; localStorage.setItem('mapLook', n); setView(n); setNotice(why); } };
   return (
     <>
-      {view === 'photoreal' ? <PhotorealView key="p" {...props} /> : <MapView key={view} look={view === 'world' ? 'cartoon' : view} {...props} />}
+      {view === 'photoreal' ? <PhotorealView key="p" {...props} /> : view === 'world' ? <WorldView key="w" {...props} weather={weather} /> : <MapView key={view} look={view} {...props} />}
       {notice && <div className="map-notice" onClick={() => setNotice('')}>{notice}</div>}
       <div className="view-controls">
         <select value={view} onChange={(e) => pick(e.target.value as ViewStyle)} title="View">{VIEWS.map((v) => <option key={v.id} value={v.id}>{v.label}</option>)}</select>
         <select value={time} onChange={(e) => { localStorage.setItem('viewTime', e.target.value); setTime(e.target.value as TimeOfDay); }} title="Time of day">{TIMES.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}</select>
+        {view === 'world' && <select value={weather} onChange={(e) => { localStorage.setItem('weather', e.target.value); setWeather(e.target.value as Weather); }} title="Weather">{WEATHER.map((w) => <option key={w.id} value={w.id}>{w.label}</option>)}</select>}
         <select value={quality} onChange={(e) => { localStorage.setItem('gfx', e.target.value); setQuality(e.target.value as Quality); }} title="Graphics quality"><option value="high">High detail</option><option value="balanced">Balanced (faster)</option></select>
       </div>
     </>

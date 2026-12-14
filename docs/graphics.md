@@ -14,3 +14,7 @@ Riders, runners, pace partners and AI racers appear in every view (`src/ui/model
 2. APIs & Services → Library → **Map Tiles API** → Enable.
 3. Credentials → Create credentials → API key. Restrict it: Websites → `https://fitness.russellbridge.co.uk/*`; API restrictions → Map Tiles API.
 4. Paste it into Settings → Connections → Google Maps key.
+
+## Game world view
+
+"Game world" in the view menu is an original, stylised low-poly landscape built in the browser around the route's real shape and hills: a road with lane markings, rolling hills that rise away from the road, forests, rocks, kilometre boards, clouds and a ring of distant peaks. It needs no map tiles or keys, so it works offline. Weather (Sunny, Cloudy, Rain, Fog) is picked next to the view menu. You, the AI bots and Duel opponents all appear in it. "Balanced" quality uses coarser ground, fewer trees and no shadows for slower PCs. Code: `src/ui/WorldView.tsx`, `src/ui/world/`.
