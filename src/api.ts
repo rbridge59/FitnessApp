@@ -23,7 +23,9 @@ export const outboxSize = () => readOutbox().length;
 export async function postOrQueue(path: string, body: unknown): Promise<'sent' | 'queued' | 'nokey'> {
   if (!getAppKey()) return 'nokey';
   try {
-    const res = await fetch(path, { method: 'POST', headers: { 'X-App-Key': getAppKey(), 'Content-Type': 'application/json' }, body: JSON.stringify(body), keepalive: true });
+    const json = JSON.stringify(body);
+    // keepalive (survives closing the tab) only allows small bodies.
+    const res = await fetch(path, { method: 'POST', headers: { 'X-App-Key': getAppKey(), 'Content-Type': 'application/json' }, body: json, keepalive: json.length < 60000 });
     if (res.status >= 500 && res.status !== 501) throw new Error('server');
     return 'sent';
   } catch {

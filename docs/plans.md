@@ -7,3 +7,9 @@
 
 Progress is stored on the server (`data/plans.json`, `GET/POST /api/plans`, needs the app key) with a local copy,
 so either computer shows the same place. A session counts as done when it runs to the end (or Finish after 90%).
+
+# History (#/history)
+Every finished Bike/Treadmill session is saved on the server: the summary in `data/workouts.json` and the
+second-by-second data in `data/streams/<start>.json` (`/api/activity/stream`). The History page lists them,
+charts speed/power/HR/cadence, and can rebuild the .FIT file or upload it to Strava later. Sessions recorded
+before 14 Dec 2026 only have summaries.

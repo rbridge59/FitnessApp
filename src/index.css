@@ -498,3 +498,17 @@ a.button { display: inline-block; padding: 8px 16px; border-radius: 8px; text-de
 .stamina .st-session:hover { border-color: var(--line, #2a3340); }
 .stamina .st-session.done { opacity: 0.6; }
 .stamina .st-session.next { border-color: var(--accent, #f97316); }
+/* History */
+.history .hist-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.history .hist-table th { text-align: left; font-weight: 500; color: var(--muted, #8b98a8); padding: 6px 8px; border-bottom: 1px solid var(--line, #2a3340); }
+.history .hist-table td { padding: 7px 8px; border-bottom: 1px solid var(--line, #1e2630); }
+.history .hist-table tbody tr { cursor: pointer; }
+.history .hist-table tbody tr:hover { background: rgba(255, 255, 255, 0.04); }
+.history .hist-stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin: 12px 0; }
+.history .hist-chart { margin: 10px 0; }
+.history .hist-chart-head { display: flex; gap: 10px; align-items: baseline; font-size: 14px; }
+.history .hist-read { margin-left: auto; font-variant-numeric: tabular-nums; }
+.history .hist-chart svg { width: 100%; height: 120px; display: block; background: rgba(255, 255, 255, 0.02); border-radius: 6px; cursor: crosshair; }
+.history .hist-avg { stroke: rgba(255, 255, 255, 0.18); stroke-dasharray: 4 4; vector-effect: non-scaling-stroke; }
+.history .hist-cross { stroke: rgba(255, 255, 255, 0.5); stroke-width: 1; }
+.history .hist-stats .value { font-size: 22px; }

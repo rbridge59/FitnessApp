@@ -11,6 +11,9 @@ export interface LiveSnapshot {
 export interface WorkoutSummary {
   kind: 'bike' | 'run' | 'strength'; name: string; start: string; durationS: number; distanceM: number;
   avgSpeedKmh: number; reps?: number; formPct?: number; volumeKg?: number; avgHr?: number; maxHr?: number; avgPower?: number; maxPower?: number; climbM?: number; kcal?: number;
+  steps?: number; hasStream?: boolean;
+  /** Second-by-second data, sent to the server separately (not part of the stored summary). */
+  samples?: Sample[];
 }
 
 const post = (path: string, body: unknown) => {
@@ -47,6 +50,7 @@ export function summarise(kind: 'bike' | 'run', name: string, samples: Sample[],
     avgPower, maxPower: max(samples.map((s) => s.power)), climbM: Math.round(climb),
     // Cycling: mechanical work in kJ is roughly kcal burnt (body efficiency ~24%).
     kcal: kcalIn !== undefined ? Math.round(kcalIn) : kind === 'bike' && avgPower ? Math.round((avgPower * durationS) / 1000) : undefined,
+    samples,
   };
 }
 
@@ -54,7 +58,26 @@ const saved = new Set<string>();
 export function saveWorkout(w: WorkoutSummary | null) {
   if (!w || saved.has(w.start)) return;
   saved.add(w.start);
-  void postKeep('/api/activity/workouts', w);
+  const { samples, ...summary } = w;
+  void postKeep('/api/activity/workouts', summary);
+  if (samples?.length) void postKeep(`/api/activity/stream?start=${encodeURIComponent(w.start)}`, packStream(samples));
+}
+
+// ---- Second-by-second streams, packed as columns to keep them small ----
+export interface PackedStream { t0: number; t: number[]; d: number[]; v: number[]; alt: number[]; p?: (number | null)[]; cad?: (number | null)[]; hr?: (number | null)[]; lat?: (number | null)[]; lon?: (number | null)[] }
+const r1 = (x: number) => Math.round(x * 10) / 10;
+const opt = (v: (number | undefined)[], f = (x: number) => Math.round(x)) => (v.some((x) => x !== undefined) ? v.map((x) => (x === undefined ? null : f(x))) : undefined);
+export function packStream(s: Sample[]): PackedStream {
+  const t0 = s[0].time.getTime();
+  return {
+    t0, t: s.map((x) => Math.round((x.time.getTime() - t0) / 1000)), d: s.map((x) => r1(x.distance)), v: s.map((x) => Math.round(x.speed * 100) / 100), alt: s.map((x) => r1(x.altitude)),
+    p: opt(s.map((x) => x.power)), cad: opt(s.map((x) => x.cadence)), hr: opt(s.map((x) => x.heartRate)),
+    lat: opt(s.map((x) => x.lat), (x) => Math.round(x * 1e6) / 1e6), lon: opt(s.map((x) => x.lon), (x) => Math.round(x * 1e6) / 1e6),
+  };
+}
+export function unpackStream(p: PackedStream): Sample[] {
+  const v = (a: (number | null)[] | undefined, i: number) => (a && a[i] !== null ? a[i]! : undefined);
+  return p.t.map((t, i) => ({ time: new Date(p.t0 + t * 1000), distance: p.d[i], speed: p.v[i], altitude: p.alt[i], power: v(p.p, i), cadence: v(p.cad, i), heartRate: v(p.hr, i), lat: v(p.lat, i), lon: v(p.lon, i) }));
 }
 
 async function get<T>(path: string): Promise<T> {
@@ -64,4 +87,9 @@ async function get<T>(path: string): Promise<T> {
   return body as T;
 }
 export const fetchLive = () => get<{ live: (LiveSnapshot & { at: number }) | null }>('/api/activity/live');
-export const fetchWorkouts = () => get<{ workouts: WorkoutSummary[] }>('/api/activity/workouts');
+export const fetchWorkouts = (all = false) => get<{ workouts: WorkoutSummary[] }>(`/api/activity/workouts${all ? '?all=1' : ''}`);
+export const fetchStream = (start: string) => get<PackedStream>(`/api/activity/stream?start=${encodeURIComponent(start)}`);
+export async function deleteWorkout(start: string) {
+  const res = await fetch(`/api/activity/workouts?start=${encodeURIComponent(start)}`, { method: 'DELETE', headers: { 'X-App-Key': getAppKey() } });
+  if (!res.ok) throw new Error(`Server error ${res.status}`);
+}

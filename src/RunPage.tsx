@@ -196,11 +196,11 @@ export function RunPage() {
           if (r.distance >= race.distanceM) {
             stopBelt(); tm?.setIncline(0); setState('finished');
             setRaceDone(raceResults(race, r.elapsed - (r.distance - race.distanceM) / Math.max(0.5, speed / 3.6)));
-            saveWorkout(summarise('run', `Race ${(race.distanceM / 1000).toFixed(1)} km`, r.samples, r.climb, kcalOf(r)));
+            saveWorkout(withSteps(summarise('run', `Race ${(race.distanceM / 1000).toFixed(1)} km`, r.samples, r.climb, kcalOf(r)), r));
           }
           setRaceView({ ...race, bots: race.bots.map((b) => ({ ...b })) });
         }
-        if (!stepAt(workout, r.elapsed)) { stopBelt(); setState('finished'); if (/^(p5k|st)-/.test(workout.id)) { completePlan(workout.id); say('Session complete. Well done!'); } saveWorkout(summarise('run', workout.name, r.samples, r.climb, kcalOf(r))); }
+        if (!stepAt(workout, r.elapsed)) { stopBelt(); setState('finished'); if (/^(p5k|st)-/.test(workout.id)) { completePlan(workout.id); say('Session complete. Well done!'); } saveWorkout(withSteps(summarise('run', workout.name, r.samples, r.climb, kcalOf(r)), r)); }
       }
       reportLive({ kind: 'run', state: state === 'running' || state === 'countdown' ? 'riding' : state, name: route ? `${workout.name} · ${route.name}` : workout.name, elapsedS: r.elapsed, distanceM: r.distance, speedKmh: L.speed ?? 0, hr: L.hr === undefined ? undefined : Math.round(L.hr), inclinePct: L.incline ?? 0 });
       setView({ speed: L.speed ?? 0, incline: L.incline ?? 0, distance: r.distance, elapsed: r.elapsed, hr: Math.round(L.hr ?? 0), targetSpeed: tSpeed, targetIncline: tIncline, step: at?.index ?? -1, remaining: at?.remaining ?? 0, kcal: kcalOf(r), kcalSource: r.tmKcal > 0 ? 'tm' : 'est', steps: Math.round(garmin.current.seen ? garmin.current.delta + (r.steps - garmin.current.estAt) : r.steps), stepsSource: garmin.current.seen ? 'garmin' : 'est' });
@@ -223,7 +223,7 @@ export function RunPage() {
   const pause = () => { stopBelt(); setState('paused'); };
   const finish = () => { stopBelt(); tm?.setIncline(0); setState('finished');
     if (/^(p5k|st)-/.test(workout.id) && (run.current.elapsed >= totalSeconds(workout) * 0.9 || (workout.id === 'p5k-9-3' && run.current.distance >= 5000))) completePlan(workout.id);
-    saveWorkout(summarise('run', workout.name, run.current.samples, run.current.climb, kcalOf(run.current))); };
+    saveWorkout(withSteps(summarise('run', workout.name, run.current.samples, run.current.climb, kcalOf(run.current)), run.current)); };
   const voice = useVoiceCommands(state === 'running' || state === 'paused' || state === 'countdown', {
     stop: ['stop', 'emergency'], pause: ['pause', 'hold on'], resume: ['resume', 'go', 'start', 'continue'],
     faster: ['faster', 'speed up'], slower: ['slower', 'slow down'], steeper: ['steeper', 'incline up', 'higher'], flatter: ['flatter', 'incline down', 'lower'], finish: ['finish', 'end workout'],
@@ -235,7 +235,7 @@ export function RunPage() {
     steeper: () => { run.current.adjIncline += 1; }, flatter: () => { run.current.adjIncline -= 1; },
     finish: () => { if (state === 'running' || state === 'paused') finish(); },
   });
-  useEffect(() => () => saveWorkout(summarise('run', 'Treadmill', run.current.samples, run.current.climb)), []);
+  useEffect(() => () => saveWorkout(withSteps(summarise('run', 'Treadmill', run.current.samples, run.current.climb, kcalOf(run.current)), run.current)), []);
 
   const buildFit = async () => (await import('./fit/exportFit')).encodeActivity(run.current.samples, 'running');
   const saveFit = async () => {
@@ -382,3 +382,5 @@ export function RunPage() {
 
 /** Treadmill's own count when it sends one, otherwise our estimate. */
 function kcalOf(r: { kcalEst: number; tmKcal: number }) { return r.tmKcal > 0 ? r.tmKcal : r.kcalEst; }
+
+function withSteps<T extends { steps?: number } | null>(w: T, r: { steps: number }): T { if (w) w.steps = Math.round(r.steps); return w; }

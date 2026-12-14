@@ -187,11 +187,11 @@ export default function App() {
           r.distance = race.distanceM;
           setRaceDone(raceResults(race, r.elapsed - over));
           setState('finished'); trainer?.setResistance({ gradePct: 0 });
-          saveWorkout(summarise('bike', `Race ${(race.distanceM / 1000).toFixed(1)} km (${route.name})`, r.samples));
+          saveWorkout(summarise('bike', `Race ${(race.distanceM / 1000).toFixed(1)} km (${route.name})`, r.samples, undefined, r.workJ / 1000));
           setBadgeRefresh((n) => n + 1);
         }
         if (!lapping && r.distance >= route.lengthM) {
-          r.distance = route.lengthM; setState('finished'); trainer?.setResistance({ gradePct: 0 }); saveWorkout(summarise('bike', route.name, r.samples));
+          r.distance = route.lengthM; setState('finished'); trainer?.setResistance({ gradePct: 0 }); saveWorkout(summarise('bike', route.name, r.samples, undefined, r.workJ / 1000));
           const pb = offerGhost(route.name, r.samples.map((x, i) => ({ elapsed: i + 1, distance: x.distance })), route.lengthM);
           if (pb) { setGhost(loadGhost(route.name)); setNote(ghost ? 'New personal best! Your ghost has been updated.' : 'Route done. Next time you can race your ghost.'); }
           setBadgeRefresh((n) => n + 1);
@@ -232,7 +232,7 @@ export default function App() {
     setState('riding');
   };
   // Keep a record of the ride when it is reset or the page is left.
-  useEffect(() => () => saveWorkout(summarise('bike', route.name, ride.current.samples)), [route]);
+  useEffect(() => () => saveWorkout(summarise('bike', route.name, ride.current.samples, undefined, ride.current.workJ / 1000)), [route]);
   const reset = () => { saveWorkout(summarise('bike', route.name, ride.current.samples, undefined, ride.current.workJ / 1000)); reportLive({ kind: 'bike', state: 'idle', name: route.name, elapsedS: 0, distanceM: 0, speedKmh: 0 }, true); ride.current = { distance: 0, speed: 0, elapsed: 0, samples: [], lastSample: 0, workJ: 0 }; bots.current = {}; raceRef.current = null; setRaceView(null); setRaceDone(null); setRacers([]); setTarget(null); setState('idle'); trainer?.setResistance({ gradePct: 0 }); };
 
   const buildFit = async () => {

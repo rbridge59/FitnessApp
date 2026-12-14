@@ -1,7 +1,7 @@
 // Small API service for things the browser can't do safely on its own (keeping the Strava secret).
 import http from 'node:http';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { readFile, writeFile, mkdir, rm } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, rm, readdir } from 'node:fs/promises';
 import { authorizeUrl, exchangeCode, freshTokens, uploadFit } from './strava.mjs';
 import { loadRoute } from './routing.mjs';
 import { makeHass } from './hass.mjs';
@@ -22,6 +22,8 @@ const WORKOUTS = `${DATA_DIR}/workouts.json`;
 let live = null; // latest live snapshot from a ride or run
 const BODY = `${DATA_DIR}/body.json`;
 const loadJson = async (f) => { try { return JSON.parse(await readFile(f, 'utf8')); } catch { return []; } };
+const streamFile = (start) => `${String(start).replace(/[^0-9TZ]/g, '')}.json`;
+const streamPath = (start) => `${DATA_DIR}/streams/${streamFile(start)}`;
 const loadWorkouts = async () => { try { return JSON.parse(await readFile(WORKOUTS, 'utf8')); } catch { return []; } };
 
 const loadTokens = async () => { try { return JSON.parse(await readFile(TOKENS, 'utf8')); } catch { return null; } };
@@ -143,7 +145,29 @@ const server = http.createServer(async (req, res) => {
           await writeFile(WORKOUTS, JSON.stringify(next)); invalidate();
           return send(res, 200, { ok: true });
         }
-        return send(res, 200, { workouts: list.slice(0, 100) });
+        if (req.method === 'DELETE') {
+          const start = url.searchParams.get('start') ?? '';
+          await writeFile(WORKOUTS, JSON.stringify(list.filter((x) => x.start !== start)));
+          await rm(streamPath(start), { force: true }); invalidate();
+          return send(res, 200, { ok: true });
+        }
+        const have = new Set(await readdir(`${DATA_DIR}/streams`).catch(() => []));
+        const out = list.slice(0, url.searchParams.get('all') ? 1000 : 100).map((w) => ({ ...w, hasStream: have.has(streamFile(w.start)) }));
+        return send(res, 200, { workouts: out });
+      }
+      if (url.pathname === '/api/activity/stream') {
+        const start = url.searchParams.get('start') ?? '';
+        if (!/^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(start)) return send(res, 400, { error: 'Bad start time' });
+        if (req.method === 'POST') {
+          const body = (await readBody(req, 8 * 1024 * 1024)).toString();
+          const st = JSON.parse(body);
+          if (!Array.isArray(st?.t)) return send(res, 400, { error: 'Bad stream' });
+          await mkdir(`${DATA_DIR}/streams`, { recursive: true });
+          await writeFile(streamPath(start), body);
+          return send(res, 200, { ok: true });
+        }
+        try { return send(res, 200, JSON.parse(await readFile(streamPath(start), 'utf8'))); }
+        catch { return send(res, 404, { error: 'No detailed data saved for this session' }); }
       }
       return send(res, 404, { error: 'Not found' });
     }
