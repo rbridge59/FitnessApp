@@ -69,9 +69,18 @@ export function makeHass({ url, token, fetchImpl = fetch }) {
       }).sort((a, b) => (b.phone - a.phone) || String(b.lastSeen ?? '').localeCompare(String(a.lastSeen ?? '')));
     },
     /** Send a notification through one notify service only (the service name is checked first). */
+    // If the chosen service has gone (renaming the phone in the HA app renames it), use the phone seen most recently.
     async notify(service, title, message) {
       if (!/^[a-z0-9_]+$/.test(String(service))) throw Object.assign(new Error('Bad notify service'), { status: 400 });
-      await call(`/api/services/notify/${service}`, { title, message });
+      let use = service;
+      if (!(await this.notifyServices()).includes(service)) {
+        const p = (await this.phones()).find((x) => x.phone && x.lastSeen);
+        if (!p) throw new Error(`notify.${service} no longer exists in Home Assistant. Pick your phone again in Settings.`);
+        use = p.service;
+        console.log(`notify.${service} is gone; sent to notify.${use} instead`);
+      }
+      await call(`/api/services/notify/${use}`, { title, message });
+      return use;
     },
     async states() {
       if (cache.data && Date.now() - cache.at < 60_000) return cache.data;

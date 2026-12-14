@@ -262,8 +262,9 @@ const server = http.createServer(async (req, res) => {
       if (p === '/api/alerts/test' && req.method === 'POST') {
         const profile = await loadDoc('profile', {});
         if (!profile.notifyService) return send(res, 400, { error: 'Pick your phone in Settings first' });
-        await hass.notify(profile.notifyService, 'Fitness app', 'Test notification: alerts are working.');
-        return send(res, 200, { ok: true });
+        const used = await hass.notify(profile.notifyService, 'Fitness app', 'Test notification: alerts are working.');
+        if (used !== profile.notifyService) await saveDoc('profile', { ...profile, notifyService: used });
+        return send(res, 200, { ok: true, sentTo: used, switched: used !== profile.notifyService });
       }
       if (p === '/api/alerts/log') return send(res, 200, { log: (await loadDoc('alerts-state', { log: [] })).log });
       if (p === '/api/export') {
