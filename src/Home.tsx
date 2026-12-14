@@ -1,8 +1,9 @@
-export type Page = 'home' | 'ride' | 'run' | 'duel' | 'darts' | 'health' | 'trainer' | 'food' | 'scan' | 'settings';
+export type Page = 'home' | 'ride' | 'run' | 'stamina' | 'duel' | 'darts' | 'health' | 'trainer' | 'food' | 'scan' | 'settings';
 
 const TILES: { page: Page; title: string; text: string; icon: string; soon?: boolean }[] = [
   { page: 'ride', title: 'Bike', text: 'Ride real-world routes in 3D on the KICKR, with the Climb, virtual gears and Zwift controllers.', icon: '🚴' },
   { page: 'run', title: 'Treadmill', text: 'Walking and running workouts that set the speed and incline for you.', icon: '🏃' },
+  { page: 'stamina', title: 'Stamina 10', text: 'A 10-week plan that alternates bike and treadmill to build your endurance. Shows your next session.', icon: '📈' },
   { page: 'duel', title: 'Bike vs Treadmill', text: 'Race each other on one screen: one on the KICKR, one on the treadmill, side by side on the same route.', icon: '⚔️' },
   { page: 'trainer', title: 'Trainer', text: 'A camera coach that counts your reps, checks your form and talks you through guided workouts.', icon: '💪' },
   { page: 'food', title: 'Food', text: 'Scan barcodes or photograph meals with your phone to log calories and macros.', icon: '🥗' },

@@ -1,3 +1,5 @@
+import { STAMINA_BIKE, STAMINA_PLAN } from './sim/stamina';
+import { markDone } from './plans';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { FtmsTrainer, type BikeData, type Trainer } from './ble/ftms';
 import { HeartRateMonitor } from './ble/heartRate';
@@ -59,7 +61,7 @@ export default function App() {
   const [raceView, setRaceView] = useState<Race | null>(null);
   const [raceDone, setRaceDone] = useState<Placing[] | null>(null);
   const [drafting, setDrafting] = useState(false);
-  const workout = raceChoice.on ? undefined : BIKE_WORKOUTS.find((w) => w.id === workoutId);
+  const workout = raceChoice.on ? undefined : BIKE_WORKOUTS.find((w) => w.id === workoutId) ?? STAMINA_BIKE.find((w) => w.id === workoutId);
   const lapping = !!workout || raceChoice.on;
   const [erg, setErg] = useState(() => localStorage.getItem('bike.erg') !== '0');
   const [ftp, setFtpState] = useState(() => +(localStorage.getItem('bike.ftp') ?? 0) || 200);
@@ -214,7 +216,8 @@ export default function App() {
     const r = ride.current;
     setState('finished');
     trainer?.setResistance({ gradePct: 0 });
-    saveWorkout(summarise('bike', workout ? `${workout.name} (${route.name})` : route.name, r.samples));
+    saveWorkout(summarise('bike', workout ? `${workout.name} (${route.name})` : route.name, r.samples, undefined, r.workJ / 1000));
+    if (workout?.id.startsWith('st-')) void markDone(STAMINA_PLAN, workout.id);
     if (workout?.ramp) {
       const f = ftpFromRamp(r.samples.map((x) => x.power ?? 0));
       setRampResult(f > 0 ? f : null);

@@ -1,3 +1,4 @@
+import { STAMINA_BIKE } from '../sim/stamina';
 import { useEffect, useMemo, useState } from 'react';
 import { BIKE_WORKOUTS, workoutLength, zoneFor, type BikeWorkout, type TargetNow } from '../sim/bikeWorkouts';
 import { computeBadges } from '../sim/badges';
@@ -45,13 +46,14 @@ export function WorkoutHud({ w, target, power, erg, t, ftp }: { w: BikeWorkout; 
 }
 
 export function WorkoutPicker({ value, onChange, erg, setErg, ftp, setFtp, disabled }: { value: string; onChange: (id: string) => void; erg: boolean; setErg: (v: boolean) => void; ftp: number; setFtp: (n: number) => void; disabled: boolean }) {
-  const w = BIKE_WORKOUTS.find((x) => x.id === value);
+  const w = BIKE_WORKOUTS.find((x) => x.id === value) ?? STAMINA_BIKE.find((x) => x.id === value);
   return (
     <section className="panel wo-pick">
       <label>Workout
         <select value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)}>
           <option value="">Free ride (follow the route's hills)</option>
           {BIKE_WORKOUTS.map((x) => <option key={x.id} value={x.id}>{x.name}{x.ramp ? '' : ` · ${Math.round(workoutLength(x) / 60)} min`}</option>)}
+          <optgroup label="Stamina 10 plan">{STAMINA_BIKE.map((x) => <option key={x.id} value={x.id}>{x.name.replace('Stamina · ', '')}</option>)}</optgroup>
         </select>
         {w && <small>{w.description}</small>}
       </label>

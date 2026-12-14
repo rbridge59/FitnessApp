@@ -486,3 +486,15 @@ a.button { display: inline-block; padding: 8px 16px; border-radius: 8px; text-de
 .map-notice { position: absolute; left: 10px; bottom: 10px; z-index: 3; background: rgba(15, 17, 21, .85); padding: 6px 10px; border-radius: 8px; font-size: 13px; cursor: pointer; }
 .plan5k { border: 1px solid var(--line, #2a3340); border-radius: 10px; padding: 10px 12px; margin: 8px 0; display: grid; gap: 6px; }
 .plan5k .progress { height: 6px; }
+/* Stamina 10 */
+.stamina .st-next { display: flex; gap: 16px; align-items: flex-start; margin-top: 12px; }
+.stamina .st-icon { font-size: 40px; }
+.stamina .st-next h2 { margin: 2px 0 6px; }
+.stamina .st-weeks { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; margin: 14px 0; }
+.stamina .st-week { display: grid; gap: 4px; padding: 10px; }
+.stamina .st-week.recovery { opacity: 0.85; border-style: dashed; }
+.stamina .st-week-head { display: flex; justify-content: space-between; margin-bottom: 4px; }
+.stamina .st-session { display: grid; grid-template-columns: 22px 1fr auto; gap: 6px; text-align: left; background: transparent; border: 1px solid transparent; padding: 5px 6px; border-radius: 6px; color: inherit; font-size: 13px; cursor: pointer; }
+.stamina .st-session:hover { border-color: var(--line, #2a3340); }
+.stamina .st-session.done { opacity: 0.6; }
+.stamina .st-session.next { border-color: var(--accent, #f97316); }

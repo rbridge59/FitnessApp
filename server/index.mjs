@@ -150,10 +150,22 @@ const server = http.createServer(async (req, res) => {
 
 
     // ---------- Profile, goals, logs, insights, alerts, export (all private) ----------
-    const COACH = /^\/api\/(profile|goals|log\/(mood|food|habit)|insights(\/ai)?|food\/(photo|label)|alerts\/(services|test|log)|export)$/;
+    const COACH = /^\/api\/(profile|goals|log\/(mood|food|habit)|insights(\/ai)?|food\/(photo|label)|alerts\/(services|test|log)|export|plans)$/;
     if (COACH.test(url.pathname)) {
       if (!keyOk(key)) return send(res, 401, { error: 'Wrong or missing app key' });
       const p = url.pathname;
+      if (p === '/api/plans') {
+        // Training-plan progress: { [plan]: [sessionId, ...] }
+        const plans = await loadDoc('plans', {});
+        if (req.method === 'POST') {
+          const b = await jsonBody(req);
+          if (!/^[a-z0-9-]{1,20}$/.test(b.plan ?? '')) return send(res, 400, { error: 'Bad plan' });
+          if (b.reset) plans[b.plan] = [];
+          else if (/^[a-z0-9-]{1,30}$/.test(b.id ?? '')) plans[b.plan] = [...new Set([...(plans[b.plan] ?? []), b.id])];
+          await saveDoc('plans', plans);
+        }
+        return send(res, 200, { plans });
+      }
       if (p === '/api/profile') {
         if (req.method === 'PUT') { const b = await jsonBody(req); await saveDoc('profile', b); invalidate(); return send(res, 200, b); }
         return send(res, 200, { profile: await loadDoc('profile', {}), aiConfigured: aiConfigured(), hassConfigured: hass.configured, alertTypes: ALERTS });
