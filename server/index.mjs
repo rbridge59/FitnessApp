@@ -6,7 +6,7 @@ import { authorizeUrl, exchangeCode, freshTokens, uploadFit } from './strava.mjs
 import { loadRoute } from './routing.mjs';
 import { makeHass } from './hass.mjs';
 import { pickSensors, readiness, goalProgress, adaptGoal, weekSummary, dueAlerts, calorieTarget, toCsv, GOAL_TYPES, ALERTS, weekStart } from './wellbeing.mjs';
-import { aiConfigured, weeklyReview, mealFromPhoto } from './ai.mjs';
+import { aiConfigured, weeklyReview, mealFromPhoto, labelFromPhoto } from './ai.mjs';
 
 const ROUTES = JSON.parse(await readFile(new URL('./routes.json', import.meta.url), 'utf8'));
 
@@ -147,7 +147,7 @@ const server = http.createServer(async (req, res) => {
 
 
     // ---------- Profile, goals, logs, insights, alerts, export (all private) ----------
-    const COACH = /^\/api\/(profile|goals|log\/(mood|food)|insights(\/ai)?|food\/photo|alerts\/(services|test|log)|export)$/;
+    const COACH = /^\/api\/(profile|goals|log\/(mood|food)|insights(\/ai)?|food\/(photo|label)|alerts\/(services|test|log)|export)$/;
     if (COACH.test(url.pathname)) {
       if (!keyOk(key)) return send(res, 401, { error: 'Wrong or missing app key' });
       const p = url.pathname;
@@ -209,6 +209,12 @@ const server = http.createServer(async (req, res) => {
         const b = await jsonBody(req, 12 * 1024 * 1024);
         if (!['image/jpeg', 'image/png', 'image/webp'].includes(b.mediaType) || typeof b.image !== 'string') return send(res, 400, { error: 'Send a JPEG, PNG or WebP photo' });
         return send(res, 200, await mealFromPhoto(b.image, b.mediaType, String(b.hint ?? '').slice(0, 300)));
+      }
+      if (p === '/api/food/label' && req.method === 'POST') {
+        if (!aiConfigured()) return send(res, 409, { error: 'Reading labels from a photo needs ANTHROPIC_API_KEY in the server .env. Barcode scanning works without it.' });
+        const b = await jsonBody(req, 12 * 1024 * 1024);
+        if (!['image/jpeg', 'image/png', 'image/webp'].includes(b.mediaType) || typeof b.image !== 'string') return send(res, 400, { error: 'Send a JPEG, PNG or WebP photo' });
+        return send(res, 200, await labelFromPhoto(b.image, b.mediaType));
       }
       if (p === '/api/alerts/services') return send(res, 200, { services: hass.configured ? await hass.notifyServices() : [] });
       if (p === '/api/alerts/test' && req.method === 'POST') {

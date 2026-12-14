@@ -28,7 +28,7 @@ export async function lookupBarcode(code: string): Promise<Product | null> {
 }
 
 /** Shrink a photo before upload (phones take 12 MP pictures). */
-async function shrink(file: File, max = 1280): Promise<string> {
+export async function shrink(file: File, max = 1280): Promise<string> {
   const img = await createImageBitmap(file);
   const k = Math.min(1, max / Math.max(img.width, img.height));
   const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);

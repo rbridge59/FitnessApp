@@ -1,4 +1,4 @@
-export type Page = 'home' | 'ride' | 'run' | 'duel' | 'darts' | 'health' | 'trainer' | 'food' | 'settings';
+export type Page = 'home' | 'ride' | 'run' | 'duel' | 'darts' | 'health' | 'trainer' | 'food' | 'scan' | 'settings';
 
 const TILES: { page: Page; title: string; text: string; icon: string; soon?: boolean }[] = [
   { page: 'ride', title: 'Bike', text: 'Ride real-world routes in 3D on the KICKR, with the Climb, virtual gears and Zwift controllers.', icon: '🚴' },
@@ -6,6 +6,7 @@ const TILES: { page: Page; title: string; text: string; icon: string; soon?: boo
   { page: 'duel', title: 'Bike vs Treadmill', text: 'Race each other on one screen: one on the KICKR, one on the treadmill, side by side on the same route.', icon: '⚔️' },
   { page: 'trainer', title: 'Trainer', text: 'A camera coach that counts your reps, checks your form and talks you through guided workouts.', icon: '💪' },
   { page: 'food', title: 'Food', text: 'Scan barcodes or photograph meals with your phone to log calories and macros.', icon: '🥗' },
+  { page: 'scan', title: 'Processed check', text: 'Scan a barcode with your iPhone to see how processed a food is, its additives and healthier swaps.', icon: '🔍' },
   { page: 'darts', title: 'Darts', text: 'Automatic scoring from three cameras on the dartboard: 501, Cricket and more.', icon: '🎯' },
   { page: 'health', title: 'Health', text: 'Garmin, Withings and Apple Health (Hume) from Home Assistant in one dashboard.', icon: '❤️' },
 ];

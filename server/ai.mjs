@@ -64,3 +64,30 @@ export async function mealFromPhoto(base64, mediaType, hint = '') {
   if (!response.parsed_output) throw new Error('The AI reply could not be read.');
   return response.parsed_output;
 }
+
+const Label = z.object({
+  name: z.string(),
+  ingredients: z.string(),
+  per100: z.object({
+    kcal: z.number().nullable(), fat: z.number().nullable(), satFat: z.number().nullable(), sugars: z.number().nullable(),
+    salt: z.number().nullable(), fibre: z.number().nullable(), protein: z.number().nullable(), carbs: z.number().nullable(),
+  }),
+  note: z.string(),
+});
+
+/** Read a food label photo: the ingredients list as written and the per-100 g nutrition table. */
+export async function labelFromPhoto(base64, mediaType) {
+  const response = await getClient().messages.parse({
+    model: MODEL,
+    max_tokens: 4000,
+    output_config: { effort: 'low', format: zodOutputFormat(Label) },
+    system: 'You transcribe UK food packaging. Copy the ingredients list exactly as printed (keep E-numbers and additive names). Read the per 100 g (or 100 ml) column of the nutrition table into numbers in grams (kcal for energy); use null for anything not visible. Name the product if it is visible, otherwise describe it briefly. Put anything unclear in the note.',
+    messages: [{ role: 'user', content: [
+      { type: 'image', source: { type: 'base64', media_type: mediaType, data: base64 } },
+      { type: 'text', text: 'Read this food label.' },
+    ] }],
+  });
+  check(response);
+  if (!response.parsed_output) throw new Error('The AI reply could not be read.');
+  return response.parsed_output;
+}

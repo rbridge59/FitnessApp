@@ -342,3 +342,47 @@ a.button { display: inline-block; padding: 8px 16px; border-radius: 8px; text-de
 .map-tag { background: rgba(15, 17, 21, .85); color: #fff; padding: 3px 9px; border-radius: 999px; font: 600 13px system-ui, sans-serif; white-space: nowrap; border: 2px solid #ff8a2a; }
 .map-tag.bike { border-color: #2b6fff; }
 @media (max-width: 900px) { .duel-split { grid-template-columns: 1fr; } .duel-map { height: 40vh; } }
+/* ---- Processed check (phone-first) ---- */
+.scan-page { max-width: 640px; margin: 0 auto; }
+.scan-page header { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+.scan-page .tabs { display: flex; gap: 6px; }
+.scan-page .tabs .on { background: #2b6fff; }
+.scanner .viewfinder { position: relative; border-radius: 16px; overflow: hidden; background: #000; aspect-ratio: 4 / 3; margin-top: 10px; }
+.scanner video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.scanner .aim { position: absolute; left: 12%; right: 12%; top: 35%; bottom: 35%; border: 3px solid rgba(255, 255, 255, .85); border-radius: 12px; box-shadow: 0 0 0 999px rgba(0, 0, 0, .25); }
+.scanner .row, .scan-result .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.scanner input { flex: 1; min-width: 0; padding: 10px; font-size: 16px; }
+.label-photo { display: block; margin-top: 12px; padding: 14px; text-align: center; border: 2px dashed #3a4150; border-radius: 12px; cursor: pointer; }
+.label-photo.busy { opacity: .5; }
+.scan-result .sr-head { display: flex; gap: 12px; align-items: center; margin-top: 10px; }
+.scan-result .sr-head img, .noimg.big { width: 72px; height: 72px; object-fit: contain; background: #fff; border-radius: 10px; display: flex; align-items: center; justify-content: center; font-size: 32px; }
+.scan-result h2 { margin: 0; font-size: 19px; }
+.scan-result h3 { margin: 16px 0 6px; font-size: 16px; }
+.sr-score { display: flex; gap: 14px; align-items: center; margin: 12px 0; background: #181b22; border-radius: 14px; padding: 12px; }
+.ring { width: 96px; height: 96px; flex: none; }
+.ring .track { fill: none; stroke: #2a2f3a; stroke-width: 9; }
+.ring .val { fill: none; stroke-width: 9; stroke-linecap: round; }
+.ring text { fill: #fff; font: 700 28px system-ui, sans-serif; text-anchor: middle; }
+.ring.great .val, .score-chip.great { stroke: #2fbf71; background: #2fbf71; }
+.ring.good .val, .score-chip.good { stroke: #9bd25a; background: #7fb83f; }
+.ring.limit .val, .score-chip.limit { stroke: #f2994a; background: #e07f2c; }
+.ring.avoid-often .val, .score-chip.avoid-often { stroke: #eb5757; background: #d94444; }
+.band { font-size: 22px; } .band.great { color: #2fbf71; } .band.good { color: #9bd25a; } .band.limit { color: #f2994a; } .band.avoid-often { color: #eb5757; }
+.sr-score .pos { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 6px; color: #6ee7a1; font-size: 14px; }
+.lights { display: flex; gap: 6px; align-items: flex-end; flex-wrap: wrap; }
+.light { flex: 1; min-width: 70px; border-radius: 10px; padding: 6px; display: flex; flex-direction: column; align-items: center; color: #111; }
+.light.green { background: #6fcf97; } .light.amber { background: #f2c94c; } .light.red { background: #eb5757; color: #fff; }
+.flags { list-style: none; padding: 0; margin: 0; }
+.flags li { background: #181b22; border-radius: 10px; margin-bottom: 6px; padding: 8px 10px; }
+.flags summary { cursor: pointer; display: flex; align-items: center; gap: 8px; }
+.flags .dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+.flags .high .dot { background: #eb5757; } .flags .medium .dot { background: #f2994a; } .flags .info .dot { background: #8b93a3; }
+.flags p { margin: 6px 0 0 18px; color: #c4c9d4; font-size: 14px; }
+.ingr { margin-top: 10px; } .ingr p { font-size: 14px; color: #c4c9d4; }
+.alts, .scan-history { list-style: none; padding: 0; margin: 0; }
+.alts li, .scan-history li { display: flex; gap: 10px; align-items: center; padding: 8px; border-radius: 10px; background: #181b22; margin-bottom: 6px; cursor: pointer; }
+.alts img, .scan-history img, .alts .noimg, .scan-history .noimg { width: 44px; height: 44px; object-fit: contain; background: #fff; border-radius: 8px; flex: none; display: flex; align-items: center; justify-content: center; }
+.alts li > span:last-child, .scan-history li > span:last-child { display: flex; flex-direction: column; }
+.score-chip { min-width: 40px; height: 40px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: 750; color: #fff; flex: none; }
+.scan-result .log { margin: 14px 0; }
+.scan-result button.go { width: 100%; margin-top: 6px; }

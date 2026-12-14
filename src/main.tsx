@@ -7,10 +7,11 @@ import { DartsPage } from './DartsPage.tsx';
 import { HealthPage } from './HealthPage.tsx';
 import { TrainerPage } from './TrainerPage.tsx';
 import { DuelPage } from './DuelPage.tsx';
+import { ScanPage } from './ScanPage.tsx';
 import { SettingsPage, KeyGate } from './SettingsPage.tsx';
 import { FoodView } from './health/Food.tsx';
 
-const PAGES: Page[] = ['home', 'ride', 'run', 'duel', 'darts', 'health', 'trainer', 'food', 'settings'];
+const PAGES: Page[] = ['home', 'ride', 'run', 'duel', 'darts', 'health', 'trainer', 'food', 'scan', 'settings'];
 const fromHash = (): Page => { const p = location.hash.replace('#/', '') as Page; return PAGES.includes(p) ? p : 'home'; };
 
 function Root() {
@@ -28,12 +29,14 @@ function Root() {
         <button className={page === 'darts' ? 'on' : ''} onClick={() => go('darts')}>Darts</button>
         <button className={page === 'health' ? 'on' : ''} onClick={() => go('health')}>Health</button>
         <button className={page === 'food' ? 'on' : ''} onClick={() => go('food')}>Food</button>
+        <button className={page === 'scan' ? 'on' : ''} onClick={() => go('scan')}>Scan</button>
         <button className={page === 'settings' ? 'on' : ''} onClick={() => go('settings')} title="Settings">⚙️</button>
       </nav>
       {page === 'home' && <Home go={go} />}
       {page === 'ride' && <App />}
       {page === 'run' && <div className="app"><RunPage /></div>}
       {page === 'duel' && <DuelPage />}
+      {page === 'scan' && <div className="app"><ScanPage /></div>}
       {page === 'darts' && <div className="app"><DartsPage /></div>}
       {page === 'food' && <div className="app"><header><h1>Food</h1></header><KeyGate><FoodView /></KeyGate></div>}
       {page === 'settings' && <div className="app"><SettingsPage /></div>}
