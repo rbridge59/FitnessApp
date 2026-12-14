@@ -71,6 +71,15 @@ export interface Goal { id: string; type: string; target: number; adaptive?: boo
 export interface Readiness { score: number | null; parts: { key: string; label: string; score: number; note: string }[]; suggestion: { level: string; title: string; text: string; link: string; workout?: string } }
 export interface WeekStats { sessions: number; minutes: number; bikeKm: number; runKm: number; strengthKg: number; kcal: number; steps?: number; sleepH?: number; rhr?: number; weightKg?: number; mood?: number; stress?: number; kcalInAvg?: number }
 export interface AiReview { headline: string; summary: string; wins: string[]; watch: string[]; nextWeek: string[] }
-export interface Insights { readiness: Readiness; summary: { weekOf: string; thisWeek: WeekStats; lastWeek: WeekStats; lines: string[] }; goals: Goal[]; calorieTarget?: number; ai: AiReview | null; aiAt: string | null; aiConfigured: boolean }
+export interface Insights { readiness: Readiness; summary: { weekOf: string; thisWeek: WeekStats; lastWeek: WeekStats; lines: string[] }; goals: Goal[]; calorieTarget?: number; ai: AiReview | null; aiAt: string | null; aiConfigured: boolean; scores?: Scores }
 export interface MoodEntry { time: string; mood?: number; stress?: number; energy?: number; note?: string }
 export interface FoodEntry { time: string; name: string; kcal: number; protein?: number; carbs?: number; fat?: number; source?: 'barcode' | 'photo' | 'manual'; barcode?: string; grams?: number; meal?: string }
+export interface DayScores { day: string; recovery: number | null; strain: number; sleep: number | null; sleepH?: number }
+export interface Vital { key: string; label: string; unit: string; better?: 'up' | 'down'; today: number; baseline?: number; low?: number; high?: number; status: 'low' | 'normal' | 'high' | 'learning' }
+export interface Scores {
+  recovery: { score: number | null; parts: Readiness['parts'] };
+  strain: { score: number; load: number; workouts: { key: string; label: string; minutes: number; load: number; kind: string }[]; everyday: number; maxHr: number; weekMinutes: number; target: { low: number; high: number } };
+  sleep: { score: number | null; hours?: number; needH: number; debtH: number; stages: { deep?: number; light?: number; rem?: number; awake?: number } };
+  history: DayScores[]; vitals: Vital[];
+}
+export interface HabitEntry { time: string; kind: 'water' | 'caffeine' | 'alcohol'; amount: number }

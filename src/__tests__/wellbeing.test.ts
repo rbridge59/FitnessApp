@@ -78,3 +78,45 @@ describe('voice commands', () => {
     expect(matchCommand('nextdoor', cmds)).toBeNull();
   });
 });
+
+// @ts-expect-error plain JS module from the server
+import { strain, sleepNeed, sleepScoreFor, vitalRange, dailyScores, strainTarget } from '../../server/wellbeing.mjs';
+
+describe('daily scores', () => {
+  it('strain grows with a hard workout and saturates below 100', () => {
+    const easy = strain({ workouts: [workout(0, 'bike', 15, 30, { avgHr: 115 })], now });
+    const hard = strain({ workouts: [workout(0, 'bike', 40, 90, { avgHr: 160 })], now });
+    const silly = strain({ workouts: [workout(0, 'bike', 200, 600, { avgHr: 175 })], now });
+    expect(easy.score).toBeGreaterThan(5);
+    expect(hard.score).toBeGreaterThan(easy.score + 20);
+    expect(silly.score).toBeLessThanOrEqual(100);
+    expect(strain({ now }).score).toBe(0);
+  });
+  it('needs more sleep after short nights and hard days', () => {
+    expect(sleepNeed({ baseH: 7.75 }).needH).toBe(7.75);
+    const n = sleepNeed({ baseH: 7.75, strainScore: 90, lastNightsH: [6, 6.5, 7] });
+    expect(n.needH).toBeGreaterThan(8.5);
+    expect(n.debtH).toBe(3.8);
+  });
+  it('scores sleep from the device or from hours vs need', () => {
+    expect(sleepScoreFor({ deviceScore: 83 })).toBe(83);
+    expect(sleepScoreFor({ hours: 8, needH: 8, deepMin: 90, remMin: 100 })).toBeGreaterThan(90);
+    expect(sleepScoreFor({ hours: 5, needH: 8 })).toBeLessThan(70);
+    expect(sleepScoreFor({})).toBeNull();
+  });
+  it('flags a vital outside its usual range', () => {
+    const r = vitalRange(daily([52, 51, 53, 52, 52, 51, 52, 52, 53, 52, 51, 52, 52, 52, 61]), now);
+    expect(r.status).toBe('high');
+    expect(vitalRange(daily([52, 51, 53, 52, 52, 51, 52, 52]), now).status).toBe('normal');
+    expect(vitalRange(daily([52, 51]), now).status).toBe('learning');
+  });
+  it('builds today plus 14 days of history', () => {
+    const s = dailyScores({ now, workouts: [workout(0, 'run', 8, 45, { avgHr: 150 })], sleep: daily([7, 7.5, 6, 8, 7.2]), sleepUnit: 'h', rhr: daily([52, 51, 53, 52, 52, 51, 52, 52, 53, 52, 51, 52, 52, 52, 52]), weights: [], profile: {} });
+    expect(s.history).toHaveLength(14);
+    expect(s.strain.score).toBeGreaterThan(0);
+    expect(s.sleep.hours).toBe(7.2);
+    expect(s.recovery.score).toBeGreaterThan(70);
+    expect(s.vitals.find((v: { key: string }) => v.key === 'rhr').status).toBe('normal');
+    expect(strainTarget(80).low).toBeGreaterThan(strainTarget(40).high - 1);
+  });
+});

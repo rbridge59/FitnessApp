@@ -5,6 +5,7 @@ import { getAppKey, setAppKey } from './strava';
 import { BodyPodSection } from './health/WeighIn';
 import { fetchLive, fetchWorkouts, type LiveSnapshot, type WorkoutSummary } from './activity';
 import { TodayView } from './health/Today';
+import { RecoveryView, SleepView, StrainView } from './health/Scores';
 import { FoodView } from './health/Food';
 import { api, type Insights } from './api';
 import { shareWorkout } from './health/share';
@@ -82,6 +83,9 @@ function Workouts() {
   );
 }
 
+type Tab = 'today' | 'recovery' | 'strain' | 'sleep' | 'food' | 'data';
+const TABS: [Tab, string][] = [['today', 'Today'], ['recovery', 'Recovery'], ['strain', 'Strain'], ['sleep', 'Sleep'], ['food', 'Food'], ['data', 'Body & data']];
+
 const SOURCE_NAMES = { garmin: 'Garmin', withings: 'Withings', apple: 'Apple Health' } as const;
 const GROUPS = ['Activity', 'Heart', 'Sleep', 'Recovery', 'Body'] as const;
 const ago = (iso: string) => {
@@ -99,10 +103,14 @@ export function HealthPage() {
   const [days, setDays] = useState(30);
   const [detail, setDetail] = useState<[number, number][] | null>(null);
   const [filter, setFilter] = useState('');
-  const [tab, setTab] = useState<'today' | 'food' | 'data'>((localStorage.getItem('health.tab') as 'today') ?? 'today');
-  const [kcalTarget, setKcalTarget] = useState<number | undefined>();
-  useEffect(() => { localStorage.setItem('health.tab', tab); }, [tab]);
-  useEffect(() => { if (key && tab === 'food') api<Insights>('/api/insights').then((r) => setKcalTarget(r.calorieTarget), () => {}); }, [key, tab]);
+  const [tab, setTab] = useState<Tab>(() => { const t = localStorage.getItem('health.tab') as Tab; return TABS.some(([k]) => k === t) ? t : 'today'; });
+  const [insights, setInsights] = useState<Insights | null>(null);
+  const [insightsErr, setInsightsErr] = useState('');
+  useEffect(() => { localStorage.setItem('health.tab', tab); window.scrollTo({ top: 0 }); }, [tab]);
+  const loadInsights = useCallback(() => api<Insights>('/api/insights').then((r) => { setInsights(r); setInsightsErr(''); }, (e) => setInsightsErr((e as Error).message)), []);
+  useEffect(() => { if (key) loadInsights(); }, [key, loadInsights]);
+  useEffect(() => { const f = (e: Event) => setTab((e as CustomEvent).detail as Tab); window.addEventListener('health-tab', f); return () => window.removeEventListener('health-tab', f); }, []);
+  const kcalTarget = insights?.calorieTarget;
 
   const load = useCallback(async () => {
     setError('');
@@ -151,8 +159,8 @@ export function HealthPage() {
   const chartPoints = detail && (daily && days > 2 ? dailyLast(detail) : detail);
 
   return (
-    <>
-      <header>
+    <div className="hx">
+      <header className="hx-header">
         <h1>Health</h1>
         <div className="devices">
           {sources.map((s) => <span key={s.src} className={`pill ${s.count ? 'on' : ''}`} title={s.latest ? `Updated ${ago(s.latest)}` : 'No data'}>{SOURCE_NAMES[s.src]}{s.latest ? ` · ${ago(s.latest)}` : ''}</span>)}
@@ -161,14 +169,18 @@ export function HealthPage() {
       </header>
       {error && <p className="warn" onClick={() => setError('')}>{error}{/key/i.test(error) && <> <button className="secondary" onClick={() => { setAppKey(''); setKey(''); }}>Change key</button></>}</p>}
       {!configured && <p className="warn">The server isn't connected to Home Assistant yet. Add HASS_URL and HASS_TOKEN to the server's .env file (see docs/health.md).</p>}
-      <div className="tabs">
-        {(['today', 'food', 'data'] as const).map((t) => <button key={t} className={tab === t ? 'on' : 'secondary'} onClick={() => setTab(t)}>{t === 'today' ? 'Today' : t === 'food' ? 'Food' : 'Body & data'}</button>)}
-      </div>
+      <nav className="hx-tabs" role="tablist">
+        {TABS.map(([t, label]) => <button key={t} role="tab" aria-selected={tab === t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>{label}</button>)}
+      </nav>
 
       <LivePanel />
 
-      {tab === 'today' && <TodayView />}
-      {tab === 'food' && <FoodView target={kcalTarget} />}
+      {['today', 'recovery', 'strain', 'sleep'].includes(tab) && !insights && (insightsErr ? <p className="warn" onClick={loadInsights}>{insightsErr} (tap to retry)</p> : <p className="muted">Loading…</p>)}
+      {tab === 'today' && insights && <TodayView data={insights} reload={loadInsights} sensors={sensors ?? []} go={setTab} />}
+      {tab === 'recovery' && insights?.scores && <RecoveryView scores={insights.scores} headline={headline} sensors={sensors ?? []} />}
+      {tab === 'strain' && insights?.scores && <StrainView scores={insights.scores} headline={headline}><Workouts /></StrainView>}
+      {tab === 'sleep' && insights?.scores && <SleepView scores={insights.scores} headline={headline} />}
+      {tab === 'food' && <div className="hx-food"><FoodView target={kcalTarget} /></div>}
       {tab === 'data' && <>
       {!sensors && !error && <p className="muted">Loading…</p>}
 
@@ -237,6 +249,6 @@ export function HealthPage() {
         </details>
       )}
       </>}
-    </>
+    </div>
   );
 }
