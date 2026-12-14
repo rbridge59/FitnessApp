@@ -216,7 +216,7 @@ const server = http.createServer(async (req, res) => {
         if (!['image/jpeg', 'image/png', 'image/webp'].includes(b.mediaType) || typeof b.image !== 'string') return send(res, 400, { error: 'Send a JPEG, PNG or WebP photo' });
         return send(res, 200, await labelFromPhoto(b.image, b.mediaType));
       }
-      if (p === '/api/alerts/services') return send(res, 200, { services: hass.configured ? await hass.notifyServices() : [] });
+      if (p === '/api/alerts/services') return send(res, 200, { services: hass.configured ? await hass.phones() : [] });
       if (p === '/api/alerts/test' && req.method === 'POST') {
         const profile = await loadDoc('profile', {});
         if (!profile.notifyService) return send(res, 400, { error: 'Pick your phone in Settings first' });

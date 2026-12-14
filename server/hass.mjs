@@ -44,6 +44,30 @@ export function makeHass({ url, token, fetchImpl = fetch }) {
       const all = await call('/api/services');
       return Object.keys(all.find((d) => d.domain === 'notify')?.services ?? {}).filter((n) => n !== 'notify' && n !== 'send_message' && n !== 'persistent_notification').sort();
     },
+    /** Phones registered with the Home Assistant app: name, model and when each last reported. */
+    async phones() {
+      const services = await this.notifyServices();
+      let devices = [];
+      try {
+        const tpl = "{% set ns = namespace(out=[]) %}{% for e in integration_entities('mobile_app') %}{% set d = device_id(e) %}{% if d %}{% set ns.out = ns.out + [[d, device_attr(d,'name_by_user') or device_attr(d,'name'), device_attr(d,'name'), device_attr(d,'model'), (states[e].last_reported or states[e].last_updated) | string if states[e] else '']] %}{% endif %}{% endfor %}{{ ns.out | tojson }}";
+        const res = await fetchImpl(`${base}/api/template`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ template: tpl }), signal: AbortSignal.timeout(15000) });
+        if (res.ok) {
+          const byId = new Map();
+          for (const [id, label, name, model, seen] of JSON.parse(await res.text())) {
+            const d = byId.get(id) ?? { label, name, model, lastSeen: '' };
+            if (seen && seen > d.lastSeen) d.lastSeen = seen;
+            byId.set(id, d);
+          }
+          devices = [...byId.values()];
+        }
+      } catch { /* fall back to bare service names */ }
+      const toIso = (t) => { const x = new Date(String(t).replace(' ', 'T').replace(/(\.\d{3})\d+/, '$1')); return Number.isNaN(+x) ? null : x.toISOString(); };
+      const slug = (x) => String(x ?? '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+      return services.map((service) => {
+        const d = devices.find((x) => `mobile_app_${slug(x.name)}` === service || `mobile_app_${slug(x.label)}` === service);
+        return { service, label: d?.label ?? service.replace(/^mobile_app_/, '').replace(/_/g, ' '), model: d?.model ?? null, lastSeen: d?.lastSeen ? toIso(d.lastSeen) : null, phone: service.startsWith('mobile_app_') };
+      }).sort((a, b) => (b.phone - a.phone) || String(b.lastSeen ?? '').localeCompare(String(a.lastSeen ?? '')));
+    },
     /** Send a notification through one notify service only (the service name is checked first). */
     async notify(service, title, message) {
       if (!/^[a-z0-9_]+$/.test(String(service))) throw Object.assign(new Error('Bad notify service'), { status: 400 });

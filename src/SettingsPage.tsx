@@ -18,6 +18,8 @@ export function KeyGate({ children }: { children: React.ReactNode }) {
   );
 }
 
+const ago = (iso: string) => { const m = Math.round((Date.now() - Date.parse(iso)) / 60000); return m < 2 ? 'just now' : m < 120 ? `${m} min ago` : m < 2880 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`; };
+
 export function SettingsPage() {
   return <><header><h1>Settings</h1></header><KeyGate><SettingsBody /></KeyGate></>;
 }
@@ -25,12 +27,13 @@ export function SettingsPage() {
 function SettingsBody() {
   const [data, setData] = useState<ProfileResp | null>(null);
   const [p, setP] = useState<Profile>({});
-  const [services, setServices] = useState<string[]>([]);
+  const [services, setServices] = useState<{ service: string; label: string; model: string | null; lastSeen: string | null; phone: boolean }[]>([]);
+  const [typeIt, setTypeIt] = useState(false);
   const [msg, setMsg] = useState('');
   const [log, setLog] = useState<{ at: string; title: string; message: string }[]>([]);
   useEffect(() => {
     api<ProfileResp>('/api/profile').then((r) => { setData(r); setP(r.profile); }, (e) => setMsg(e.message));
-    api<{ services: string[] }>('/api/alerts/services').then((r) => setServices(r.services), () => {});
+    api<{ services: typeof services }>('/api/alerts/services').then((r) => setServices(r.services), () => {});
     api<{ log: typeof log }>('/api/alerts/log').then((r) => setLog(r.log), () => {});
   }, []);
   const save = async (next = p) => { try { await api('/api/profile', { method: 'PUT', body: next }); setMsg('Saved.'); localStorage.setItem('voiceCommands', next.voiceCommands ? '1' : '0'); } catch (e) { setMsg((e as Error).message); } };
@@ -60,8 +63,15 @@ function SettingsBody() {
         <h3>Alerts on your phone</h3>
         {!data.hassConfigured ? <p className="warn">Alerts are sent through Home Assistant, which isn't connected to the server yet.</p> : <>
           <p className="muted small">Sent through the Home Assistant app on your iPhone. Checked every 15 minutes; each alert at most once a day.</p>
-          <label>Send to <select value={p.notifyService ?? ''} onChange={(e) => setP({ ...p, notifyService: e.target.value })}>
-            <option value="">Choose your phone…</option>{services.map((s) => <option key={s} value={s}>{s.replace(/^mobile_app_/, '').replace(/_/g, ' ')}</option>)}</select></label>
+          <label>Send to {typeIt
+            ? <input value={p.notifyService ?? ''} placeholder="e.g. mobile_app_iphone" onChange={(e) => setP({ ...p, notifyService: e.target.value.trim().replace(/^notify\./, '') })} />
+            : <select value={p.notifyService ?? ''} onChange={(e) => setP({ ...p, notifyService: e.target.value })}>
+              <option value="">Choose your phone…</option>
+              {p.notifyService && !services.some((s) => s.service === p.notifyService) && <option value={p.notifyService}>{p.notifyService}</option>}
+              {services.map((s) => <option key={s.service} value={s.service}>{s.label}{s.model ? ` · ${s.model}` : ''} · {s.lastSeen ? `seen ${ago(s.lastSeen)}` : 'not seen'} ({s.service})</option>)}
+            </select>}
+            <button type="button" className="link" onClick={() => setTypeIt(!typeIt)}>{typeIt ? 'Pick from list' : 'Type it instead'}</button></label>
+          <p className="muted small">Pick the phone that was seen most recently; that's the one in your pocket.</p>
           <label className="check"><input type="checkbox" checked={p.alertsOn !== false} onChange={(e) => setP({ ...p, alertsOn: e.target.checked })} /> Alerts on</label>
           <div className="alert-list">{Object.entries(data.alertTypes).map(([id, label]) => (
             <label key={id} className="check"><input type="checkbox" checked={p.alerts?.[id] !== false} onChange={(e) => setP({ ...p, alerts: { ...p.alerts, [id]: e.target.checked } })} /> {label}</label>
