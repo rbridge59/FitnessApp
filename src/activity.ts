@@ -33,7 +33,7 @@ const avg = (v: (number | undefined)[]) => { const x = v.filter((n): n is number
 const max = (v: (number | undefined)[]) => { const x = v.filter((n): n is number => n !== undefined); return x.length ? Math.max(...x) : undefined; };
 
 /** Build a summary from recorded samples (1 per second). Returns null for very short sessions. */
-export function summarise(kind: 'bike' | 'run', name: string, samples: Sample[], climbM?: number): WorkoutSummary | null {
+export function summarise(kind: 'bike' | 'run', name: string, samples: Sample[], climbM?: number, kcalIn?: number): WorkoutSummary | null {
   if (samples.length < 60) return null;
   const first = samples[0], last = samples[samples.length - 1];
   const durationS = Math.round((last.time.getTime() - first.time.getTime()) / 1000);
@@ -46,7 +46,7 @@ export function summarise(kind: 'bike' | 'run', name: string, samples: Sample[],
     avgHr: avg(samples.map((s) => s.heartRate)), maxHr: max(samples.map((s) => s.heartRate)),
     avgPower, maxPower: max(samples.map((s) => s.power)), climbM: Math.round(climb),
     // Cycling: mechanical work in kJ is roughly kcal burnt (body efficiency ~24%).
-    kcal: kind === 'bike' && avgPower ? Math.round((avgPower * durationS) / 1000) : undefined,
+    kcal: kcalIn !== undefined ? Math.round(kcalIn) : kind === 'bike' && avgPower ? Math.round((avgPower * durationS) / 1000) : undefined,
   };
 }
 

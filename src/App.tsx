@@ -103,8 +103,8 @@ export default function App() {
 
   // Live values are kept in refs and copied to `view` a few times a second.
   const live = useRef<BikeData & { hr?: number }>({});
-  const ride = useRef({ distance: 0, speed: 0, elapsed: 0, samples: [] as Sample[], lastSample: 0 });
-  const [view, setView] = useState({ power: 0, cadence: 0, hr: 0, speed: 0, distance: 0, elapsed: 0, grade: 0, ele: 0 });
+  const ride = useRef({ distance: 0, speed: 0, elapsed: 0, samples: [] as Sample[], lastSample: 0, workJ: 0 });
+  const [view, setView] = useState({ power: 0, cadence: 0, hr: 0, speed: 0, distance: 0, elapsed: 0, grade: 0, ele: 0, kcal: 0 });
 
   useEffect(() => { localStorage.setItem('rider', JSON.stringify(rider)); }, [rider]);
 
@@ -153,6 +153,7 @@ export default function App() {
         if (race) { stepRace(race, dt, { gradeAt: (d) => gradeAt(route, d % route.lengthM), me: r.distance, bike: { refPower: ftp * 0.92, rider } }); setDrafting(draft); }
         r.distance += r.speed * dt;
         r.elapsed += dt;
+        r.workJ += Math.max(0, power) * dt;
         if (workout) {
           tgt = targetAt(workout, r.elapsed, ftp);
           if (erg) trainer?.setTargetPower(tgt.watts);
@@ -202,7 +203,7 @@ export default function App() {
       reportLive({ kind: 'bike', state, name: route.name, elapsedS: r.elapsed, distanceM: r.distance, speedKmh: r.speed * 3.6, hr: live.current.hr === undefined ? undefined : Math.round(live.current.hr), power, cadence: Math.round(live.current.cadence ?? 0), gradePct: grade, gear });
       setView({
         power, cadence: Math.round(live.current.cadence ?? 0), hr: Math.round(live.current.hr ?? 0),
-        speed: r.speed * 3.6, distance: r.distance, elapsed: r.elapsed, grade, ele: elevationAt(route, lapD(r.distance)),
+        speed: r.speed * 3.6, distance: r.distance, elapsed: r.elapsed, grade, ele: elevationAt(route, lapD(r.distance)), kcal: r.workJ / 1000,
       });
     }, DT * 1000);
     return () => clearInterval(id);
@@ -223,13 +224,13 @@ export default function App() {
 
   const start = () => {
     if (state === 'idle' || state === 'finished') setUpload({ state: 'idle' });
-    if (state === 'idle' || state === 'finished') { ride.current = { distance: 0, speed: 0, elapsed: 0, samples: [], lastSample: 0 }; bots.current = {}; rampLow.current = 0; setRampResult(null); setNote(''); setRaceDone(null);
+    if (state === 'idle' || state === 'finished') { ride.current = { distance: 0, speed: 0, elapsed: 0, samples: [], lastSample: 0, workJ: 0 }; bots.current = {}; rampLow.current = 0; setRampResult(null); setNote(''); setRaceDone(null);
       raceRef.current = raceChoice.on ? makeRace('bike', raceChoice.distanceM || route.lengthM, raceChoice.size, raceChoice.difficulty) : null; setRaceView(raceRef.current); }
     setState('riding');
   };
   // Keep a record of the ride when it is reset or the page is left.
   useEffect(() => () => saveWorkout(summarise('bike', route.name, ride.current.samples)), [route]);
-  const reset = () => { saveWorkout(summarise('bike', route.name, ride.current.samples)); reportLive({ kind: 'bike', state: 'idle', name: route.name, elapsedS: 0, distanceM: 0, speedKmh: 0 }, true); ride.current = { distance: 0, speed: 0, elapsed: 0, samples: [], lastSample: 0 }; bots.current = {}; raceRef.current = null; setRaceView(null); setRaceDone(null); setRacers([]); setTarget(null); setState('idle'); trainer?.setResistance({ gradePct: 0 }); };
+  const reset = () => { saveWorkout(summarise('bike', route.name, ride.current.samples, undefined, ride.current.workJ / 1000)); reportLive({ kind: 'bike', state: 'idle', name: route.name, elapsedS: 0, distanceM: 0, speedKmh: 0 }, true); ride.current = { distance: 0, speed: 0, elapsed: 0, samples: [], lastSample: 0, workJ: 0 }; bots.current = {}; raceRef.current = null; setRaceView(null); setRaceDone(null); setRacers([]); setTarget(null); setState('idle'); trainer?.setResistance({ gradePct: 0 }); };
 
   const buildFit = async () => {
     const { encodeActivity } = await import('./fit/exportFit'); // FIT SDK is large; load on demand
@@ -303,6 +304,7 @@ export default function App() {
         <Metric label="Speed" value={view.speed.toFixed(1)} unit="km/h" />
         <Metric label="Distance" value={(view.distance / 1000).toFixed(2)} unit="km" />
         <Metric label="Time" value={fmtTime(view.elapsed)} />
+        <Metric label="Calories" value={Math.round(view.kcal)} unit="kcal" />
         <Metric label="Gradient" value={`${view.grade.toFixed(1)}%`} className={gradeClass} big />
         <Metric label="Gear" value={`${gear}/${GEAR_COUNT}`} />
         {workout && <Metric label="Target" value={target?.watts ?? '--'} unit="W" />}

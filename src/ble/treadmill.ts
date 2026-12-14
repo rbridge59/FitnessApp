@@ -11,6 +11,8 @@ export interface TreadmillData {
   inclinePct?: number;
   heartRate?: number;
   elapsedS?: number;
+  /** Total energy the treadmill has counted, kcal (if it reports it). */
+  kcal?: number;
 }
 
 /** Parse an FTMS Treadmill Data notification. */
@@ -25,7 +27,7 @@ export function parseTreadmillData(v: DataView): TreadmillData {
   if (f & 0x0010) o += 4; // elevation gain +/-
   if (f & 0x0020) o += 1; // instantaneous pace
   if (f & 0x0040) o += 1; // average pace
-  if (f & 0x0080) o += 5; // energy
+  if (f & 0x0080) { const e = v.getUint16(o, true); if (e !== 0xffff) d.kcal = e; o += 5; } // energy: total, per hour, per minute
   if (f & 0x0100) { d.heartRate = v.getUint8(o) || undefined; o += 1; }
   if (f & 0x0200) o += 1; // METs
   if (f & 0x0400) { d.elapsedS = v.getUint16(o, true); o += 2; }

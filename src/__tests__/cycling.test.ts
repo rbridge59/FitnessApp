@@ -63,3 +63,26 @@ describe('badges', () => {
     expect(r.xp).toBeGreaterThanOrEqual(r.levelStartXp);
   });
 });
+
+import { bikeKcal, runKcalPerMin, stepsPerMin } from '../sim/calories';
+import { parseTreadmillData } from '../ble/treadmill';
+describe('calories and steps', () => {
+  it('estimates treadmill kcal sensibly', () => {
+    // 80 kg running 10 km/h flat: ~ 13 kcal/min; walking 5 km/h: ~ 4.5 kcal/min.
+    expect(runKcalPerMin(10, 0, 80)).toBeGreaterThan(12);
+    expect(runKcalPerMin(10, 0, 80)).toBeLessThan(15);
+    expect(runKcalPerMin(5, 0, 80)).toBeGreaterThan(3.5);
+    expect(runKcalPerMin(5, 5, 80)).toBeGreaterThan(runKcalPerMin(5, 0, 80));
+    expect(bikeKcal(200 * 3600)).toBe(720);
+  });
+  it('estimates steps per minute', () => {
+    expect(stepsPerMin(5)).toBeGreaterThan(110);
+    expect(stepsPerMin(10)).toBeGreaterThan(150);
+    expect(stepsPerMin(0)).toBe(0);
+  });
+  it('reads FTMS treadmill energy', () => {
+    const b = new DataView(new ArrayBuffer(9));
+    b.setUint16(0, 0x0080, true); b.setUint16(2, 850, true); b.setUint16(4, 123, true); b.setUint16(6, 0xffff, true); b.setUint8(8, 0xff);
+    expect(parseTreadmillData(b)).toMatchObject({ speedKmh: 8.5, kcal: 123 });
+  });
+});

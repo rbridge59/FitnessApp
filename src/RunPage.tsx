@@ -12,6 +12,8 @@ import { Flyover, type CameraMode } from './ui/Flyover';
 import { makeRace, results as raceResults, stepRace, type Placing, type Race } from './sim/race';
 import { RaceLive, RacePicker, RaceResults, type RaceChoice } from './ui/RacePanels';
 import { say } from './trainer/coach';
+import { localWeightKg, runKcalPerMin, stepsPerMin } from './sim/calories';
+import { getAppKey } from './strava';
 
 type RunState = 'idle' | 'countdown' | 'running' | 'paused' | 'finished';
 const FREE: Workout = { id: 'free', name: 'Free run (manual)', kind: 'run', description: 'You set speed and incline with the buttons or keys.', steps: [{ label: 'Free', minutes: 600, speedKmh: 0, inclinePct: 0 }] };
@@ -54,9 +56,18 @@ export function RunPage() {
   useEffect(() => { localStorage.setItem('runFollowHills', followHills ? '1' : '0'); }, [followHills]);
   const workout = workoutId === 'free' ? FREE : WORKOUTS.find((w) => w.id === workoutId)!;
 
-  const live = useRef<{ speed?: number; incline?: number; dist?: number; hr?: number }>({});
-  const run = useRef({ elapsed: 0, distance: 0, lastTmDist: -1, samples: [] as Sample[], lastSample: 0, step: -1, adjSpeed: 0, adjIncline: 0, sentSpeed: -1, sentIncline: NaN, climb: 0 });
-  const [view, setView] = useState({ speed: 0, incline: 0, distance: 0, elapsed: 0, hr: 0, targetSpeed: 0, targetIncline: 0, step: -1, remaining: 0 });
+  const live = useRef<{ speed?: number; incline?: number; dist?: number; hr?: number; kcal?: number }>({});
+  const weightKg = useRef(localWeightKg());
+  useEffect(() => {
+    // Use the latest weigh-in if there is one.
+    fetch('/api/body', { headers: { 'X-App-Key': getAppKey() } }).then((r) => (r.ok ? r.json() : null)).then((j) => {
+      const list = Array.isArray(j) ? j : j?.list ?? j?.weighIns;
+      const w = Array.isArray(list) ? list.find((x: { weightKg?: number }) => x?.weightKg) : null;
+      if (w?.weightKg) weightKg.current = w.weightKg;
+    }).catch(() => {});
+  }, []);
+  const run = useRef({ elapsed: 0, distance: 0, lastTmDist: -1, samples: [] as Sample[], lastSample: 0, step: -1, adjSpeed: 0, adjIncline: 0, sentSpeed: -1, sentIncline: NaN, climb: 0, kcalEst: 0, tmKcal0: -1, tmKcal: 0, steps: 0 });
+  const [view, setView] = useState({ speed: 0, incline: 0, distance: 0, elapsed: 0, hr: 0, targetSpeed: 0, targetIncline: 0, step: -1, remaining: 0, kcal: 0, kcalSource: 'est' as 'est' | 'tm', steps: 0 });
 
   useEffect(() => { localStorage.setItem('runIntensity', String(intensity)); localStorage.setItem('runMaxSpeed', String(maxSpeed)); }, [intensity, maxSpeed]);
 
@@ -65,6 +76,7 @@ export function RunPage() {
       if (d.speedKmh !== undefined) live.current.speed = d.speedKmh;
       if (d.inclinePct !== undefined) live.current.incline = d.inclinePct;
       if (d.distanceM !== undefined) live.current.dist = d.distanceM;
+      if (d.kcal !== undefined) live.current.kcal = d.kcal;
       if (d.heartRate !== undefined && !hrmRef.current) live.current.hr = d.heartRate;
     };
     setTm(t);
@@ -135,6 +147,9 @@ export function RunPage() {
         else if (L.dist === undefined) r.distance += (speed / 3.6) * dt;
         if (L.dist !== undefined) r.lastTmDist = L.dist;
         r.climb += (speed / 3.6) * dt * ((L.incline ?? 0) / 100);
+        r.steps += (stepsPerMin(speed) * dt) / 60;
+        r.kcalEst += (runKcalPerMin(speed, L.incline ?? 0, weightKg.current) * dt) / 60;
+        if (L.kcal !== undefined) { if (r.tmKcal0 < 0) r.tmKcal0 = L.kcal; r.tmKcal = Math.max(0, L.kcal - r.tmKcal0); }
         if (r.elapsed - r.lastSample >= 1) {
           r.lastSample = r.elapsed;
           r.samples.push({ time: new Date(), speed: speed / 3.6, distance: r.distance, altitude: r.climb, heartRate: L.hr === undefined ? undefined : Math.round(L.hr) });
@@ -147,21 +162,21 @@ export function RunPage() {
           if (r.distance >= race.distanceM) {
             stopBelt(); tm?.setIncline(0); setState('finished');
             setRaceDone(raceResults(race, r.elapsed - (r.distance - race.distanceM) / Math.max(0.5, speed / 3.6)));
-            saveWorkout(summarise('run', `Race ${(race.distanceM / 1000).toFixed(1)} km`, r.samples, r.climb));
+            saveWorkout(summarise('run', `Race ${(race.distanceM / 1000).toFixed(1)} km`, r.samples, r.climb, kcalOf(r)));
           }
           setRaceView({ ...race, bots: race.bots.map((b) => ({ ...b })) });
         }
-        if (!stepAt(workout, r.elapsed)) { stopBelt(); setState('finished'); saveWorkout(summarise('run', workout.name, r.samples, r.climb)); }
+        if (!stepAt(workout, r.elapsed)) { stopBelt(); setState('finished'); saveWorkout(summarise('run', workout.name, r.samples, r.climb, kcalOf(r))); }
       }
       reportLive({ kind: 'run', state: state === 'running' || state === 'countdown' ? 'riding' : state, name: route ? `${workout.name} · ${route.name}` : workout.name, elapsedS: r.elapsed, distanceM: r.distance, speedKmh: L.speed ?? 0, hr: L.hr === undefined ? undefined : Math.round(L.hr), inclinePct: L.incline ?? 0 });
-      setView({ speed: L.speed ?? 0, incline: L.incline ?? 0, distance: r.distance, elapsed: r.elapsed, hr: Math.round(L.hr ?? 0), targetSpeed: tSpeed, targetIncline: tIncline, step: at?.index ?? -1, remaining: at?.remaining ?? 0 });
+      setView({ speed: L.speed ?? 0, incline: L.incline ?? 0, distance: r.distance, elapsed: r.elapsed, hr: Math.round(L.hr ?? 0), targetSpeed: tSpeed, targetIncline: tIncline, step: at?.index ?? -1, remaining: at?.remaining ?? 0, kcal: kcalOf(r), kcalSource: r.tmKcal > 0 ? 'tm' : 'est', steps: Math.round(r.steps) });
     }, 1000);
     return () => clearInterval(id);
   }, [state, workout, intensity, maxSpeed, tm, stopBelt, route, followHills, racePace]);
 
   const begin = () => {
     if (state === 'idle' || state === 'finished') {
-      run.current = { elapsed: 0, distance: 0, lastTmDist: live.current.dist ?? -1, samples: [], lastSample: 0, step: -1, adjSpeed: workout === FREE ? 3 : 0, adjIncline: 0, sentSpeed: -1, sentIncline: NaN, climb: 0 };
+      run.current = { elapsed: 0, distance: 0, lastTmDist: live.current.dist ?? -1, samples: [], lastSample: 0, step: -1, adjSpeed: workout === FREE ? 3 : 0, adjIncline: 0, sentSpeed: -1, sentIncline: NaN, climb: 0, kcalEst: 0, tmKcal0: -1, tmKcal: 0, steps: 0 };
       setUpload({ state: 'idle' });
       setRaceDone(null); lastEvent.current = '';
       raceRef.current = raceChoice.on ? makeRace('run', raceChoice.distanceM, raceChoice.size, raceChoice.difficulty) : null;
@@ -171,7 +186,7 @@ export function RunPage() {
     setCountdown(3); setState('countdown');
   };
   const pause = () => { stopBelt(); setState('paused'); };
-  const finish = () => { stopBelt(); tm?.setIncline(0); setState('finished'); saveWorkout(summarise('run', workout.name, run.current.samples, run.current.climb)); };
+  const finish = () => { stopBelt(); tm?.setIncline(0); setState('finished'); saveWorkout(summarise('run', workout.name, run.current.samples, run.current.climb, kcalOf(run.current))); };
   const voice = useVoiceCommands(state === 'running' || state === 'paused' || state === 'countdown', {
     stop: ['stop', 'emergency'], pause: ['pause', 'hold on'], resume: ['resume', 'go', 'start', 'continue'],
     faster: ['faster', 'speed up'], slower: ['slower', 'slow down'], steeper: ['steeper', 'incline up', 'higher'], flatter: ['flatter', 'incline down', 'lower'], finish: ['finish', 'end workout'],
@@ -236,6 +251,8 @@ export function RunPage() {
         <div className="metric"><span className="label">Distance</span><span className="value">{(view.distance / 1000).toFixed(2)} <small>km</small></span></div>
         <div className="metric"><span className="label">Time</span><span className="value">{fmt(view.elapsed)}</span>{total > 0 && <small>of {fmt(total)}</small>}</div>
         <div className="metric"><span className="label">Heart rate</span><span className="value">{view.hr || '–'} <small>bpm</small></span></div>
+        <div className="metric"><span className="label">Calories</span><span className="value">{Math.round(view.kcal)} <small>kcal</small></span><small>{view.kcalSource === 'tm' ? 'from treadmill' : 'estimated'}</small></div>
+        <div className="metric"><span className="label">Steps</span><span className="value">{view.steps.toLocaleString()}</span><small>{Math.round(stepsPerMin(view.speed))} /min</small></div>
       </div>
 
       {route && (
@@ -313,3 +330,6 @@ export function RunPage() {
     </>
   );
 }
+
+/** Treadmill's own count when it sends one, otherwise our estimate. */
+function kcalOf(r: { kcalEst: number; tmKcal: number }) { return r.tmKcal > 0 ? r.tmKcal : r.kcalEst; }
