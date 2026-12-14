@@ -50,14 +50,17 @@ const mins = (w) => w.durationS / 60;
 export const inRange = (list, from, to, key = 'start') => list.filter((x) => { const t = Date.parse(x[key] ?? x.time); return t >= from && t < to; });
 
 /** Readiness 0–100 from whatever is available: sleep, resting HR, HRV, training load and today's check-in. */
-export function readiness({ rhr, hrv, sleep, sleepUnit, sleepScore, workouts = [], mood = [], now = Date.now() }) {
+export function readiness({ rhr, hrv, sleep: sleepIn, sleepUnit, sleepScore, workouts = [], mood = [], now = Date.now() }) {
   const parts = [];
+  let sleep = sleepIn;
+  // Callers may pass the whole sleep series; use last night's value from it.
+  if (Array.isArray(sleep)) { const last = daily(sleep).at(-1); sleep = last && now - last[0] < 36 * 3600_000 ? last[1] : undefined; }
   if (sleepScore !== undefined) parts.push({ key: 'sleep', label: 'Sleep', score: clamp(sleepScore), note: `Sleep score ${Math.round(sleepScore)}` });
-  else if (sleep !== undefined) { const h = sleepHours(sleep, sleepUnit); parts.push({ key: 'sleep', label: 'Sleep', score: clamp((h / 7.5) * 100), note: `${h.toFixed(1)} h last night` }); }
+  else if (sleep !== undefined && Number.isFinite(sleep)) { const h = sleepHours(sleep, sleepUnit); parts.push({ key: 'sleep', label: 'Sleep', score: Math.round(clamp((h / 7.5) * 100)), note: `${h.toFixed(1)} h last night` }); }
   const r = rhr && vsBaseline(rhr, now);
   if (r && r.baseline !== undefined) { const diff = r.today - r.baseline; parts.push({ key: 'rhr', label: 'Resting heart rate', score: clamp(100 - Math.max(0, diff) * 12), note: `${Math.round(r.today)} bpm (usual ${Math.round(r.baseline)})` }); }
   const h = hrv && vsBaseline(hrv, now);
-  if (h && h.baseline) { const ratio = h.today / h.baseline; parts.push({ key: 'hrv', label: 'HRV', score: clamp(100 - Math.max(0, 1 - ratio) * 300), note: `${Math.round(h.today)} ms (usual ${Math.round(h.baseline)})` }); }
+  if (h && h.baseline) { const ratio = h.today / h.baseline; parts.push({ key: 'hrv', label: 'HRV', score: Math.round(clamp(100 - Math.max(0, 1 - ratio) * 300)), note: `${Math.round(h.today)} ms (usual ${Math.round(h.baseline)})` }); }
   const acute = inRange(workouts, now - 7 * DAY, now).reduce((a, w) => a + mins(w), 0);
   const chronic = inRange(workouts, now - 28 * DAY, now).reduce((a, w) => a + mins(w), 0) / 4;
   const firstW = Math.min(...workouts.map((w) => Date.parse(w.start)));
@@ -260,4 +263,148 @@ export function toCsv(rows) {
   const cols = [...new Set(rows.flatMap((r) => Object.keys(r)))];
   const esc = (v) => { if (v === undefined || v === null) return ''; const s = typeof v === 'object' ? JSON.stringify(v) : String(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
   return [cols.join(','), ...rows.map((r) => cols.map((c) => esc(r[c])).join(','))].join('\n') + '\n';
+}
+
+// ---------- Daily scores: recovery, strain, sleep (Bevel-style overview) ----------
+/** Extra Home Assistant sensors used by the scores. Picked the same way as PATTERNS. */
+export const SCORE_PATTERNS = {
+  activeKcal: [/^sensor\.garmin_connect_active_calories$/, /^sensor\.apple_active_energy$/, /withings_active_calories/],
+  intensity: [/garmin_connect_.*intensity_minutes/, /withings_active_time_today/],
+  deep: [/garmin_connect_deep_sleep/, /^sensor\.apple_sleep_deep/, /withings_deep_sleep/],
+  light: [/garmin_connect_light_sleep/, /^sensor\.apple_sleep_core/, /withings_light_sleep/],
+  rem: [/garmin_connect_rem_sleep/, /^sensor\.apple_sleep_rem/, /withings_rem_sleep/],
+  awake: [/garmin_connect_awake/, /^sensor\.apple_sleep_awake/, /withings_.*awake/],
+  spo2: [/^sensor\.garmin_connect_average_spo2$/, /^sensor\.apple_blood_oxygen$/, /withings.*spo2/],
+  resp: [/garmin_connect_.*respiration/, /^sensor\.apple_respiratory_rate$/],
+  stress: [/^sensor\.garmin_connect_average_stress_level$/],
+  vo2: [/garmin_connect_.*vo2/, /^sensor\.apple_vo2_max$/],
+};
+export function pickScoreSensors(sensors) {
+  const out = {};
+  for (const [k, list] of Object.entries(SCORE_PATTERNS)) {
+    for (const re of list) { const s = sensors.find((x) => re.test(x.id) && Number.isFinite(Number(x.state))); if (s) { out[k] = s; break; } }
+  }
+  return out;
+}
+
+const dayBounds = (now) => { const d = new Date(now); d.setHours(0, 0, 0, 0); return [d.getTime(), d.getTime() + DAY]; };
+const valueOn = (series, now) => { const [a, b] = dayBounds(now); const d = daily(series).filter(([t]) => t >= a && t < b); return d.length ? d[d.length - 1][1] : undefined; };
+/** Minutes, whatever unit the sensor reports. */
+export const toMinutes = (v, unit) => (unit === 'h' ? v * 60 : unit === 's' ? v / 60 : unit === 'min' ? v : v > 24 ? v : v * 60);
+
+/**
+ * Strain 0–100 for one day: cardiovascular load from workouts (heart-rate weighted when we have heart rate)
+ * plus everyday activity (active calories or intensity minutes). Saturates, so 100 is a very hard day.
+ */
+export function strain({ workouts = [], activeKcal, intensityMin, profile = {}, now = Date.now() }) {
+  const [a, b] = dayBounds(now);
+  const today = inRange(workouts, a, b);
+  const age = profile.birthYear ? new Date(now).getFullYear() - profile.birthYear : 40;
+  const maxHr = profile.maxHr ?? Math.round(208 - 0.7 * age);
+  const restHr = profile.restHr ?? 60;
+  const kindFactor = { bike: 1, run: 1.1, strength: 0.8 };
+  const parts = [];
+  let load = 0;
+  for (const w of today) {
+    const m = mins(w);
+    // Heart-rate reserve weighted minutes (a TRIMP-style load); fall back to an effort guess.
+    const frac = w.avgHr ? clamp((w.avgHr - restHr) / Math.max(20, maxHr - restHr), 0, 1) : 0.55 * (kindFactor[w.kind] ?? 1);
+    const l = m * frac * 0.64 * Math.exp(1.92 * frac);
+    load += l;
+    parts.push({ key: w.start, label: w.name, minutes: Math.round(m), load: Math.round(l), kind: w.kind });
+  }
+  let daily_ = 0;
+  if (activeKcal !== undefined) daily_ = activeKcal / 12; // ~600 kcal of moving about ≈ an easy 50 min session
+  else if (intensityMin !== undefined) daily_ = intensityMin * 0.6;
+  // Workout calories are usually already inside active calories, so only count the part not explained by workouts.
+  const workoutKcal = today.reduce((x, w) => x + (w.kcal ?? mins(w) * 8), 0);
+  if (activeKcal !== undefined) daily_ = Math.max(0, activeKcal - workoutKcal) / 12;
+  load += daily_;
+  const score = load > 0 ? Math.round(100 * (1 - Math.exp(-load / 110))) : 0;
+  return { score, load: Math.round(load), workouts: parts, everyday: Math.round(daily_), maxHr };
+}
+
+/** Sleep need: base need + more after hard days + paying back some of the last 3 nights' debt. */
+export function sleepNeed({ baseH = 7.75, strainScore = 0, lastNightsH = [] }) {
+  const extraStrain = strainScore > 60 ? (strainScore - 60) / 40 * 0.75 : 0;
+  const debt = lastNightsH.reduce((a, h) => a + Math.max(0, baseH - h), 0);
+  const payBack = Math.min(1.5, debt * 0.33);
+  return { needH: Math.round((baseH + extraStrain + payBack) * 4) / 4, debtH: Math.round(debt * 10) / 10 };
+}
+
+/** Sleep score 0–100 from the device's score if it has one, else from hours vs need and how deep it was. */
+export function sleepScoreFor({ hours, needH = 7.75, deepMin, remMin, deviceScore }) {
+  if (deviceScore !== undefined && Number.isFinite(deviceScore)) return Math.round(clamp(deviceScore));
+  if (hours === undefined) return null;
+  let s = clamp((hours / needH) * 100) * 0.8;
+  const total = hours * 60;
+  const restful = (deepMin ?? 0) + (remMin ?? 0);
+  s += deepMin !== undefined || remMin !== undefined ? clamp((restful / total) / 0.4 * 100) * 0.2 : 15;
+  return Math.round(clamp(s));
+}
+
+/** Today's value vs the usual range (median ± spread of the 30 days before). */
+export function vitalRange(series, now = Date.now(), minSpreadPct = 0.05, unit = '') {
+  const d = daily(series);
+  if (!d.length) return null;
+  const last = d[d.length - 1];
+  if (now - last[0] > 3 * DAY) return null;
+  const prev = d.filter(([t]) => t < last[0] - DAY / 2 && t > last[0] - 31 * DAY).map(([, v]) => v);
+  if (prev.length < 4) return { today: last[1], status: 'learning' };
+  const med = median(prev);
+  const mad = median(prev.map((v) => Math.abs(v - med)));
+  const spread = Math.max(mad * 1.5, Math.abs(med) * minSpreadPct);
+  const low = med - spread, high = unit === '%' ? Math.min(100, med + spread) : med + spread;
+  return { today: last[1], baseline: Math.round(med * 10) / 10, low: Math.round(low * 10) / 10, high: Math.round(high * 10) / 10, status: last[1] < low ? 'low' : last[1] > high ? 'high' : 'normal' };
+}
+
+/** Recovery, strain and sleep for today, the last 14 days of each, and vitals vs their usual range. */
+export function dailyScores(ctx) {
+  const now = ctx.now ?? Date.now();
+  const x = ctx.extra ?? {};
+  const unit = ctx.sleepUnit;
+  const sleepOn = (t) => { const v = valueOn(ctx.sleep, t); return v === undefined ? undefined : sleepHours(v, unit); };
+  const nightBefore = (t) => [1, 2, 3].map((i) => sleepOn(t - i * DAY)).filter((v) => v !== undefined);
+  const dayScores = (t, isToday) => {
+    const st = strain({ workouts: ctx.workouts, activeKcal: valueOn(x.activeKcal, t), intensityMin: valueOn(x.intensity, t), profile: ctx.profile, now: t });
+    const hours = sleepOn(t);
+    const prevStrain = strain({ workouts: ctx.workouts, activeKcal: valueOn(x.activeKcal, t - DAY), intensityMin: valueOn(x.intensity, t - DAY), profile: ctx.profile, now: t - DAY }).score;
+    const need = sleepNeed({ baseH: ctx.profile?.sleepNeedH ?? 7.75, strainScore: prevStrain, lastNightsH: nightBefore(t) });
+    const m = (k) => { const v = valueOn(x[k], t); return v === undefined ? undefined : toMinutes(v, x.units?.[k]); };
+    const sl = sleepScoreFor({ hours, needH: need.needH, deepMin: m('deep'), remMin: m('rem'), deviceScore: isToday ? ctx.sleepScore : undefined });
+    const [, end] = dayBounds(t);
+    const upTo = Math.min(end - 1, now);
+    const clip = (series) => series && series.filter(([tt]) => tt <= upTo);
+    const rec = readiness({ ...ctx, rhr: clip(ctx.rhr), hrv: clip(ctx.hrv), workouts: (ctx.workouts ?? []).filter((w) => Date.parse(w.start) <= upTo), sleep: hours, sleepUnit: 'h', sleepScore: isToday ? ctx.sleepScore : undefined, now: upTo });
+    return { day: dayKey(t), recovery: rec.score, strain: st.score, sleep: sl, sleepH: hours !== undefined ? Math.round(hours * 10) / 10 : undefined, _st: st, _need: need, _rec: rec };
+  };
+  const history = [];
+  for (let i = 13; i >= 0; i--) {
+    const s = dayScores(now - i * DAY, i === 0);
+    history.push({ day: s.day, recovery: s.recovery, strain: s.strain, sleep: s.sleep, sleepH: s.sleepH });
+  }
+  const t = dayScores(now, true);
+  const stage = (k) => { const v = valueOn(x[k], now); return v === undefined ? undefined : Math.round(toMinutes(v, x.units?.[k])); };
+  const vitals = [];
+  const add = (key, label, unit, series, better) => { const r = series && vitalRange(series, now, unit === '%' ? 0.015 : 0.05, unit); if (r) vitals.push({ key, label, unit, better, ...r }); };
+  add('rhr', 'Resting heart rate', 'bpm', ctx.rhr, 'down');
+  add('hrv', 'HRV', 'ms', ctx.hrv, 'up');
+  add('spo2', 'Blood oxygen', '%', x.spo2);
+  add('resp', 'Respiratory rate', 'br/min', x.resp);
+  if (ctx.weights?.length) add('weight', 'Weight', 'kg', ctx.weights);
+  const workMin = (ctx.workouts ?? []).length ? inRange(ctx.workouts, now - 7 * DAY, now).reduce((a, w) => a + mins(w), 0) : 0;
+  return {
+    recovery: { score: t.recovery, parts: t._rec.parts },
+    strain: { score: t.strain, load: t._st.load, workouts: t._st.workouts, everyday: t._st.everyday, maxHr: t._st.maxHr, weekMinutes: Math.round(workMin), target: strainTarget(t.recovery) },
+    sleep: { score: t.sleep, hours: t.sleepH, needH: t._need.needH, debtH: t._need.debtH, stages: { deep: stage('deep'), light: stage('light'), rem: stage('rem'), awake: stage('awake') } },
+    history, vitals,
+  };
+}
+
+/** Strain worth aiming for today, from recovery (higher recovery, more room to push). */
+export function strainTarget(recovery) {
+  if (recovery === null || recovery === undefined) return { low: 30, high: 55 };
+  if (recovery >= 75) return { low: 55, high: 80 };
+  if (recovery >= 50) return { low: 35, high: 60 };
+  return { low: 10, high: 35 };
 }

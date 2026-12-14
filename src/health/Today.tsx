@@ -1,90 +1,104 @@
-// "Today": readiness, today's suggestion, goals, the weekly review and a mood check-in.
-import { useCallback, useEffect, useState } from 'react';
+// "Today": recovery, strain and sleep at a glance, today's plan, nutrition, water and caffeine, vitals,
+// the journal check-in, goals and the weekly review.
+import { useEffect, useState } from 'react';
 import { api, postOrQueue, type Goal, type Insights, type MoodEntry } from '../api';
+import type { Sensor } from './api';
+import { EnergyCard, HabitsCard, hm, NutritionCard, PILLAR, recoveryColour, recoveryWord, ScoreRing, sleepWord, strainWord, VitalsCard, WeekBars } from './Scores';
 
-const LEVEL_COLOUR: Record<string, string> = { hard: '#3ddc84', steady: '#4f8cff', rest: '#ffb020', unknown: '#9aa4b2' };
 const fmt = (v: number, unit: string) => (unit === 'steps' || unit === 'kg' && v >= 1000 ? Math.round(v).toLocaleString('en-GB') : unit === 'h' || unit === 'km' ? v.toFixed(1) : String(Math.round(v * 10) / 10));
 
-function Ring({ pct, colour, size = 76, children }: { pct: number; colour: string; size?: number; children?: React.ReactNode }) {
-  const r = size / 2 - 6, c = 2 * Math.PI * r;
-  return (
-    <div className="ring" style={{ width: size, height: size }}>
-      <svg width={size} height={size}><circle cx={size / 2} cy={size / 2} r={r} stroke="rgba(255,255,255,.1)" strokeWidth={8} fill="none" />
-        <circle cx={size / 2} cy={size / 2} r={r} stroke={colour} strokeWidth={8} fill="none" strokeLinecap="round" strokeDasharray={`${(Math.min(100, pct) / 100) * c} ${c}`} transform={`rotate(-90 ${size / 2} ${size / 2})`} /></svg>
-      <div className="ring-text">{children}</div>
-    </div>
-  );
-}
-
-export function TodayView() {
-  const [data, setData] = useState<Insights | null>(null);
+export function TodayView({ data, reload, sensors, go }: { data: Insights; reload: () => void; sensors: Sensor[]; go: (tab: 'recovery' | 'strain' | 'sleep' | 'food') => void }) {
   const [error, setError] = useState('');
   const [aiBusy, setAiBusy] = useState(false);
+  const [ai, setAi] = useState(data.ai);
+  const [goals, setGoals] = useState(data.goals);
   const [editGoals, setEditGoals] = useState(false);
-  const load = useCallback(() => api<Insights>('/api/insights').then(setData, (e) => setError(e.message)), []);
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { setAi(data.ai); setGoals(data.goals); }, [data]);
 
   const genAi = async () => {
     setAiBusy(true); setError('');
-    try { const r = await api<{ ai: Insights['ai'] }>('/api/insights/ai', { method: 'POST' }); setData((d) => d && { ...d, ai: r.ai, aiAt: new Date().toISOString() }); }
+    try { const r = await api<{ ai: Insights['ai'] }>('/api/insights/ai', { method: 'POST' }); setAi(r.ai); }
     catch (e) { setError((e as Error).message); }
     finally { setAiBusy(false); }
   };
 
-  if (error && !data) return <p className="warn">{error}</p>;
-  if (!data) return <p className="muted">Loading…</p>;
-  const r = data.readiness, sug = r.suggestion;
+  const sc = data.scores;
+  const rec = sc?.recovery.score ?? data.readiness.score;
+  const sug = data.readiness.suggestion;
   const t = data.summary.thisWeek;
+  const hour = new Date().getHours();
 
   return (
-    <div className="today">
-      <div className="today-top">
-        <div className="panel readiness">
-          <h3>Readiness</h3>
-          <div className="row">
-            <Ring pct={r.score ?? 0} colour={LEVEL_COLOUR[sug.level]} size={110}><b>{r.score ?? '–'}</b></Ring>
-            <ul className="parts">{r.parts.length ? r.parts.map((p) => <li key={p.key}><span className="bar"><span style={{ width: `${p.score}%`, background: p.score >= 75 ? '#3ddc84' : p.score >= 50 ? '#4f8cff' : '#ffb020' }} /></span>{p.label}: <span className="muted">{p.note}</span></li>) : <li className="muted">Readiness needs sleep or heart data from Home Assistant, or a check-in below.</li>}</ul>
-          </div>
-        </div>
-        <div className="panel suggestion" style={{ borderColor: LEVEL_COLOUR[sug.level] }}>
-          <h3>Today's suggestion</h3>
-          <p className="sug-title">{sug.title}</p>
-          <p>{sug.text}</p>
-          <a className="button primary" href={sug.link}>Start</a>
-        </div>
+    <div className="hx-stack">
+      <div className="hx-greet">
+        <span className="muted">{new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}</span>
+        <h2>{hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening'}</h2>
       </div>
 
-      <CheckIn onSaved={load} />
+      <div className="hx-trio">
+        <button className="hx-pillar" onClick={() => go('recovery')}>
+          <ScoreRing value={rec} colour={recoveryColour(rec)} size={132} stroke={11} label="Recovery" />
+          <span className="hx-pillar-word" style={{ color: recoveryColour(rec) }}>{recoveryWord(rec)}</span>
+        </button>
+        <button className="hx-pillar" onClick={() => go('strain')}>
+          <ScoreRing value={sc?.strain.score ?? 0} colour={PILLAR.strain} size={132} stroke={11} label="Strain" band={sc?.strain.target} />
+          <span className="hx-pillar-word" style={{ color: PILLAR.strain }}>{sc ? `${strainWord(sc.strain.score)} · aim ${sc.strain.target.low}–${sc.strain.target.high}` : 'Strain'}</span>
+        </button>
+        <button className="hx-pillar" onClick={() => go('sleep')}>
+          <ScoreRing value={sc?.sleep.score} colour={PILLAR.sleep} size={132} stroke={11} label="Sleep" />
+          <span className="hx-pillar-word" style={{ color: PILLAR.sleep }}>{sc?.sleep.hours !== undefined ? `${hm(sc.sleep.hours)} of ${hm(sc.sleep.needH)}` : sleepWord(sc?.sleep.score)}</span>
+        </button>
+      </div>
 
-      <div className="panel">
-        <div className="detail-head"><h3>Goals</h3><button className="secondary" onClick={() => setEditGoals((v) => !v)}>{editGoals ? 'Done' : 'Edit goals'}</button></div>
-        {editGoals ? <GoalEditor goals={data.goals} onSaved={(g) => { setData({ ...data, goals: g }); }} /> : (
-          data.goals.length ? <div className="goal-grid">{data.goals.map((g) => <GoalCard key={g.id} g={g} />)}</div>
+      <div className="hx-card hx-suggest" style={{ '--glow': recoveryColour(rec) } as React.CSSProperties}>
+        <div>
+          <span className="hx-eyebrow">Today's plan</span>
+          <h3>{sug.title}</h3>
+          <p className="muted">{sug.text}</p>
+        </div>
+        <a className="hx-cta" href={sug.link}>Start</a>
+      </div>
+
+      <div className="hx-grid">
+        <NutritionCard target={data.calorieTarget} />
+        <HabitsCard />
+        <EnergyCard sensors={sensors} />
+      </div>
+
+      {sc && <VitalsCard vitals={sc.vitals} />}
+
+      <CheckIn onSaved={reload} />
+
+      <div className="hx-card">
+        <div className="hx-card-head"><h3>Goals</h3><button className="hx-ghost" onClick={() => setEditGoals((v) => !v)}>{editGoals ? 'Done' : 'Edit goals'}</button></div>
+        {editGoals ? <GoalEditor goals={goals} onSaved={setGoals} /> : (
+          goals.length ? <div className="goal-grid">{goals.map((g) => <GoalCard key={g.id} g={g} />)}</div>
             : <p className="muted">No goals yet. Click Edit goals to add some: weekly distance, workouts, steps, sleep or a target weight.</p>
         )}
-        {data.calorieTarget && <p className="muted small">Suggested daily calories: <b>{data.calorieTarget.toLocaleString('en-GB')} kcal</b>{data.goals.some((g) => g.type === 'weight') ? ', adjusted for your weight goal' : ''}. Updates as your weight changes.</p>}
+        {data.calorieTarget && <p className="muted small">Suggested daily calories: <b>{data.calorieTarget.toLocaleString('en-GB')} kcal</b>{goals.some((g) => g.type === 'weight') ? ', adjusted for your weight goal' : ''}. Updates as your weight changes.</p>}
       </div>
 
-      <div className="panel">
-        <div className="detail-head"><h3>This week</h3>
-          {data.aiConfigured ? <button className="secondary" onClick={genAi} disabled={aiBusy}>{aiBusy ? 'Writing…' : data.ai ? 'Refresh AI review' : 'AI review'}</button> : <span className="muted small">Add an Anthropic API key on the server for an AI review</span>}
+      <div className="hx-card">
+        <div className="hx-card-head"><h3>This week</h3>
+          {data.aiConfigured ? <button className="hx-ghost" onClick={genAi} disabled={aiBusy}>{aiBusy ? 'Writing…' : ai ? 'Refresh AI review' : 'AI review'}</button> : <span className="muted small">Add an Anthropic API key on the server for an AI review</span>}
         </div>
-        <div className="metrics">
-          <div className="metric"><span className="label">Workouts</span><span className="value">{t.sessions}</span></div>
-          <div className="metric"><span className="label">Training</span><span className="value">{t.minutes} <small>min</small></span></div>
-          {t.steps !== undefined && <div className="metric"><span className="label">Avg steps</span><span className="value">{t.steps.toLocaleString('en-GB')}</span></div>}
-          {t.sleepH !== undefined && <div className="metric"><span className="label">Avg sleep</span><span className="value">{t.sleepH} <small>h</small></span></div>}
-          {t.rhr !== undefined && <div className="metric"><span className="label">Resting HR</span><span className="value">{t.rhr} <small>bpm</small></span></div>}
-          {t.weightKg !== undefined && <div className="metric"><span className="label">Weight</span><span className="value">{t.weightKg} <small>kg</small></span></div>}
+        <div className="hx-stats">
+          <div><span>Workouts</span><b>{t.sessions}</b></div>
+          <div><span>Training</span><b>{t.minutes} <small>min</small></b></div>
+          {t.steps !== undefined && <div><span>Avg steps</span><b>{t.steps.toLocaleString('en-GB')}</b></div>}
+          {t.sleepH !== undefined && <div><span>Avg sleep</span><b>{t.sleepH} <small>h</small></b></div>}
+          {t.rhr !== undefined && <div><span>Resting HR</span><b>{t.rhr} <small>bpm</small></b></div>}
+          {t.weightKg !== undefined && <div><span>Weight</span><b>{t.weightKg} <small>kg</small></b></div>}
         </div>
+        {sc && <WeekBars history={sc.history.slice(-7)} field="recovery" colour={recoveryColour} />}
         <ul className="week-lines">{data.summary.lines.map((l) => <li key={l}>{l}</li>)}</ul>
-        {data.ai && (
+        {ai && (
           <div className="ai-review">
-            <h4>{data.ai.headline}</h4>
-            <p>{data.ai.summary}</p>
-            {data.ai.wins.length > 0 && <><b>Wins</b><ul>{data.ai.wins.map((w) => <li key={w}>{w}</li>)}</ul></>}
-            {data.ai.watch.length > 0 && <><b>Keep an eye on</b><ul>{data.ai.watch.map((w) => <li key={w}>{w}</li>)}</ul></>}
-            <b>Next week</b><ul>{data.ai.nextWeek.map((w) => <li key={w}>{w}</li>)}</ul>
+            <h4>{ai.headline}</h4>
+            <p>{ai.summary}</p>
+            {ai.wins.length > 0 && <><b>Wins</b><ul>{ai.wins.map((w) => <li key={w}>{w}</li>)}</ul></>}
+            {ai.watch.length > 0 && <><b>Keep an eye on</b><ul>{ai.watch.map((w) => <li key={w}>{w}</li>)}</ul></>}
+            <b>Next week</b><ul>{ai.nextWeek.map((w) => <li key={w}>{w}</li>)}</ul>
             <p className="muted small">AI-written from your numbers. Not medical advice.</p>
           </div>
         )}
@@ -100,7 +114,7 @@ function GoalCard({ g }: { g: Goal }) {
   const last = g.history?.at(-1);
   return (
     <div className="goal-card">
-      <Ring pct={p.pct} colour={done ? '#3ddc84' : '#4f8cff'}><b>{Math.round(Math.min(999, p.pct))}%</b></Ring>
+      <ScoreRing value={Math.min(999, p.pct)} colour={done ? PILLAR.recovery : '#5aa2ff'} size={76} stroke={8} />
       <div>
         <div className="goal-label">{g.label}</div>
         <div>{fmt(p.current, g.unit ?? '')} / {fmt(g.target, g.unit ?? '')} {g.unit}{g.period === 'week' ? ' this week' : ''}</div>
@@ -169,8 +183,8 @@ function CheckIn({ onSaved }: { onSaved: () => void }) {
   );
   const last14 = [...history].sort((a, b) => a.time.localeCompare(b.time)).slice(-14);
   return (
-    <div className="panel checkin">
-      <h3>{today ? 'Today’s check-in' : 'How are you today?'}</h3>
+    <div className="hx-card checkin">
+      <h3>Journal · {today ? 'today’s check-in' : 'how are you today?'}</h3>
       {scale('mood', 'Mood', true)}
       {scale('stress', 'Stress (1 low, 5 high)')}
       {scale('energy', 'Energy')}

@@ -5,7 +5,7 @@ import { readFile, writeFile, mkdir, rm } from 'node:fs/promises';
 import { authorizeUrl, exchangeCode, freshTokens, uploadFit } from './strava.mjs';
 import { loadRoute } from './routing.mjs';
 import { makeHass } from './hass.mjs';
-import { pickSensors, readiness, goalProgress, adaptGoal, weekSummary, dueAlerts, calorieTarget, toCsv, GOAL_TYPES, ALERTS, weekStart } from './wellbeing.mjs';
+import { pickSensors, pickScoreSensors, dailyScores, readiness, goalProgress, adaptGoal, weekSummary, dueAlerts, calorieTarget, toCsv, GOAL_TYPES, ALERTS, weekStart } from './wellbeing.mjs';
 import { aiConfigured, weeklyReview, mealFromPhoto, labelFromPhoto } from './ai.mjs';
 
 const ROUTES = JSON.parse(await readFile(new URL('./routes.json', import.meta.url), 'utf8'));
@@ -50,12 +50,14 @@ let ctxCache = { at: 0, data: null };
 async function gather() {
   if (ctxCache.data && Date.now() - ctxCache.at < 5 * 60_000) return ctxCache.data;
   const [workouts, body, mood, food, goals, profile] = await Promise.all([loadWorkouts(), loadJson(BODY), loadDoc('mood', []), loadDoc('food', []), loadDoc('goals', []), loadDoc('profile', {})]);
-  let sensors = {}, hist = {};
+  let sensors = {}, more = {}, hist = {};
   if (hass.configured) {
     try {
-      sensors = pickSensors(await hass.states());
-      const ids = Object.values(sensors).map((x) => x.id);
-      hist = ids.length ? await hass.history(ids, 45) : {};
+      const all = await hass.states();
+      sensors = pickSensors(all); more = pickScoreSensors(all);
+      const ids = [...new Set([...Object.values(sensors), ...Object.values(more)].map((x) => x.id))];
+      // Home Assistant history is read 12 sensors at a time.
+      for (let i = 0; i < ids.length; i += 12) Object.assign(hist, await hass.history(ids.slice(i, i + 12), 45));
     } catch (e) { console.error('Home Assistant:', e.message); }
   }
   const series = (k) => (sensors[k] ? hist[sensors[k].id] ?? [] : undefined);
@@ -64,6 +66,7 @@ async function gather() {
     workouts, mood, food, goals, profile, weights,
     rhr: series('rhr'), hrv: series('hrv'), sleep: series('sleep'), sleepUnit: sensors.sleep?.unit, steps: series('steps'),
     sleepScore: sensors.sleepScore ? Number(sensors.sleepScore.state) : undefined, kcalIn: series('kcalIn'),
+    extra: { ...Object.fromEntries(Object.entries(more).map(([k, s]) => [k, hist[s.id] ?? []])), units: Object.fromEntries(Object.entries(more).map(([k, s]) => [k, s.unit])) },
   };
   ctxCache = { at: Date.now(), data };
   return data;
@@ -98,7 +101,7 @@ async function runAlerts(force = false) {
 setInterval(() => { runAlerts().catch((e) => console.error('Alerts:', e.message)); }, 15 * 60_000);
 setTimeout(() => { runAlerts().catch(() => {}); }, 30_000);
 
-const EXPORTABLE = { workouts: () => loadWorkouts(), body: () => loadJson(BODY), mood: () => loadDoc('mood', []), food: () => loadDoc('food', []), goals: () => loadDoc('goals', []) };
+const EXPORTABLE = { workouts: () => loadWorkouts(), body: () => loadJson(BODY), mood: () => loadDoc('mood', []), food: () => loadDoc('food', []), goals: () => loadDoc('goals', []), habits: () => loadDoc('habit', []) };
 
 const send = (res, status, body) => { res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(body)); };
 const redirect = (res, to) => { res.writeHead(302, { Location: to }); res.end(); };
@@ -147,7 +150,7 @@ const server = http.createServer(async (req, res) => {
 
 
     // ---------- Profile, goals, logs, insights, alerts, export (all private) ----------
-    const COACH = /^\/api\/(profile|goals|log\/(mood|food)|insights(\/ai)?|food\/(photo|label)|alerts\/(services|test|log)|export)$/;
+    const COACH = /^\/api\/(profile|goals|log\/(mood|food|habit)|insights(\/ai)?|food\/(photo|label)|alerts\/(services|test|log)|export)$/;
     if (COACH.test(url.pathname)) {
       if (!keyOk(key)) return send(res, 401, { error: 'Wrong or missing app key' });
       const p = url.pathname;
@@ -166,7 +169,7 @@ const server = http.createServer(async (req, res) => {
         const ctx = await gather();
         return send(res, 200, { goals: await goalsWithProgress(ctx), types: GOAL_TYPES });
       }
-      const log = url.pathname.match(/^\/api\/log\/(mood|food)$/);
+      const log = url.pathname.match(/^\/api\/log\/(mood|food|habit)$/);
       if (log) {
         const name = log[1]; const list = await loadDoc(name, []);
         if (req.method === 'POST') {
@@ -174,6 +177,7 @@ const server = http.createServer(async (req, res) => {
           if (!e.time) e.time = new Date().toISOString();
           if (name === 'mood' && ![e.mood, e.stress, e.energy].every((v) => v === undefined || (v >= 1 && v <= 5))) return send(res, 400, { error: 'Scores are 1 to 5' });
           if (name === 'food' && !(typeof e.name === 'string' && Number(e.kcal) >= 0)) return send(res, 400, { error: 'Food needs a name and calories' });
+          if (name === 'habit' && !(['water', 'caffeine', 'alcohol'].includes(e.kind) && Number(e.amount) > 0)) return send(res, 400, { error: 'Habit needs a kind (water, caffeine, alcohol) and an amount' });
           await saveDoc(name, [e, ...list.filter((x) => x.time !== e.time)].slice(0, 20000)); invalidate();
           return send(res, 200, { ok: true });
         }
@@ -188,7 +192,7 @@ const server = http.createServer(async (req, res) => {
         const ai = await loadDoc('insights-ai', {});
         const week = new Date(weekStart(Date.now())).toISOString();
         return send(res, 200, {
-          readiness: readiness(ctx), summary: weekSummary(ctx), goals,
+          readiness: readiness(ctx), summary: weekSummary(ctx), goals, scores: dailyScores(ctx),
           calorieTarget: calorieTarget(ctx.profile, latestW, ctx.goals.find((g) => g.type === 'weight')),
           ai: ai.week === week ? ai.review : null, aiAt: ai.week === week ? ai.at : null, aiConfigured: aiConfigured(),
         });

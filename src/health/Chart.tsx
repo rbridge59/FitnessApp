@@ -3,7 +3,7 @@ import { useState } from 'react';
 const fmtDate = (t: number, withTime: boolean) => new Date(t).toLocaleString('en-GB', withTime ? { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' } : { day: 'numeric', month: 'short' });
 
 /** Single-series line chart with a crosshair tooltip. */
-export function LineChart({ points, unit, height = 260, format = (v: number) => (Math.abs(v) >= 100 ? Math.round(v).toLocaleString() : String(Math.round(v * 10) / 10)) }: { points: [number, number][]; unit: string; height?: number; format?: (v: number) => string }) {
+export function LineChart({ points, unit, height = 260, colour = '#4c8dff', format = (v: number) => (Math.abs(v) >= 100 ? Math.round(v).toLocaleString() : String(Math.round(v * 10) / 10)) }: { points: [number, number][]; unit: string; height?: number; colour?: string; format?: (v: number) => string }) {
   const [hover, setHover] = useState<number | null>(null);
   const W = 800, H = height, padL = 52, padR = 14, padT = 14, padB = 28;
   if (points.length < 2) return <p className="muted">Not enough readings in this period yet.</p>;
@@ -28,9 +28,9 @@ export function LineChart({ points, unit, height = 260, format = (v: number) => 
       <svg viewBox={`0 0 ${W} ${H}`} width="100%" onMouseMove={onMove} onMouseLeave={() => setHover(null)} role="img" aria-label={`Line chart of ${points.length} readings`}>
         {ticks.map((v) => <g key={v}><line x1={padL} x2={W - padR} y1={y(v)} y2={y(v)} stroke="#262a35" /><text x={padL - 8} y={y(v) + 4} textAnchor="end" fontSize={12} fill="#8b93a3">{format(v)}</text></g>)}
         {xt.map((t, i) => <text key={t} x={x(t)} y={H - 8} textAnchor={i === 0 ? 'start' : i === xt.length - 1 ? 'end' : 'middle'} fontSize={12} fill="#8b93a3">{fmtDate(t, spanDays < 2)}</text>)}
-        <path d={d} fill="none" stroke="#4c8dff" strokeWidth={2} strokeLinejoin="round" />
-        {points.length <= 60 && points.map((p, i) => <circle key={i} cx={x(p[0])} cy={y(p[1])} r={3} fill="#4c8dff" />)}
-        {h && <g><line x1={x(h[0])} x2={x(h[0])} y1={padT} y2={H - padB} stroke="#8b93a3" strokeDasharray="3 3" /><circle cx={x(h[0])} cy={y(h[1])} r={5} fill="#4c8dff" stroke="#181b22" strokeWidth={2} /></g>}
+        <path d={d} fill="none" stroke={colour} strokeWidth={2} strokeLinejoin="round" />
+        {points.length <= 60 && points.map((p, i) => <circle key={i} cx={x(p[0])} cy={y(p[1])} r={3} fill={colour} />)}
+        {h && <g><line x1={x(h[0])} x2={x(h[0])} y1={padT} y2={H - padB} stroke="#8b93a3" strokeDasharray="3 3" /><circle cx={x(h[0])} cy={y(h[1])} r={5} fill={colour} stroke="#181b22" strokeWidth={2} /></g>}
       </svg>
       {h && <div className="chart-tip" style={{ left: `${(x(h[0]) / W) * 100}%` }}><b>{format(h[1])} {unit}</b><br />{fmtDate(h[0], true)}</div>}
     </div>
