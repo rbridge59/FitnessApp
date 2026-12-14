@@ -14,6 +14,7 @@ import { RaceLive, RacePicker, RaceResults, type RaceChoice } from './ui/RacePan
 import { say } from './trainer/coach';
 import { localWeightKg, runKcalPerMin, stepsPerMin } from './sim/calories';
 import { getAppKey } from './strava';
+import { healthStates } from './health/api';
 
 type RunState = 'idle' | 'countdown' | 'running' | 'paused' | 'finished';
 const FREE: Workout = { id: 'free', name: 'Free run (manual)', kind: 'run', description: 'You set speed and incline with the buttons or keys.', steps: [{ label: 'Free', minutes: 600, speedKmh: 0, inclinePct: 0 }] };
@@ -66,8 +67,30 @@ export function RunPage() {
       if (w?.weightKg) weightKg.current = w.weightKg;
     }).catch(() => {});
   }, []);
+
+  // Steps from the Garmin watch, through Home Assistant (refreshes every few minutes).
+  // Garmin count since the start, plus our estimate for the time since Garmin last updated.
+  const garmin = useRef({ base: -1, delta: 0, estAt: 0, seen: false });
+  const readGarmin = useCallback(async (start: boolean) => {
+    try {
+      const { sensors } = await healthStates();
+      const s = sensors.find((x) => x.id === 'sensor.garmin_connect_steps');
+      const n = s ? Number(s.state) : NaN;
+      if (!Number.isFinite(n)) return;
+      const g = garmin.current;
+      if (start || g.base < 0) { garmin.current = { base: n, delta: 0, estAt: run.current.steps, seen: false }; return; }
+      if (n < g.base) { g.base = n - g.delta; } // midnight reset
+      const d = n - g.base;
+      if (d !== g.delta) { g.delta = d; g.estAt = run.current.steps; g.seen = true; }
+    } catch { /* Home Assistant not set up: keep the estimate */ }
+  }, []);
+  useEffect(() => {
+    if (state !== 'running') return;
+    const id = setInterval(() => void readGarmin(false), 60_000);
+    return () => clearInterval(id);
+  }, [state, readGarmin]);
   const run = useRef({ elapsed: 0, distance: 0, lastTmDist: -1, samples: [] as Sample[], lastSample: 0, step: -1, adjSpeed: 0, adjIncline: 0, sentSpeed: -1, sentIncline: NaN, climb: 0, kcalEst: 0, tmKcal0: -1, tmKcal: 0, steps: 0 });
-  const [view, setView] = useState({ speed: 0, incline: 0, distance: 0, elapsed: 0, hr: 0, targetSpeed: 0, targetIncline: 0, step: -1, remaining: 0, kcal: 0, kcalSource: 'est' as 'est' | 'tm', steps: 0 });
+  const [view, setView] = useState({ speed: 0, incline: 0, distance: 0, elapsed: 0, hr: 0, targetSpeed: 0, targetIncline: 0, step: -1, remaining: 0, kcal: 0, kcalSource: 'est' as 'est' | 'tm', steps: 0, stepsSource: 'est' as 'est' | 'garmin' });
 
   useEffect(() => { localStorage.setItem('runIntensity', String(intensity)); localStorage.setItem('runMaxSpeed', String(maxSpeed)); }, [intensity, maxSpeed]);
 
@@ -169,7 +192,7 @@ export function RunPage() {
         if (!stepAt(workout, r.elapsed)) { stopBelt(); setState('finished'); saveWorkout(summarise('run', workout.name, r.samples, r.climb, kcalOf(r))); }
       }
       reportLive({ kind: 'run', state: state === 'running' || state === 'countdown' ? 'riding' : state, name: route ? `${workout.name} · ${route.name}` : workout.name, elapsedS: r.elapsed, distanceM: r.distance, speedKmh: L.speed ?? 0, hr: L.hr === undefined ? undefined : Math.round(L.hr), inclinePct: L.incline ?? 0 });
-      setView({ speed: L.speed ?? 0, incline: L.incline ?? 0, distance: r.distance, elapsed: r.elapsed, hr: Math.round(L.hr ?? 0), targetSpeed: tSpeed, targetIncline: tIncline, step: at?.index ?? -1, remaining: at?.remaining ?? 0, kcal: kcalOf(r), kcalSource: r.tmKcal > 0 ? 'tm' : 'est', steps: Math.round(r.steps) });
+      setView({ speed: L.speed ?? 0, incline: L.incline ?? 0, distance: r.distance, elapsed: r.elapsed, hr: Math.round(L.hr ?? 0), targetSpeed: tSpeed, targetIncline: tIncline, step: at?.index ?? -1, remaining: at?.remaining ?? 0, kcal: kcalOf(r), kcalSource: r.tmKcal > 0 ? 'tm' : 'est', steps: Math.round(garmin.current.seen ? garmin.current.delta + (r.steps - garmin.current.estAt) : r.steps), stepsSource: garmin.current.seen ? 'garmin' : 'est' });
     }, 1000);
     return () => clearInterval(id);
   }, [state, workout, intensity, maxSpeed, tm, stopBelt, route, followHills, racePace]);
@@ -177,6 +200,7 @@ export function RunPage() {
   const begin = () => {
     if (state === 'idle' || state === 'finished') {
       run.current = { elapsed: 0, distance: 0, lastTmDist: live.current.dist ?? -1, samples: [], lastSample: 0, step: -1, adjSpeed: workout === FREE ? 3 : 0, adjIncline: 0, sentSpeed: -1, sentIncline: NaN, climb: 0, kcalEst: 0, tmKcal0: -1, tmKcal: 0, steps: 0 };
+      void readGarmin(true);
       setUpload({ state: 'idle' });
       setRaceDone(null); lastEvent.current = '';
       raceRef.current = raceChoice.on ? makeRace('run', raceChoice.distanceM, raceChoice.size, raceChoice.difficulty) : null;
@@ -252,7 +276,7 @@ export function RunPage() {
         <div className="metric"><span className="label">Time</span><span className="value">{fmt(view.elapsed)}</span>{total > 0 && <small>of {fmt(total)}</small>}</div>
         <div className="metric"><span className="label">Heart rate</span><span className="value">{view.hr || '–'} <small>bpm</small></span></div>
         <div className="metric"><span className="label">Calories</span><span className="value">{Math.round(view.kcal)} <small>kcal</small></span><small>{view.kcalSource === 'tm' ? 'from treadmill' : 'estimated'}</small></div>
-        <div className="metric"><span className="label">Steps</span><span className="value">{view.steps.toLocaleString()}</span><small>{Math.round(stepsPerMin(view.speed))} /min</small></div>
+        <div className="metric"><span className="label">Steps</span><span className="value">{view.steps.toLocaleString()}</span><small>{view.stepsSource === 'garmin' ? 'from your Garmin' : `estimated · ${Math.round(stepsPerMin(view.speed))} /min`}</small></div>
       </div>
 
       {route && (
