@@ -335,7 +335,8 @@ const server = http.createServer(async (req, res) => {
     send(res, 404, { error: 'Not found' });
   } catch (e) {
     console.error(e);
-    send(res, 502, { error: e.message });
+    // 500, not 502: Cloudflare replaces 502 responses with its own page and the message is lost.
+    send(res, 500, { error: e.message });
   }
 });
 

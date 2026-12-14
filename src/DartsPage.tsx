@@ -185,7 +185,11 @@ function CalibrateTab({ handler, engine, slots, feeds, saved, onSolved }: {
     const msgs: string[] = [];
     slots.forEach((slot, k) => {
       const pts = CAL_MARKS.flatMap((m, i) => { const u = tips[i]?.[k]; if (u === null || u === undefined) return []; const p = positionOf(m.segment, m.ring); return [{ ...p, u }]; });
-      try { const r = calibrateCamera(pts, feeds[slot]!.width); out[slot] = { params: r.params, rms: r.rmsPx }; msgs.push(`Camera ${slot + 1}: ${pts.length} darts, fit ${r.rmsPx.toFixed(1)} px`); }
+      try {
+        const r = calibrateCamera(pts, feeds[slot]!.width); out[slot] = { params: r.params, rms: r.rmsPx };
+        const labels = CAL_MARKS.filter((_, i) => tips[i]?.[k] !== null && tips[i]?.[k] !== undefined);
+        msgs.push(`Camera ${slot + 1}: ${pts.length} darts, fit ${r.rmsPx.toFixed(1)} px${r.dropped.length ? `, ignored ${r.dropped.map((d) => labels[d]?.label).join(', ')} (didn't fit; redo it)` : ''}`);
+      }
       catch (err) { msgs.push(`Camera ${slot + 1}: ${(err as Error).message}`); }
     });
     // Check: where would each calibration dart have been scored?
@@ -225,6 +229,10 @@ function CalibrateTab({ handler, engine, slots, feeds, saved, onSolved }: {
           <>
             <h2>Calibration done</h2>
             <pre className="cal-result">{result}</pre>
+            <button className="secondary" onClick={() => {
+              const report = { result, widths: slots.map((sl) => feeds[sl]?.width), marks: CAL_MARKS.map((m, i) => ({ target: m.label, u: tips[i] })), cams: slots.map((sl) => saved[sl]?.setup) };
+              void navigator.clipboard.writeText(JSON.stringify(report));
+            }}>Copy calibration report</button>
             <table className="steps"><tbody>
               {CAL_MARKS.map((m, i) => (
                 <tr key={m.label}>

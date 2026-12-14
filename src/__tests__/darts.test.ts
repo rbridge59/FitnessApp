@@ -38,6 +38,18 @@ describe('camera calibration and triangulation', () => {
       expect(Math.hypot(p.x - x, p.y - y)).toBeLessThan(2);
     }
   });
+  it('copes with a wide-angle lens and one badly seen calibration dart', () => {
+    const lens = truth.map((c) => ({ ...c, k: -0.12 }));
+    const fitted = lens.map((c, ci) => calibrateCamera(marks.map(([s, r], i) => { const p = positionOf(s, r); return { ...p, u: project(c, p.x, p.y) + (ci === 0 && i === 4 ? 40 : 0) }; }), 640));
+    expect(fitted[0].dropped).toEqual([4]);
+    let wrong = 0;
+    for (let k = 0; k < 60; k++) {
+      const a = Math.random() * 6.28, rr = Math.sqrt(Math.random()) * 170, x = Math.cos(a) * rr, y = Math.sin(a) * rr;
+      const p = intersect(lens.map((c, i) => ray(fitted[i].params, project(c, x, y))))!;
+      if (Math.hypot(p.x - x, p.y - y) > 3) wrong++;
+    }
+    expect(wrong).toBeLessThan(3);
+  });
 });
 
 describe('tip detection', () => {
