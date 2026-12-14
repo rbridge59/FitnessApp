@@ -5,6 +5,7 @@ import { readFile, writeFile, mkdir, rm, readdir } from 'node:fs/promises';
 import { authorizeUrl, exchangeCode, freshTokens, uploadFit } from './strava.mjs';
 import { loadRoute } from './routing.mjs';
 import { makeHass } from './hass.mjs';
+import { makeGarmin } from './garmin.mjs';
 import { pickSensors, pickScoreSensors, dailyScores, readiness, goalProgress, adaptGoal, weekSummary, dueAlerts, calorieTarget, toCsv, GOAL_TYPES, ALERTS, weekStart } from './wellbeing.mjs';
 import { aiConfigured, weeklyReview, mealFromPhoto, labelFromPhoto } from './ai.mjs';
 
@@ -12,10 +13,11 @@ const ROUTES = JSON.parse(await readFile(new URL('./routes.json', import.meta.ur
 
 const {
   PORT = '3000', DATA_DIR = '/data', PUBLIC_URL = 'http://localhost:5173',
-  STRAVA_CLIENT_ID = '', STRAVA_CLIENT_SECRET = '', APP_KEY = '', HASS_URL = '', HASS_TOKEN = '',
+  STRAVA_CLIENT_ID = '', STRAVA_CLIENT_SECRET = '', APP_KEY = '', HASS_URL = '', HASS_TOKEN = '', GARMIN_EMAIL = '', GARMIN_PASSWORD = '',
 } = process.env;
 const hass = makeHass({ url: HASS_URL, token: HASS_TOKEN });
 const strava = { clientId: STRAVA_CLIENT_ID, clientSecret: STRAVA_CLIENT_SECRET };
+const garmin = makeGarmin({ email: GARMIN_EMAIL, password: GARMIN_PASSWORD, dataDir: DATA_DIR });
 const TOKENS = `${DATA_DIR}/strava.json`;
 const pendingStates = new Map(); // OAuth state -> expiry time
 const WORKOUTS = `${DATA_DIR}/workouts.json`;
@@ -348,6 +350,16 @@ const server = http.createServer(async (req, res) => {
         fit, name: url.searchParams.get('name') ?? undefined, externalId: `fitnessapp-${Date.now()}`,
       });
       return send(res, 200, result);
+    }
+
+    if (url.pathname.startsWith('/api/garmin/')) {
+      if (!keyOk(key)) return send(res, 401, { error: 'Wrong or missing app key' });
+      if (url.pathname === '/api/garmin/status') return send(res, 200, await garmin.status());
+      if (url.pathname === '/api/garmin/upload' && req.method === 'POST') {
+        await mkdir(DATA_DIR, { recursive: true });
+        return send(res, 200, await garmin.upload(await readBody(req), url.searchParams.get('name') ?? ''));
+      }
+      if (url.pathname === '/api/garmin/signout' && req.method === 'POST') { await garmin.signOut(); return send(res, 200, { ok: true }); }
     }
 
     if (url.pathname === '/api/strava/disconnect' && req.method === 'POST') {

@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { deleteWorkout, fetchStream, fetchWorkouts, unpackStream, type WorkoutSummary } from './activity';
 import { encodeActivity, type Sample } from './fit/exportFit';
-import { stravaUpload } from './strava';
+import { garminUpload, stravaUpload } from './strava';
 
 type Filter = 'all' | 'bike' | 'run';
 const fmtDur = (s: number) => { const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60; return h ? `${h}:${String(m).padStart(2, '0')}:${String(x).padStart(2, '0')}` : `${m}:${String(x).padStart(2, '0')}`; };
@@ -68,6 +68,11 @@ function Detail({ w, onBack, onDeleted }: { w: WorkoutSummary; onBack: () => voi
     try { const r = await stravaUpload(fit(), `${w.name}${w.kind === 'run' ? ' (treadmill)' : ''}`); setMsg(r.url ? 'Uploaded to Strava.' : 'Uploaded; Strava is still processing it.'); setLink(r.url); }
     catch (e) { setMsg((e as Error).message); }
   };
+  const toGarmin = async () => {
+    setMsg('Uploading to Garmin Connect…'); setLink(null);
+    try { const r = await garminUpload(fit(), `${w.name}${w.kind === 'run' ? ' (treadmill)' : ''}`); setMsg(r.duplicate ? r.status : 'Uploaded to Garmin Connect. It will reach Strava from there.'); setLink(r.url); }
+    catch (e) { setMsg((e as Error).message); }
+  };
   const remove = async () => { if (!confirm('Delete this session from your history?')) return; try { await deleteWorkout(w.start); onDeleted(); } catch (e) { setMsg((e as Error).message); } };
   const stats: [string, string][] = [
     ['Time', fmtDur(w.durationS)], ['Distance', `${(w.distanceM / 1000).toFixed(2)} km`], ['Avg speed', `${w.avgSpeedKmh} km/h`],
@@ -92,11 +97,12 @@ function Detail({ w, onBack, onDeleted }: { w: WorkoutSummary; onBack: () => voi
           {has('cadence') && <Chart samples={samples} label="Cadence" unit="rpm" get={(s) => s.cadence} colour="#8b5cf6" />}
           <div className="adjust">
             <button onClick={download}>Download .FIT</button>
-            <button onClick={upload}>Upload to Strava</button>
+            <button onClick={toGarmin}>Upload to Garmin</button>
+            <button className="secondary" onClick={upload}>Upload to Strava</button>
           </div>
         </>
       )}
-      {msg && <p className={link ? '' : 'muted'}>{msg} {link && <a href={link} target="_blank" rel="noreferrer">Open in Strava</a>}</p>}
+      {msg && <p className={link ? '' : 'muted'}>{msg} {link && <a href={link} target="_blank" rel="noreferrer">Open activity</a>}</p>}
       <p><button className="secondary" onClick={remove}>Delete this session</button></p>
     </div>
   );

@@ -18,6 +18,8 @@ services:
       - HASS_URL=${HASS_URL:-}
       - HASS_TOKEN=${HASS_TOKEN:-}
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      - GARMIN_EMAIL=${GARMIN_EMAIL:-}
+      - GARMIN_PASSWORD=${GARMIN_PASSWORD:-}
       - TZ=Europe/London
     volumes:
       - ./data:/data

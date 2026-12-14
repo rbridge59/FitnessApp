@@ -28,3 +28,14 @@ Save with Ctrl+O, Enter, then Ctrl+X. Then run `/opt/fitness-app/deploy/update.s
 1. Open https://fitness.russellbridge.co.uk, find the **Strava** panel, type your APP_KEY and click **Save key** (remembered in that browser).
 2. Click **Connect with Strava** and approve, leaving "Upload your activities" ticked.
 3. After a ride, click **Pause** (or finish the route), then **Upload to Strava**.
+
+## Garmin Connect instead of Strava
+Strava's API needs a paid subscription for new apps, so the app can send sessions to Garmin Connect instead;
+if Garmin is linked to Strava, they reach Strava from there. Add to `/opt/fitness-app/.env`:
+
+    GARMIN_EMAIL=you@example.com
+    GARMIN_PASSWORD=...
+
+then run the update. The first upload signs in and stores a token in `data/garmin_tokens.json`; you can then
+blank GARMIN_PASSWORD. This uses Garmin's unofficial sign-in (as Home Assistant's garmin_connect does);
+accounts with two-step verification can't use it.

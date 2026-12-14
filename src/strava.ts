@@ -22,3 +22,11 @@ export function stravaUpload(fit: Uint8Array, name: string) {
     method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: fit as BodyInit,
   });
 }
+
+// Garmin Connect upload (server signs in with GARMIN_EMAIL / GARMIN_PASSWORD from .env).
+export const garminStatus = () => call<{ configured: boolean; signedIn: boolean }>('/api/garmin/status');
+export function garminUpload(fit: Uint8Array, name: string) {
+  return call<{ url: string | null; status: string; duplicate: boolean }>(`/api/garmin/upload?name=${encodeURIComponent(name)}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: fit as BodyInit,
+  });
+}

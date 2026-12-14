@@ -7,7 +7,7 @@ import { STAMINA_PLAN, STAMINA_RUN } from './sim/stamina';
 import { markDone, planDone as fetchPlan, planDoneLocal, resetPlan } from './plans';
 import { WORKOUTS, stepAt, targetSpeed, totalSeconds, type Workout } from './sim/workouts';
 import type { Sample } from './fit/exportFit';
-import { stravaUpload } from './strava';
+import { garminUpload, stravaUpload } from './strava';
 import { reportLive, saveWorkout, summarise } from './activity';
 import { WORLD_ROUTES, loadWorldRoute } from './sim/worldRoutes';
 import { gradeAt, type Route } from './sim/route';
@@ -244,6 +244,13 @@ export function RunPage() {
       const a = document.createElement('a'); a.href = url; a.download = `run-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.fit`; a.click(); URL.revokeObjectURL(url);
     } catch (e) { setError((e as Error).message); }
   };
+  const uploadToGarmin = async () => {
+    setUpload({ state: 'busy', text: 'Uploading to Garmin Connect…' });
+    try {
+      const r = await garminUpload(await buildFit(), `${workout.name} (treadmill)`);
+      setUpload({ state: 'done', text: r.duplicate ? r.status : 'Uploaded to Garmin Connect. It will reach Strava from there.', url: r.url });
+    } catch (e) { setUpload({ state: 'error', text: (e as Error).message }); }
+  };
   const uploadToStrava = async () => {
     setUpload({ state: 'busy', text: 'Uploading to Strava…' });
     try {
@@ -372,7 +379,8 @@ export function RunPage() {
       {state === 'finished' && view.elapsed > 0 && (
         <div className="panel">
           <button onClick={saveFit}>Save .FIT</button>{' '}
-          <button onClick={uploadToStrava} disabled={upload.state === 'busy'}>Upload to Strava</button>{' '}
+          <button onClick={uploadToGarmin} disabled={upload.state === 'busy'}>Upload to Garmin</button>{' '}
+          <button className="secondary" onClick={uploadToStrava} disabled={upload.state === 'busy'}>Upload to Strava</button>{' '}
           {upload.text && <span className={upload.state === 'error' ? 'warn-text' : 'muted'}>{upload.text} {upload.url && <a href={upload.url} target="_blank" rel="noreferrer">Open</a>}</span>}
         </div>
       )}

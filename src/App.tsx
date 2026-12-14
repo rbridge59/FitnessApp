@@ -13,7 +13,7 @@ import { WORLD_ROUTES, loadWorldRoute } from './sim/worldRoutes';
 import { StravaPanel } from './ui/StravaPanel';
 import { ControllersPanel } from './ui/ControllersPanel';
 import { GEAR_COUNT, NEUTRAL_GEAR, gearFactor, resistanceForGear } from './sim/gears';
-import { stravaUpload, type StravaStatus } from './strava';
+import { stravaUpload, type StravaStatus, garminUpload } from './strava';
 import { reportLive, saveWorkout, summarise } from './activity';
 import { BIKE_WORKOUTS, ftpFromRamp, targetAt, type TargetNow } from './sim/bikeWorkouts';
 import { ghostDistance, ghostGap, loadGhost, offerGhost, type Ghost } from './sim/ghosts';
@@ -248,6 +248,14 @@ export default function App() {
     } catch (e) { setUpload({ state: 'error', text: (e as Error).message }); }
   };
 
+  const uploadToGarmin = async () => {
+    setUpload({ state: 'busy', text: 'Uploading to Garmin Connect…' });
+    try {
+      const r = await garminUpload(await buildFit(), `${route.name} (virtual ride)`);
+      setUpload({ state: 'done', text: r.duplicate ? r.status : 'Uploaded to Garmin Connect. It will reach Strava from there.', url: r.url });
+    } catch (e) { setUpload({ state: 'error', text: (e as Error).message }); }
+  };
+
   const saveFit = async () => {
     try {
       const bytes = await buildFit();
@@ -355,6 +363,7 @@ export default function App() {
         {(state === 'paused' || state === 'finished') && strava?.connected && (
           <button className="strava-btn" onClick={uploadToStrava} disabled={upload.state === 'busy' || upload.state === 'done'}>Upload to Strava</button>
         )}
+        {(state === 'paused' || state === 'finished') && <button onClick={uploadToGarmin} disabled={upload.state === 'busy' || upload.state === 'done'}>Upload to Garmin</button>}
         {state !== 'idle' && <button className="secondary" onClick={() => { reset(); setUpload({ state: 'idle' }); }}>Discard</button>}
         {upload.text && <span className={upload.state === 'error' ? 'err' : 'done'}>{upload.text} {upload.url && <a href={upload.url} target="_blank" rel="noreferrer">View activity</a>}</span>}
         {state === 'finished' && <span className="done">Route complete. Save your ride.</span>}
