@@ -2,6 +2,7 @@ import { useVoiceCommands } from './voice/commands';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { FtmsTreadmill, SimulatedTreadmill, type Treadmill } from './ble/treadmill';
 import { HeartRateMonitor } from './ble/heartRate';
+import { PLAN_5K, markPlan5k, plan5kDone, resetPlan5k } from './sim/plan5k';
 import { WORKOUTS, stepAt, targetSpeed, totalSeconds, type Workout } from './sim/workouts';
 import type { Sample } from './fit/exportFit';
 import { stravaUpload } from './strava';
@@ -55,7 +56,9 @@ export function RunPage() {
     return () => { live = false; };
   }, [routeId]);
   useEffect(() => { localStorage.setItem('runFollowHills', followHills ? '1' : '0'); }, [followHills]);
-  const workout = workoutId === 'free' ? FREE : WORKOUTS.find((w) => w.id === workoutId)!;
+  const workout = workoutId === 'free' ? FREE : WORKOUTS.find((w) => w.id === workoutId) ?? PLAN_5K.find((w) => w.id === workoutId) ?? WORKOUTS[0];
+  const [planDone, setPlanDone] = useState(plan5kDone);
+  const planNext = PLAN_5K.find((w) => !planDone.includes(w.id));
 
   const live = useRef<{ speed?: number; incline?: number; dist?: number; hr?: number; kcal?: number }>({});
   const weightKg = useRef(localWeightKg());
@@ -189,7 +192,7 @@ export function RunPage() {
           }
           setRaceView({ ...race, bots: race.bots.map((b) => ({ ...b })) });
         }
-        if (!stepAt(workout, r.elapsed)) { stopBelt(); setState('finished'); saveWorkout(summarise('run', workout.name, r.samples, r.climb, kcalOf(r))); }
+        if (!stepAt(workout, r.elapsed)) { stopBelt(); setState('finished'); if (workout.id.startsWith('p5k-')) { markPlan5k(workout.id); setPlanDone(plan5kDone()); say('Session complete. Well done!'); } saveWorkout(summarise('run', workout.name, r.samples, r.climb, kcalOf(r))); }
       }
       reportLive({ kind: 'run', state: state === 'running' || state === 'countdown' ? 'riding' : state, name: route ? `${workout.name} · ${route.name}` : workout.name, elapsedS: r.elapsed, distanceM: r.distance, speedKmh: L.speed ?? 0, hr: L.hr === undefined ? undefined : Math.round(L.hr), inclinePct: L.incline ?? 0 });
       setView({ speed: L.speed ?? 0, incline: L.incline ?? 0, distance: r.distance, elapsed: r.elapsed, hr: Math.round(L.hr ?? 0), targetSpeed: tSpeed, targetIncline: tIncline, step: at?.index ?? -1, remaining: at?.remaining ?? 0, kcal: kcalOf(r), kcalSource: r.tmKcal > 0 ? 'tm' : 'est', steps: Math.round(garmin.current.seen ? garmin.current.delta + (r.steps - garmin.current.estAt) : r.steps), stepsSource: garmin.current.seen ? 'garmin' : 'est' });
@@ -210,7 +213,9 @@ export function RunPage() {
     setCountdown(3); setState('countdown');
   };
   const pause = () => { stopBelt(); setState('paused'); };
-  const finish = () => { stopBelt(); tm?.setIncline(0); setState('finished'); saveWorkout(summarise('run', workout.name, run.current.samples, run.current.climb, kcalOf(run.current))); };
+  const finish = () => { stopBelt(); tm?.setIncline(0); setState('finished');
+    if (workout.id.startsWith('p5k-') && (run.current.elapsed >= totalSeconds(workout) * 0.9 || (workout.id === 'p5k-9-3' && run.current.distance >= 5000))) { markPlan5k(workout.id); setPlanDone(plan5kDone()); }
+    saveWorkout(summarise('run', workout.name, run.current.samples, run.current.climb, kcalOf(run.current))); };
   const voice = useVoiceCommands(state === 'running' || state === 'paused' || state === 'countdown', {
     stop: ['stop', 'emergency'], pause: ['pause', 'hold on'], resume: ['resume', 'go', 'start', 'continue'],
     faster: ['faster', 'speed up'], slower: ['slower', 'slow down'], steeper: ['steeper', 'incline up', 'higher'], flatter: ['flatter', 'incline down', 'lower'], finish: ['finish', 'end workout'],
@@ -313,10 +318,21 @@ export function RunPage() {
             <select value={workoutId} onChange={(e) => setWorkoutId(e.target.value)} disabled={state !== 'idle' && state !== 'finished'}>
               <optgroup label="Walking">{WORKOUTS.filter((w) => w.kind === 'walk').map((w) => <option key={w.id} value={w.id}>{w.name} ({Math.round(totalSeconds(w) / 60)} min)</option>)}</optgroup>
               <optgroup label="Running">{WORKOUTS.filter((w) => w.kind === 'run').map((w) => <option key={w.id} value={w.id}>{w.name} ({Math.round(totalSeconds(w) / 60)} min)</option>)}</optgroup>
+              <optgroup label="Walk to 5K plan">{PLAN_5K.map((w) => <option key={w.id} value={w.id}>{planDone.includes(w.id) ? '✓ ' : ''}Week {w.week}, run {w.day} ({Math.round(totalSeconds(w) / 60)} min)</option>)}</optgroup>
               <option value="free">Free run (manual)</option>
             </select>
           </label>
           <p className="muted">{workout.description}</p>
+          <div className="plan5k">
+            <div><strong>Walk to 5K</strong> · {planDone.length} of {PLAN_5K.length} runs done</div>
+            <div className="progress"><div style={{ width: `${(planDone.length / PLAN_5K.length) * 100}%` }} /></div>
+            {planNext ? (
+              <div>Next: <strong>Week {planNext.week}, run {planNext.day}</strong>. {planNext.description.split('. ')[0].replace(/\.$/, '')}.{' '}
+                {workoutId !== planNext.id && <button className="secondary" onClick={() => setWorkoutId(planNext.id)}>Choose it</button>}</div>
+            ) : <div>Plan complete. You're a 5K runner! 🎉</div>}
+            {workout.id.startsWith('p5k-') && <small className="muted">Jog speed is 8 km/h and walks are 5.5 km/h. Use Intensity below to make the whole session faster or slower.</small>}
+            {planDone.length > 0 && <button className="link" onClick={() => { if (confirm('Start the 5K plan again from week 1?')) { resetPlan5k(); setPlanDone([]); } }}>Restart plan</button>}
+          </div>
           <div className="adjust">
             <label>Run through{' '}
               <select value={routeId} onChange={(e) => setRouteId(e.target.value)}>
