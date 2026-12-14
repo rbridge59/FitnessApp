@@ -12,6 +12,7 @@ import { SettingsPage, KeyGate } from './SettingsPage.tsx';
 import { FoodView } from './health/Food.tsx';
 import { StaminaPage } from './StaminaPage.tsx';
 import { HistoryPage } from './HistoryPage.tsx';
+import { LoginGate, AccountChip } from './ui/Accounts.tsx';
 
 const PAGES: Page[] = ['home', 'ride', 'run', 'stamina', 'history', 'duel', 'darts', 'health', 'trainer', 'food', 'scan', 'settings'];
 const fromHash = (): Page => { const p = location.hash.replace('#/', '') as Page; return PAGES.includes(p) ? p : 'home'; };
@@ -35,6 +36,7 @@ function Root() {
         <button className={page === 'food' ? 'on' : ''} onClick={() => go('food')}>Food</button>
         <button className={page === 'scan' ? 'on' : ''} onClick={() => go('scan')}>Scan</button>
         <button className={page === 'settings' ? 'on' : ''} onClick={() => go('settings')} title="Settings">⚙️</button>
+        <AccountChip />
       </nav>
       {page === 'home' && <Home go={go} />}
       {page === 'ride' && <App />}
@@ -54,4 +56,4 @@ function Root() {
 
 if ('serviceWorker' in navigator && import.meta.env.PROD) window.addEventListener('load', () => { navigator.serviceWorker.register('/sw.js').catch(() => {}); });
 
-createRoot(document.getElementById('root')!).render(<StrictMode><Root /></StrictMode>);
+createRoot(document.getElementById('root')!).render(<StrictMode><LoginGate><Root /></LoginGate></StrictMode>);

@@ -1,7 +1,9 @@
 // Settings: profile, phone alerts through Home Assistant, voice commands, data export, app key.
 import { useEffect, useState } from 'react';
 import { api, download, outboxSize, flushOutbox, type Profile } from './api';
-import { getAppKey, setAppKey } from './strava';
+import { getAppKey, setAppKey, garminStatus, garminAccount } from './strava';
+import { AccountsSettings } from './ui/Accounts';
+import { currentUser } from './auth';
 
 interface ProfileResp { profile: Profile; aiConfigured: boolean; hassConfigured: boolean; alertTypes: Record<string, string> }
 
@@ -21,7 +23,7 @@ export function KeyGate({ children }: { children: React.ReactNode }) {
 const ago = (iso: string) => { const m = Math.round((Date.now() - Date.parse(iso)) / 60000); return m < 2 ? 'just now' : m < 120 ? `${m} min ago` : m < 2880 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`; };
 
 export function SettingsPage() {
-  return <><header><h1>Settings</h1></header><KeyGate><SettingsBody /></KeyGate></>;
+  return <><header><h1>Settings</h1></header><KeyGate><AccountsSettings /><SettingsBody /></KeyGate></>;
 }
 
 function SettingsBody() {
@@ -107,15 +109,39 @@ function SettingsBody() {
         <p className="muted small">Ride and run files (.FIT) can be saved at the end of each session.</p>
       </section>
 
-      <Connections onMsg={setMsg} />
+      <GarminAccount onMsg={setMsg} />
+      {(!currentUser() || currentUser()!.role === 'admin') && <Connections onMsg={setMsg} />}
 
       <section className="panel">
         <h3>This device</h3>
         <p>{pending ? `${pending} item(s) waiting to sync. ` : 'Everything is synced. '}{pending > 0 && <button className="secondary" onClick={() => flushOutbox().then(() => setMsg('Synced.'))}>Sync now</button>}</p>
-        <button className="secondary" onClick={() => { setAppKey(''); location.reload(); }}>Forget app key on this device</button>
+        {!currentUser() && <button className="secondary" onClick={() => { setAppKey(''); location.reload(); }}>Forget app key on this device</button>}
       </section>
       {msg && <p className="toast" onClick={() => setMsg('')}>{msg}</p>}
     </div>
+  );
+}
+
+/** Each person's own Garmin Connect sign-in, used for "Upload to Garmin". */
+function GarminAccount({ onMsg }: { onMsg: (m: string) => void }) {
+  const [st, setSt] = useState<{ configured: boolean; own: string | null } | null>(null);
+  const reload = () => garminStatus().then(setSt, () => {});
+  useEffect(() => { reload(); }, []);
+  if (!st) return null;
+  return (
+    <section className="panel">
+      <h3>Your Garmin account</h3>
+      <p className="muted">{st.own ? `Using ${st.own}.` : st.configured ? 'Using the Garmin account from Connections.' : 'Not set. Add your Garmin Connect sign-in so "Upload to Garmin" sends workouts to your own account (and on to Strava if Garmin syncs there).'} Accounts with two-step verification aren’t supported yet.</p>
+      <form className="row wrap" onSubmit={async (e) => {
+        e.preventDefault(); const f = new FormData(e.currentTarget);
+        try { await garminAccount(String(f.get('email')), String(f.get('password'))); onMsg('Garmin account saved.'); e.currentTarget.reset(); reload(); } catch (x) { onMsg((x as Error).message); }
+      }}>
+        <input name="email" type="email" placeholder="Garmin email" autoComplete="off" required />
+        <input name="password" type="password" placeholder="Garmin password" autoComplete="new-password" required />
+        <button>Save</button>
+        {st.own && <button type="button" className="secondary" onClick={async () => { await garminAccount('', ''); onMsg('Garmin account removed.'); reload(); }}>Remove</button>}
+      </form>
+    </section>
   );
 }
 

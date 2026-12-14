@@ -1,11 +1,12 @@
 // Small API service for things the browser can't do safely on its own (keeping the Strava secret).
 import http from 'node:http';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { readFile, writeFile, mkdir, rm, readdir } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, rm, readdir, rename, cp } from 'node:fs/promises';
 import { authorizeUrl, exchangeCode, freshTokens, uploadFit } from './strava.mjs';
 import { loadRoute } from './routing.mjs';
 import { makeHass } from './hass.mjs';
 import { makeGarmin } from './garmin.mjs';
+import { als, makeAuth, tooMany, checkPassword } from './auth.mjs';
 import { pickSensors, pickScoreSensors, dailyScores, readiness, goalProgress, adaptGoal, weekSummary, dueAlerts, calorieTarget, toCsv, GOAL_TYPES, ALERTS, weekStart } from './wellbeing.mjs';
 import { aiConfigured, weeklyReview, mealFromPhoto, labelFromPhoto } from './ai.mjs';
 
@@ -33,21 +34,37 @@ const {
 } = process.env;
 const hass = makeHass({ url: HASS_URL, token: HASS_TOKEN });
 const strava = { clientId: STRAVA_CLIENT_ID, clientSecret: STRAVA_CLIENT_SECRET };
-const garmin = makeGarmin({ email: GARMIN_EMAIL, password: GARMIN_PASSWORD, dataDir: DATA_DIR });
-const TOKENS = `${DATA_DIR}/strava.json`;
-const pendingStates = new Map(); // OAuth state -> expiry time
-const WORKOUTS = `${DATA_DIR}/workouts.json`;
-let live = null; // latest live snapshot from a ride or run
-const BODY = `${DATA_DIR}/body.json`;
+
+// ---------- Accounts: each person's data lives in data/users/<id>/ ----------
+const auth = makeAuth(DATA_DIR, PUBLIC_URL.startsWith('https://'));
+/** The current person's data folder. Before the first account exists, the data folder itself. */
+const udir = () => { const st = als.getStore(); return st?.uid ? `${DATA_DIR}/users/${st.uid}` : DATA_DIR; };
+const cur = () => als.getStore()?.user ?? null;
+const garmins = new Map();
+async function garminFor() {
+  const u = cur(), id = u?.id ?? 'owner';
+  if (!garmins.has(id)) {
+    const own = await readFile(`${udir()}/garmin.json`, 'utf8').then(JSON.parse, () => null);
+    // The admin can also use the Garmin details from Settings > Connections / .env.
+    const creds = own ?? (!u || u.role === 'admin' ? { email: process.env.GARMIN_EMAIL, password: process.env.GARMIN_PASSWORD } : {});
+    garmins.set(id, makeGarmin({ email: creds.email, password: creds.password, dataDir: udir() }));
+  }
+  return garmins.get(id);
+}
+const TOKENS = () => `${udir()}/strava.json`;
+const pendingStates = new Map(); // OAuth state -> { exp, uid }
+const WORKOUTS = () => `${udir()}/workouts.json`;
+const lives = new Map(); // latest live snapshot from a ride or run, per person
+const BODY = () => `${udir()}/body.json`;
 const loadJson = async (f) => { try { return JSON.parse(await readFile(f, 'utf8')); } catch { return []; } };
 const streamFile = (start) => `${String(start).replace(/[^0-9TZ]/g, '')}.json`;
-const streamPath = (start) => `${DATA_DIR}/streams/${streamFile(start)}`;
-const loadWorkouts = async () => { try { return JSON.parse(await readFile(WORKOUTS, 'utf8')); } catch { return []; } };
+const streamPath = (start) => `${udir()}/streams/${streamFile(start)}`;
+const loadWorkouts = async () => { try { return JSON.parse(await readFile(WORKOUTS(), 'utf8')); } catch { return []; } };
 
-const loadTokens = async () => { try { return JSON.parse(await readFile(TOKENS, 'utf8')); } catch { return null; } };
+const loadTokens = async () => { try { return JSON.parse(await readFile(TOKENS(), 'utf8')); } catch { return null; } };
 const saveTokens = async (t) => {
-  await mkdir(DATA_DIR, { recursive: true });
-  try { await writeFile(TOKENS, JSON.stringify(t), { mode: 0o600 }); }
+  await mkdir(udir(), { recursive: true });
+  try { await writeFile(TOKENS(), JSON.stringify(t), { mode: 0o600 }); }
   catch (e) { throw new Error(e.code === 'EACCES' ? `Can't write ${DATA_DIR}: run "chown 1000:1000 data" in /opt/fitness-app on the server` : e.message); }
 };
 
@@ -60,18 +77,21 @@ function keyOk(supplied) {
 
 
 // ---------- Small JSON documents in the data folder ----------
-const docPath = (name) => `${DATA_DIR}/${name}.json`;
+const docPath = (name) => `${udir()}/${name}.json`;
 async function loadDoc(name, fallback) { try { return JSON.parse(await readFile(docPath(name), 'utf8')); } catch { return fallback; } }
-async function saveDoc(name, value) { await mkdir(DATA_DIR, { recursive: true }); await writeFile(docPath(name), JSON.stringify(value)); }
+async function saveDoc(name, value) { await mkdir(udir(), { recursive: true }); await writeFile(docPath(name), JSON.stringify(value)); }
 const jsonBody = async (req, limit = 65536) => JSON.parse((await readBody(req, limit)).toString() || '{}');
 
 /** Everything the coach features need, from the data folder and Home Assistant (cached for 5 minutes). */
-let ctxCache = { at: 0, data: null };
+const ctxCaches = new Map();
+/** May this person see the Home Assistant health sensors? (They belong to whoever set HA up.) */
+const hassAllowed = () => { const u = cur(); return hass.configured && (!u || u.role === 'admin' || u.useHass); };
 async function gather() {
+  const ck = cur()?.id ?? 'owner', ctxCache = ctxCaches.get(ck) ?? { at: 0, data: null };
   if (ctxCache.data && Date.now() - ctxCache.at < 5 * 60_000) return ctxCache.data;
-  const [workouts, body, mood, food, goals, profile] = await Promise.all([loadWorkouts(), loadJson(BODY), loadDoc('mood', []), loadDoc('food', []), loadDoc('goals', []), loadDoc('profile', {})]);
+  const [workouts, body, mood, food, goals, profile] = await Promise.all([loadWorkouts(), loadJson(BODY()), loadDoc('mood', []), loadDoc('food', []), loadDoc('goals', []), loadDoc('profile', {})]);
   let sensors = {}, more = {}, hist = {};
-  if (hass.configured) {
+  if (hassAllowed()) {
     try {
       const all = await hass.states();
       sensors = pickSensors(all); more = pickScoreSensors(all);
@@ -88,10 +108,10 @@ async function gather() {
     sleepScore: sensors.sleepScore ? Number(sensors.sleepScore.state) : undefined, kcalIn: series('kcalIn'),
     extra: { ...Object.fromEntries(Object.entries(more).map(([k, s]) => [k, hist[s.id] ?? []])), units: Object.fromEntries(Object.entries(more).map(([k, s]) => [k, s.unit])) },
   };
-  ctxCache = { at: Date.now(), data };
+  ctxCaches.set(ck, { at: Date.now(), data });
   return data;
 }
-const invalidate = () => { ctxCache.at = 0; };
+const invalidate = () => { ctxCaches.delete(cur()?.id ?? 'owner'); };
 
 /** Apply adaptive goal changes (once a week) and attach this week's progress. */
 async function goalsWithProgress(ctx) {
@@ -104,7 +124,7 @@ async function goalsWithProgress(ctx) {
 // ---------- Alerts to the phone through Home Assistant ----------
 async function runAlerts(force = false) {
   const profile = await loadDoc('profile', {});
-  if (!hass.configured || !profile.notifyService || (!force && profile.alertsOn === false)) return [];
+  if (!hassAllowed() || !profile.notifyService || (!force && profile.alertsOn === false)) return [];
   const ctx = await gather();
   const state = await loadDoc('alerts-state', { sent: {}, log: [] });
   const due = dueAlerts({ ...ctx, profile, goalCtx: ctx, sent: state.sent });
@@ -118,10 +138,16 @@ async function runAlerts(force = false) {
   if (due.length) await saveDoc('alerts-state', state);
   return due;
 }
-setInterval(() => { runAlerts().catch((e) => console.error('Alerts:', e.message)); }, 15 * 60_000);
-setTimeout(() => { runAlerts().catch(() => {}); }, 30_000);
+/** Run something for every account (or the single owner before accounts exist). */
+async function forEveryone(fn) {
+  const users = await auth.loadUsers();
+  if (!users.length) return fn();
+  for (const u of users) await als.run({ uid: u.id, user: u }, fn).catch((e) => console.error(`${u.email}:`, e.message));
+}
+setInterval(() => { forEveryone(() => runAlerts()).catch((e) => console.error('Alerts:', e.message)); }, 15 * 60_000);
+setTimeout(() => { forEveryone(() => runAlerts()).catch(() => {}); }, 30_000);
 
-const EXPORTABLE = { workouts: () => loadWorkouts(), body: () => loadJson(BODY), mood: () => loadDoc('mood', []), food: () => loadDoc('food', []), goals: () => loadDoc('goals', []), habits: () => loadDoc('habit', []) };
+const EXPORTABLE = { workouts: () => loadWorkouts(), body: () => loadJson(BODY()), mood: () => loadDoc('mood', []), food: () => loadDoc('food', []), goals: () => loadDoc('goals', []), habits: () => loadDoc('habit', []) };
 
 const send = (res, status, body) => { res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(body)); };
 const redirect = (res, to) => { res.writeHead(302, { Location: to }); res.end(); };
@@ -132,10 +158,100 @@ async function readBody(req, limit = 20 * 1024 * 1024) {
   return Buffer.concat(chunks);
 }
 
+// ---------- Sign-in and account management ----------
+const NOT_MOVED = new Set(['config.json', 'users.json', 'sessions.json', 'users', 'routes']);
+/** First account: move the single-user data into the new admin's folder. */
+async function migrateInto(uid) {
+  const dest = `${DATA_DIR}/users/${uid}`;
+  await mkdir(dest, { recursive: true });
+  for (const name of await readdir(DATA_DIR).catch(() => [])) {
+    if (NOT_MOVED.has(name) || name.startsWith('.')) continue;
+    await rename(`${DATA_DIR}/${name}`, `${dest}/${name}`).catch(async () => { await cp(`${DATA_DIR}/${name}`, `${dest}/${name}`, { recursive: true }); await rm(`${DATA_DIR}/${name}`, { recursive: true, force: true }); });
+  }
+}
+const clientIp = (req) => String(req.headers['cf-connecting-ip'] ?? req.headers['x-forwarded-for'] ?? req.socket.remoteAddress ?? '').split(',')[0].trim();
+
+async function authRoutes(req, res, url, who, isAdmin) {
+  const p = url.pathname;
+  const users = await auth.loadUsers();
+  const me = who?.user ?? null;
+  if (p === '/api/auth/me') return send(res, 200, { user: auth.publicUser(me), setupNeeded: users.length === 0, keyConfigured: !!APP_KEY });
+  if (p === '/api/auth/setup' && req.method === 'POST') {
+    if (users.length) return send(res, 409, { error: 'Accounts are already set up. Sign in instead.' });
+    if (!APP_KEY) return send(res, 400, { error: 'Set APP_KEY in the server .env first, then use it here to prove you own the server.' });
+    const b = await jsonBody(req);
+    if (tooMany(clientIp(req))) return send(res, 429, { error: 'Too many attempts. Wait 15 minutes.' });
+    if (!keyOk(b.appKey)) return send(res, 401, { error: 'That app key is wrong' });
+    const u = await auth.create({ email: b.email, name: b.name, password: b.password, role: 'admin', useHass: true });
+    await migrateInto(u.id);
+    await auth.startSession(res, u.id);
+    return send(res, 200, { user: auth.publicUser(u) });
+  }
+  if (p === '/api/auth/login' && req.method === 'POST') {
+    if (tooMany(clientIp(req))) return send(res, 429, { error: 'Too many attempts. Wait 15 minutes.' });
+    const b = await jsonBody(req);
+    const u = await auth.findByEmail(b.email);
+    if (!u || !(await checkPassword(String(b.password ?? ''), u.pw))) return send(res, 401, { error: 'Wrong email or password' });
+    await auth.startSession(res, u.id);
+    return send(res, 200, { user: auth.publicUser(u) });
+  }
+  if (p === '/api/auth/logout' && req.method === 'POST') { await auth.endSession(req, res); return send(res, 200, { ok: true }); }
+  if (!me) return send(res, 401, { error: 'Please sign in' });
+  if (p === '/api/auth/password' && req.method === 'POST') {
+    const b = await jsonBody(req);
+    if (!(await checkPassword(String(b.current ?? ''), me.pw))) return send(res, 401, { error: 'Your current password is wrong' });
+    await auth.update(me.id, { password: b.next });
+    await auth.startSession(res, me.id);
+    return send(res, 200, { ok: true });
+  }
+  if (p === '/api/auth/profile' && req.method === 'PATCH') {
+    const b = await jsonBody(req);
+    return send(res, 200, { user: auth.publicUser(await auth.update(me.id, { name: b.name })) });
+  }
+  // ---- /api/users: admins manage everyone; coaches see their clients ----
+  if (p === '/api/users' && req.method === 'GET') {
+    if (isAdmin) return send(res, 200, { users: users.map(auth.publicUser) });
+    if (me.role === 'coach') return send(res, 200, { users: users.filter((u) => u.coachId === me.id || u.id === me.id).map(auth.publicUser) });
+    return send(res, 403, { error: 'Only an admin can manage accounts' });
+  }
+  if (!isAdmin) return send(res, 403, { error: 'Only an admin can manage accounts' });
+  if (p === '/api/users' && req.method === 'POST') {
+    const b = await jsonBody(req);
+    return send(res, 200, { user: auth.publicUser(await auth.create(b)) });
+  }
+  const m = p.match(/^\/api\/users\/([\w-]+)$/);
+  if (m && req.method === 'PATCH') {
+    const b = await jsonBody(req);
+    const patch = {};
+    for (const k of ['name', 'email', 'role', 'useHass', 'coachId', 'password']) if (b[k] !== undefined) patch[k] = b[k];
+    return send(res, 200, { user: auth.publicUser(await auth.update(m[1], patch)) });
+  }
+  if (m && req.method === 'DELETE') {
+    if (m[1] === me.id) return send(res, 400, { error: 'You can’t delete your own account here' });
+    await auth.remove(m[1]);
+    // Keep their data folder in case of a mistake, but move it aside.
+    await rename(`${DATA_DIR}/users/${m[1]}`, `${DATA_DIR}/users/deleted-${m[1]}-${Date.now()}`).catch(() => {});
+    return send(res, 200, { ok: true });
+  }
+  return send(res, 404, { error: 'Not found' });
+}
+
 const server = http.createServer(async (req, res) => {
+  // Who is asking: a signed-in person (cookie), or the app key (counts as the first admin).
+  let user = await auth.userFrom(req).catch(() => null);
+  const users = await auth.loadUsers();
+  const keyUser = !user && keyOk(req.headers['x-app-key']);
+  if (keyUser) user = users.find((u) => u.role === 'admin') ?? null;
+  const store = user ? { uid: user.id, user } : keyUser && !users.length ? { uid: null, user: null, owner: true } : null;
+  return als.run(store ?? {}, () => handle(req, res, store));
+});
+
+async function handle(req, res, who) {
   const url = new URL(req.url, PUBLIC_URL);
-  const key = req.headers['x-app-key'];
+  const authed = !!who; // signed in, or the app key
+  const isAdmin = !!who && (who.owner || who.user?.role === 'admin');
   try {
+    if (url.pathname.startsWith('/api/auth/') || url.pathname.startsWith('/api/users')) return await authRoutes(req, res, url, who, isAdmin);
     if (url.pathname === '/api/health') return send(res, 200, { ok: true });
 
     // Built-in real-world routes (public: they contain nothing private).
@@ -148,9 +264,11 @@ const server = http.createServer(async (req, res) => {
 
     // Live workout numbers and finished workouts from the Bike and Treadmill screens (private).
     if (url.pathname.startsWith('/api/activity/')) {
-      if (!keyOk(key)) return send(res, 401, { error: 'Wrong or missing app key' });
+      if (!authed) return send(res, 401, { error: 'Please sign in' });
       if (url.pathname === '/api/activity/live') {
-        if (req.method === 'POST') { live = { ...JSON.parse((await readBody(req, 4096)).toString() || '{}'), at: Date.now() }; return send(res, 200, { ok: true }); }
+        const lk = cur()?.id ?? 'owner';
+        if (req.method === 'POST') { lives.set(lk, { ...JSON.parse((await readBody(req, 4096)).toString() || '{}'), at: Date.now() }); return send(res, 200, { ok: true }); }
+        const live = lives.get(lk);
         return send(res, 200, { live: live && Date.now() - live.at < 15000 && live.state !== 'idle' ? live : null });
       }
       if (url.pathname === '/api/activity/workouts') {
@@ -159,17 +277,17 @@ const server = http.createServer(async (req, res) => {
           const w = JSON.parse((await readBody(req, 8192)).toString());
           if (!w?.start || !['bike', 'run', 'strength'].includes(w.kind)) return send(res, 400, { error: 'Bad workout' });
           const next = [w, ...list.filter((x) => x.start !== w.start)].slice(0, 1000);
-          await mkdir(DATA_DIR, { recursive: true });
-          await writeFile(WORKOUTS, JSON.stringify(next)); invalidate();
+          await mkdir(udir(), { recursive: true });
+          await writeFile(WORKOUTS(), JSON.stringify(next)); invalidate();
           return send(res, 200, { ok: true });
         }
         if (req.method === 'DELETE') {
           const start = url.searchParams.get('start') ?? '';
-          await writeFile(WORKOUTS, JSON.stringify(list.filter((x) => x.start !== start)));
+          await writeFile(WORKOUTS(), JSON.stringify(list.filter((x) => x.start !== start)));
           await rm(streamPath(start), { force: true }); invalidate();
           return send(res, 200, { ok: true });
         }
-        const have = new Set(await readdir(`${DATA_DIR}/streams`).catch(() => []));
+        const have = new Set(await readdir(`${udir()}/streams`).catch(() => []));
         const out = list.slice(0, url.searchParams.get('all') ? 1000 : 100).map((w) => ({ ...w, hasStream: have.has(streamFile(w.start)) }));
         return send(res, 200, { workouts: out });
       }
@@ -180,7 +298,7 @@ const server = http.createServer(async (req, res) => {
           const body = (await readBody(req, 8 * 1024 * 1024)).toString();
           const st = JSON.parse(body);
           if (!Array.isArray(st?.t)) return send(res, 400, { error: 'Bad stream' });
-          await mkdir(`${DATA_DIR}/streams`, { recursive: true });
+          await mkdir(`${udir()}/streams`, { recursive: true });
           await writeFile(streamPath(start), body);
           return send(res, 200, { ok: true });
         }
@@ -194,9 +312,10 @@ const server = http.createServer(async (req, res) => {
     // ---------- Profile, goals, logs, insights, alerts, export (all private) ----------
     const COACH = /^\/api\/(profile|goals|log\/(mood|food|habit)|insights(\/ai)?|food\/(photo|label)|alerts\/(services|test|log)|export|plans|config)$/;
     if (COACH.test(url.pathname)) {
-      if (!keyOk(key)) return send(res, 401, { error: 'Wrong or missing app key' });
+      if (!authed) return send(res, 401, { error: 'Please sign in' });
       const p = url.pathname;
       if (p === '/api/config') {
+        if (!isAdmin) return send(res, 403, { error: 'Only an admin can change connections' });
         if (req.method === 'PUT') {
           const { values } = await jsonBody(req);
           const next = { ...appConfig };
@@ -323,19 +442,19 @@ const server = http.createServer(async (req, res) => {
 
     // Weigh-ins read straight from a Bluetooth body-composition scale (private).
     if (url.pathname === '/api/body') {
-      if (!keyOk(key)) return send(res, 401, { error: 'Wrong or missing app key' });
-      const list = await loadJson(BODY);
+      if (!authed) return send(res, 401, { error: 'Please sign in' });
+      const list = await loadJson(BODY());
       if (req.method === 'POST') {
         const w = JSON.parse((await readBody(req, 8192)).toString());
         if (!w?.time || typeof w.weightKg !== 'number') return send(res, 400, { error: 'Bad weigh-in' });
         const next = [w, ...list.filter((x) => x.time !== w.time)].slice(0, 5000);
-        await mkdir(DATA_DIR, { recursive: true });
-        await writeFile(BODY, JSON.stringify(next)); invalidate();
+        await mkdir(udir(), { recursive: true });
+        await writeFile(BODY(), JSON.stringify(next)); invalidate();
         return send(res, 200, { ok: true });
       }
       if (req.method === 'DELETE') {
         const t = url.searchParams.get('time');
-        await writeFile(BODY, JSON.stringify(list.filter((x) => x.time !== t)));
+        await writeFile(BODY(), JSON.stringify(list.filter((x) => x.time !== t)));
         return send(res, 200, { ok: true });
       }
       return send(res, 200, { weighIns: list });
@@ -343,7 +462,8 @@ const server = http.createServer(async (req, res) => {
 
     // Health data from Home Assistant (private: needs the app key).
     if (url.pathname.startsWith('/api/hass/')) {
-      if (!keyOk(key)) return send(res, 401, { error: 'Wrong or missing app key' });
+      if (!authed) return send(res, 401, { error: 'Please sign in' });
+      if (!hassAllowed()) return send(res, 200, url.pathname === '/api/hass/states' ? { configured: false, sensors: [] } : {});
       try {
         if (url.pathname === '/api/hass/states') return send(res, 200, { configured: hass.configured, sensors: hass.configured ? await hass.states() : [] });
         if (url.pathname === '/api/hass/history') {
@@ -355,32 +475,34 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (url.pathname === '/api/strava/status' && req.method === 'GET') {
-      if (!keyOk(key)) return send(res, 401, { error: 'Wrong or missing app key' });
+      if (!authed) return send(res, 401, { error: 'Please sign in' });
       const t = await loadTokens();
       return send(res, 200, { configured: Boolean(STRAVA_CLIENT_ID && STRAVA_CLIENT_SECRET), connected: Boolean(t), athlete: t?.athlete ?? null });
     }
 
     if (url.pathname === '/api/strava/connect' && req.method === 'GET') {
-      if (!keyOk(key)) return send(res, 401, { error: 'Wrong or missing app key' });
+      if (!authed) return send(res, 401, { error: 'Please sign in' });
       const state = randomBytes(16).toString('hex');
-      pendingStates.set(state, Date.now() + 10 * 60 * 1000);
+      pendingStates.set(state, { exp: Date.now() + 10 * 60 * 1000, uid: cur()?.id ?? null });
       // Return the URL rather than redirecting, so the app key travels in a header and never appears in logs.
       return send(res, 200, { url: authorizeUrl({ clientId: STRAVA_CLIENT_ID, redirectUri: `${PUBLIC_URL}/api/strava/callback`, state }) });
     }
 
     if (url.pathname === '/api/strava/callback' && req.method === 'GET') {
       const state = url.searchParams.get('state') ?? '';
-      const expiry = pendingStates.get(state);
+      const pend = pendingStates.get(state);
       pendingStates.delete(state);
-      if (!expiry || expiry < Date.now()) return redirect(res, '/?strava=expired');
+      if (!pend || pend.exp < Date.now()) return redirect(res, '/?strava=expired');
       if (url.searchParams.get('error')) return redirect(res, '/?strava=denied');
       if (!(url.searchParams.get('scope') ?? '').includes('activity:write')) return redirect(res, '/?strava=noscope');
-      await saveTokens(await exchangeCode(fetch, { ...strava, code: url.searchParams.get('code') }));
+      const tokens = await exchangeCode(fetch, { ...strava, code: url.searchParams.get('code') });
+      const u = pend.uid ? await auth.findById(pend.uid) : null;
+      await als.run(u ? { uid: u.id, user: u } : {}, () => saveTokens(tokens));
       return redirect(res, '/?strava=connected');
     }
 
     if (url.pathname === '/api/strava/upload' && req.method === 'POST') {
-      if (!keyOk(key)) return send(res, 401, { error: 'Wrong or missing app key' });
+      if (!authed) return send(res, 401, { error: 'Please sign in' });
       let t = await loadTokens();
       if (!t) return send(res, 409, { error: 'Strava is not connected' });
       t = await freshTokens(fetch, t, strava);
@@ -393,18 +515,28 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (url.pathname.startsWith('/api/garmin/')) {
-      if (!keyOk(key)) return send(res, 401, { error: 'Wrong or missing app key' });
-      if (url.pathname === '/api/garmin/status') return send(res, 200, await garmin.status());
+      if (!authed) return send(res, 401, { error: 'Please sign in' });
+      const garmin = await garminFor();
+      if (url.pathname === '/api/garmin/status') return send(res, 200, { ...(await garmin.status()), own: await readFile(`${udir()}/garmin.json`, 'utf8').then((t) => JSON.parse(t).email ?? null, () => null) });
       if (url.pathname === '/api/garmin/upload' && req.method === 'POST') {
-        await mkdir(DATA_DIR, { recursive: true });
+        await mkdir(udir(), { recursive: true });
         return send(res, 200, await garmin.upload(await readBody(req), url.searchParams.get('name') ?? ''));
       }
-      if (url.pathname === '/api/garmin/signout' && req.method === 'POST') { await garmin.signOut(); return send(res, 200, { ok: true }); }
+      if (url.pathname === '/api/garmin/account' && req.method === 'PUT') {
+        // This person's own Garmin sign-in (kept in their folder, never sent back).
+        const b = await jsonBody(req);
+        await garmin.signOut(); garmins.delete(cur()?.id ?? 'owner');
+        if (!b.email) { await rm(`${udir()}/garmin.json`, { force: true }); return send(res, 200, { ok: true }); }
+        await mkdir(udir(), { recursive: true });
+        await writeFile(`${udir()}/garmin.json`, JSON.stringify({ email: String(b.email).trim(), password: String(b.password ?? '') }), { mode: 0o600 });
+        return send(res, 200, { ok: true });
+      }
+      if (url.pathname === '/api/garmin/signout' && req.method === 'POST') { await garmin.signOut(); garmins.delete(cur()?.id ?? 'owner'); return send(res, 200, { ok: true }); }
     }
 
     if (url.pathname === '/api/strava/disconnect' && req.method === 'POST') {
-      if (!keyOk(key)) return send(res, 401, { error: 'Wrong or missing app key' });
-      await rm(TOKENS, { force: true });
+      if (!authed) return send(res, 401, { error: 'Please sign in' });
+      await rm(TOKENS(), { force: true });
       return send(res, 200, { connected: false });
     }
 
@@ -412,8 +544,8 @@ const server = http.createServer(async (req, res) => {
   } catch (e) {
     console.error(e);
     // 500, not 502: Cloudflare replaces 502 responses with its own page and the message is lost.
-    send(res, 500, { error: e.message });
+    send(res, e.status ?? 500, { error: e.message });
   }
-});
+}
 
 server.listen(Number(PORT), () => console.log(`API listening on ${PORT}${APP_KEY ? '' : ' (APP_KEY not set: Strava actions disabled)'}`));

@@ -1,7 +1,10 @@
 // Browser side of the Strava integration. The server keeps the Strava secret and tokens.
 const KEY_STORAGE = 'appKey';
 
-export const getAppKey = () => localStorage.getItem(KEY_STORAGE) ?? '';
+let signedIn = false;
+/** Signed in with an account: the session cookie does the work, so act as if a key is set. */
+export const setSignedIn = (v: boolean) => { signedIn = v; };
+export const getAppKey = () => localStorage.getItem(KEY_STORAGE) || (signedIn ? 'session' : '');
 export const setAppKey = (k: string) => localStorage.setItem(KEY_STORAGE, k);
 
 export interface StravaStatus { configured: boolean; connected: boolean; athlete: { id: number; name: string } | null }
@@ -24,7 +27,8 @@ export function stravaUpload(fit: Uint8Array, name: string) {
 }
 
 // Garmin Connect upload (server signs in with GARMIN_EMAIL / GARMIN_PASSWORD from .env).
-export const garminStatus = () => call<{ configured: boolean; signedIn: boolean }>('/api/garmin/status');
+export const garminStatus = () => call<{ configured: boolean; signedIn: boolean; own: string | null }>('/api/garmin/status');
+export const garminAccount = (email: string, password: string) => call<{ ok: boolean }>('/api/garmin/account', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password }) });
 export function garminUpload(fit: Uint8Array, name: string) {
   return call<{ url: string | null; status: string; duplicate: boolean }>(`/api/garmin/upload?name=${encodeURIComponent(name)}`, {
     method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: fit as BodyInit,

@@ -512,3 +512,15 @@ a.button { display: inline-block; padding: 8px 16px; border-radius: 8px; text-de
 .history .hist-avg { stroke: rgba(255, 255, 255, 0.18); stroke-dasharray: 4 4; vector-effect: non-scaling-stroke; }
 .history .hist-cross { stroke: rgba(255, 255, 255, 0.5); stroke-width: 1; }
 .history .hist-stats .value { font-size: 22px; }
+/* ---- Accounts ---- */
+.auth-page { display: grid; place-items: center; min-height: 80vh; }
+.auth-card { width: min(380px, 92vw); display: grid; gap: 12px; }
+.auth-card label, form.stack label { display: grid; gap: 4px; }
+form.stack { display: grid; gap: 10px; max-width: 420px; margin-top: 8px; }
+.account-chip { margin-left: auto; background: transparent; border: 1px solid #ffffff33; border-radius: 999px; padding: 4px 10px; color: inherit; cursor: pointer; white-space: nowrap; }
+table.users { width: 100%; border-collapse: collapse; margin: 8px 0; font-size: 14px; }
+table.users th, table.users td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #ffffff1a; }
+table.users .row-actions { white-space: nowrap; }
+.tag { background: #ffffff1a; border-radius: 6px; padding: 1px 6px; font-size: 12px; }
+.error { color: #ff6b6b; }
+button.link.danger { color: #ff6b6b; }
