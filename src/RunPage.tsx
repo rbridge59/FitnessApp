@@ -67,6 +67,7 @@ export function RunPage() {
     if (id.startsWith('st-')) void markDone(STAMINA_PLAN, id);
   };
   const planNext = PLAN_5K.find((w) => !planDone.includes(w.id));
+  useEffect(() => { if (workoutId === 'p5k-next') setWorkoutId(planNext?.id ?? 'p5k-1-1'); }, [workoutId, planNext]);
 
   const live = useRef<{ speed?: number; incline?: number; dist?: number; hr?: number; kcal?: number }>({});
   const weightKg = useRef(localWeightKg());

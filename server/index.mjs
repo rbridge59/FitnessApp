@@ -11,6 +11,22 @@ import { aiConfigured, weeklyReview, mealFromPhoto, labelFromPhoto } from './ai.
 
 const ROUTES = JSON.parse(await readFile(new URL('./routes.json', import.meta.url), 'utf8'));
 
+// Connection settings can be edited in the app (Settings > Connections). Values saved there live in
+// data/config.json and override .env. Secrets are never sent back to the browser.
+const CONFIG = [
+  { key: 'HASS_URL', label: 'Home Assistant URL', secret: false },
+  { key: 'HASS_TOKEN', label: 'Home Assistant token', secret: true },
+  { key: 'GARMIN_EMAIL', label: 'Garmin Connect email', secret: false },
+  { key: 'GARMIN_PASSWORD', label: 'Garmin Connect password', secret: true },
+  { key: 'STRAVA_CLIENT_ID', label: 'Strava client ID', secret: false },
+  { key: 'STRAVA_CLIENT_SECRET', label: 'Strava client secret', secret: true },
+  { key: 'ANTHROPIC_API_KEY', label: 'Anthropic API key (weekly review, food photos)', secret: true },
+];
+const CONFIG_FILE = `${process.env.DATA_DIR ?? '/data'}/config.json`;
+const ENV_AT_START = Object.fromEntries(CONFIG.map(({ key }) => [key, process.env[key] ?? '']));
+const appConfig = await readFile(CONFIG_FILE, 'utf8').then(JSON.parse, () => ({}));
+for (const { key } of CONFIG) if (typeof appConfig[key] === 'string' && appConfig[key] !== '') process.env[key] = appConfig[key];
+
 const {
   PORT = '3000', DATA_DIR = '/data', PUBLIC_URL = 'http://localhost:5173',
   STRAVA_CLIENT_ID = '', STRAVA_CLIENT_SECRET = '', APP_KEY = '', HASS_URL = '', HASS_TOKEN = '', GARMIN_EMAIL = '', GARMIN_PASSWORD = '',
@@ -176,10 +192,33 @@ const server = http.createServer(async (req, res) => {
 
 
     // ---------- Profile, goals, logs, insights, alerts, export (all private) ----------
-    const COACH = /^\/api\/(profile|goals|log\/(mood|food|habit)|insights(\/ai)?|food\/(photo|label)|alerts\/(services|test|log)|export|plans)$/;
+    const COACH = /^\/api\/(profile|goals|log\/(mood|food|habit)|insights(\/ai)?|food\/(photo|label)|alerts\/(services|test|log)|export|plans|config)$/;
     if (COACH.test(url.pathname)) {
       if (!keyOk(key)) return send(res, 401, { error: 'Wrong or missing app key' });
       const p = url.pathname;
+      if (p === '/api/config') {
+        if (req.method === 'PUT') {
+          const { values } = await jsonBody(req);
+          const next = { ...appConfig };
+          for (const { key } of CONFIG) {
+            if (!(key in (values ?? {}))) continue;
+            const v = values[key];
+            if (v === null || v === '') delete next[key];       // back to .env
+            else if (typeof v === 'string' && v.length < 4000) next[key] = v.trim();
+          }
+          await mkdir(DATA_DIR, { recursive: true });
+          await writeFile(CONFIG_FILE, JSON.stringify(next), { mode: 0o600 });
+          send(res, 200, { ok: true, restarting: true });
+          // Restart to pick the new values up (Docker restarts the service straight away).
+          setTimeout(() => process.exit(0), 300);
+          return;
+        }
+        const mask = (v) => (v ? `••••${v.slice(-4)}` : '');
+        return send(res, 200, { items: CONFIG.map(({ key, label, secret }) => {
+          const v = process.env[key] ?? '';
+          return { key, label, secret, set: Boolean(v), source: appConfig[key] ? 'app' : ENV_AT_START[key] ? 'env' : 'none', value: secret ? mask(v) : v };
+        }) });
+      }
       if (p === '/api/plans') {
         // Training-plan progress: { [plan]: [sessionId, ...] }
         const plans = await loadDoc('plans', {});

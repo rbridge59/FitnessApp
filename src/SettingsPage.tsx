@@ -107,6 +107,8 @@ function SettingsBody() {
         <p className="muted small">Ride and run files (.FIT) can be saved at the end of each session.</p>
       </section>
 
+      <Connections onMsg={setMsg} />
+
       <section className="panel">
         <h3>This device</h3>
         <p>{pending ? `${pending} item(s) waiting to sync. ` : 'Everything is synced. '}{pending > 0 && <button className="secondary" onClick={() => flushOutbox().then(() => setMsg('Synced.'))}>Sync now</button>}</p>
@@ -114,5 +116,52 @@ function SettingsBody() {
       </section>
       {msg && <p className="toast" onClick={() => setMsg('')}>{msg}</p>}
     </div>
+  );
+}
+
+interface ConfigItem { key: string; label: string; secret: boolean; set: boolean; source: 'app' | 'env' | 'none'; value: string }
+
+/** Server connection settings (Home Assistant, Garmin, Strava, Anthropic). Saved on the server; secrets are never shown. */
+function Connections({ onMsg }: { onMsg: (m: string) => void }) {
+  const [items, setItems] = useState<ConfigItem[] | null>(null);
+  const [edit, setEdit] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState(false);
+  const load = () => api<{ items: ConfigItem[] }>('/api/config').then((r) => setItems(r.items), (e) => onMsg(e.message));
+  useEffect(() => { void load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const save = async (values: Record<string, string | null>) => {
+    setBusy(true);
+    try {
+      await api('/api/config', { method: 'PUT', body: { values } });
+      onMsg('Saved. The server is restarting to use the new settings…');
+      setEdit({});
+      await new Promise((r) => setTimeout(r, 4000));
+      await load();
+    } catch (e) { onMsg((e as Error).message); }
+    setBusy(false);
+  };
+  const changed = Object.keys(edit).length > 0;
+  return (
+    <section className="panel">
+      <h3>Connections</h3>
+      <p className="muted small">Accounts the server uses. Saved here they replace the values in the server's .env file. Passwords and keys are stored on your server only and never shown again; leave a box empty to keep what's there.</p>
+      {!items ? <p className="muted">Loading…</p> : (
+        <table className="steps conn"><tbody>
+          {items.map((it) => (
+            <tr key={it.key}>
+              <td>{it.label}</td>
+              <td>
+                <input type={it.secret ? 'password' : 'text'} autoComplete="off" style={{ width: 260 }}
+                  placeholder={it.set ? (it.secret ? `set (${it.value})` : it.value) : 'not set'}
+                  value={edit[it.key] ?? (it.secret ? '' : it.value)}
+                  onChange={(e) => setEdit({ ...edit, [it.key]: e.target.value })} />
+              </td>
+              <td className="muted small">{it.source === 'app' ? 'saved in app' : it.source === 'env' ? 'from .env' : ''}</td>
+              <td>{it.source === 'app' && <button className="link" disabled={busy} onClick={() => void save({ [it.key]: null })}>Clear</button>}</td>
+            </tr>
+          ))}
+        </tbody></table>
+      )}
+      <button disabled={!changed || busy} onClick={() => void save(Object.fromEntries(Object.entries(edit).filter(([k, v]) => v !== '' || !items?.find((i) => i.key === k)?.secret)))}>{busy ? 'Saving…' : 'Save connections'}</button>
+    </section>
   );
 }
