@@ -229,6 +229,15 @@ export function RunPage() {
         {state === 'countdown' && <span className="countdown">Starting in {countdown}…</span>}
       </div>
 
+      <div className="metrics">
+        <div className="metric big"><span className="label">Speed</span><span className="value">{view.speed.toFixed(1)} <small>km/h</small></span><small>target {view.targetSpeed.toFixed(1)}</small></div>
+        <div className="metric big"><span className="label">Incline</span><span className="value">{view.incline.toFixed(1)} <small>%</small></span><small>target {view.targetIncline.toFixed(1)}</small></div>
+        <div className="metric"><span className="label">Pace</span><span className="value">{pace(view.speed)} <small>/km</small></span></div>
+        <div className="metric"><span className="label">Distance</span><span className="value">{(view.distance / 1000).toFixed(2)} <small>km</small></span></div>
+        <div className="metric"><span className="label">Time</span><span className="value">{fmt(view.elapsed)}</span>{total > 0 && <small>of {fmt(total)}</small>}</div>
+        <div className="metric"><span className="label">Heart rate</span><span className="value">{view.hr || '–'} <small>bpm</small></span></div>
+      </div>
+
       {route && (
         <section className="map-wrap">
           <Flyover kind="run" route={route} distance={view.distance % route.lengthM} gradePct={view.incline} mode={camera}
@@ -243,14 +252,6 @@ export function RunPage() {
       {raceView && state !== 'idle' && !raceDone && <RaceLive race={raceView} me={view.distance} />}
       {raceDone && <RaceResults list={raceDone} onClose={() => setRaceDone(null)} />}
 
-      <div className="metrics">
-        <div className="metric big"><span className="label">Speed</span><span className="value">{view.speed.toFixed(1)} <small>km/h</small></span><small>target {view.targetSpeed.toFixed(1)}</small></div>
-        <div className="metric big"><span className="label">Incline</span><span className="value">{view.incline.toFixed(1)} <small>%</small></span><small>target {view.targetIncline.toFixed(1)}</small></div>
-        <div className="metric"><span className="label">Pace</span><span className="value">{pace(view.speed)} <small>/km</small></span></div>
-        <div className="metric"><span className="label">Distance</span><span className="value">{(view.distance / 1000).toFixed(2)} <small>km</small></span></div>
-        <div className="metric"><span className="label">Time</span><span className="value">{fmt(view.elapsed)}</span>{total > 0 && <small>of {fmt(total)}</small>}</div>
-        <div className="metric"><span className="label">Heart rate</span><span className="value">{view.hr || '–'} <small>bpm</small></span></div>
-      </div>
 
       {active || state === 'paused' ? (
         <div className="panel">

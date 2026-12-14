@@ -25,6 +25,7 @@ export function Flyover({ route, distance, gradePct, mode, cadence, speedMs, kin
   const el = useRef<HTMLDivElement>(null);
   const [look, setLook] = useState<MapLook>(() => (localStorage.getItem('mapLook') === 'satellite' ? 'satellite' : 'cartoon'));
   const toggleLook = () => setLook((l) => { const n = l === 'cartoon' ? 'satellite' : 'cartoon'; localStorage.setItem('mapLook', n); return n; });
+  const [notice, setNotice] = useState('');
   const live = useRef<Live>({ distance, speedMs, at: 0, cadence, mode, grade: gradePct, others });
 
   // Latest values from the ride loop (4 times a second); the animation loop fills in between.
@@ -54,6 +55,17 @@ export function Flyover({ route, distance, gradePct, mode, cadence, speedMs, kin
       m.addLayer({ id: 'rider-dot', type: 'circle', source: 'rider', maxzoom: 17, paint: { 'circle-radius': 7, 'circle-color': '#2b6fff', 'circle-stroke-color': '#fff', 'circle-stroke-width': 2 } });
       m.addLayer(rider);
       ready = true;
+    });
+
+    // If the street map tiles can't be loaded, the cartoon view would be plain green: switch to satellite.
+    let osmErrors = 0;
+    m.on('error', (e) => {
+      const src = (e as unknown as { sourceId?: string }).sourceId;
+      if (src === 'osm' && look === 'cartoon' && ++osmErrors >= 4) {
+        osmErrors = -1e9;
+        setNotice("The street map couldn't be loaded, so this is the satellite view.");
+        setLook('satellite');
+      }
     });
 
     const groundAt = (lon: number, lat: number, d: number) => m.queryTerrainElevation([lon, lat]) ?? elevationAt(route, d);
@@ -123,6 +135,7 @@ export function Flyover({ route, distance, gradePct, mode, cadence, speedMs, kin
   return (
     <>
       <div ref={el} className="flyover" />
+      {notice && <div className="map-notice" onClick={() => setNotice('')}>{notice}</div>}
       <button className="look-toggle secondary" onClick={toggleLook}>{look === 'cartoon' ? 'Satellite view' : 'Cartoon view'}</button>
     </>
   );

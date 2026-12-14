@@ -1,6 +1,6 @@
 // Offline support. The app shell and routes are cached so a session can start without internet;
 // map tiles you've seen are kept too. Private API data is never cached here.
-const SHELL = 'shell-v1', RUNTIME = 'runtime-v1', TILES = 'tiles-v1';
+const SHELL = 'shell-v1', RUNTIME = 'runtime-v1', TILES = 'tiles-v2';
 const MAX_TILES = 4000;
 
 self.addEventListener('install', (e) => {
@@ -21,7 +21,7 @@ const networkFirst = async (req, cacheName) => {
 const cacheFirst = async (req, cacheName) => {
   const hit = await caches.match(req); if (hit) return hit;
   const res = await fetch(req);
-  if (res.ok || res.type === 'opaque') { (await caches.open(cacheName)).put(req, res.clone()); if (cacheName === TILES) trimTiles(); }
+  if (res.ok) { (await caches.open(cacheName)).put(req, res.clone()); if (cacheName === TILES) trimTiles(); }
   return res;
 };
 
@@ -38,6 +38,8 @@ self.addEventListener('fetch', (e) => {
   // Map tiles, styles, fonts and terrain from the keyless map services.
   if (/openfreemap|arcgisonline|elevation-tiles|amazonaws\.com|openfoodfacts/.test(url.hostname)) {
     if (url.hostname.includes('openfoodfacts')) return e.respondWith(networkFirst(req, RUNTIME));
+    // Tile sets are re-published regularly, so their index (TileJSON) must always be fresh.
+    if (!/\/\d+\/\d+\/\d+(@2x)?\.(pbf|png|jpg|jpeg|webp)$|\/tile\/\d+\/\d+\/\d+$/.test(url.pathname)) return e.respondWith(networkFirst(req, RUNTIME));
     return e.respondWith(cacheFirst(req, TILES));
   }
 });

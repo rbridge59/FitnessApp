@@ -295,6 +295,19 @@ export default function App() {
       {!navigator.bluetooth && <p className="warn">Bluetooth isn't available in this browser. Open this page in Chrome or Edge on Windows or Mac. The simulator still works.</p>}
       {error && <p className="warn" onClick={() => setError('')}>{error}</p>}
 
+      <section className="metrics">
+        <Metric label="Power" value={Math.round(view.power)} unit="W" big />
+        <Metric label="W/kg" value={wkg.toFixed(1)} />
+        <Metric label="Cadence" value={view.cadence} unit="rpm" />
+        <Metric label="Heart rate" value={view.hr || '--'} unit="bpm" />
+        <Metric label="Speed" value={view.speed.toFixed(1)} unit="km/h" />
+        <Metric label="Distance" value={(view.distance / 1000).toFixed(2)} unit="km" />
+        <Metric label="Time" value={fmtTime(view.elapsed)} />
+        <Metric label="Gradient" value={`${view.grade.toFixed(1)}%`} className={gradeClass} big />
+        <Metric label="Gear" value={`${gear}/${GEAR_COUNT}`} />
+        {workout && <Metric label="Target" value={target?.watts ?? '--'} unit="W" />}
+      </section>
+
       {hasMap ? (
         <section className="map-wrap">
           <Flyover route={route} distance={lapping ? view.distance % route.lengthM : view.distance} gradePct={view.grade} mode={camera} cadence={state === "riding" ? view.cadence : 0} speedMs={state === "riding" ? view.speed / 3.6 : 0} />
@@ -320,18 +333,6 @@ export default function App() {
       {raceDone && <RaceResults list={raceDone} onClose={() => setRaceDone(null)} />}
       {!raceView && state !== 'idle' && (racers.length > 0) && <RaceBoard me={view.distance} racers={racers} ghostGap={ghost && ghostOn && !workout ? ghostGap(ghost, view.elapsed, view.distance) : null} />}
 
-      <section className="metrics">
-        <Metric label="Power" value={Math.round(view.power)} unit="W" big />
-        <Metric label="W/kg" value={wkg.toFixed(1)} />
-        <Metric label="Cadence" value={view.cadence} unit="rpm" />
-        <Metric label="Heart rate" value={view.hr || '--'} unit="bpm" />
-        <Metric label="Speed" value={view.speed.toFixed(1)} unit="km/h" />
-        <Metric label="Distance" value={(view.distance / 1000).toFixed(2)} unit="km" />
-        <Metric label="Time" value={fmtTime(view.elapsed)} />
-        <Metric label="Gradient" value={`${view.grade.toFixed(1)}%`} className={gradeClass} big />
-        <Metric label="Gear" value={`${gear}/${GEAR_COUNT}`} />
-        {workout && <Metric label="Target" value={target?.watts ?? '--'} unit="W" />}
-      </section>
 
       <section className="route">
         <div className="route-head">
