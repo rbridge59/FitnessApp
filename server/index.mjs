@@ -1,6 +1,6 @@
 // Small API service for things the browser can't do safely on its own (keeping the Strava secret).
 import http from 'node:http';
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { readFile, writeFile, mkdir, rm, readdir, rename, cp } from 'node:fs/promises';
 import { authorizeUrl, exchangeCode, freshTokens, uploadFit } from './strava.mjs';
 import { loadRoute } from './routing.mjs';
@@ -532,6 +532,75 @@ async function handle(req, res, who) {
         return send(res, 200, { ok: true });
       }
       if (url.pathname === '/api/garmin/signout' && req.method === 'POST') { await garmin.signOut(); garmins.delete(cur()?.id ?? 'owner'); return send(res, 200, { ok: true }); }
+    }
+
+    // ---------- PT coaching: plans, set logs and notes (per person), and the coach's view ----------
+    if (url.pathname.startsWith('/api/pt') || url.pathname.startsWith('/api/coach/')) {
+      if (!authed) return send(res, 401, { error: 'Please sign in' });
+      const me = cur();
+      const meTag = me ? { id: me.id, name: me.name, role: me.role } : { id: 'owner', name: 'You', role: 'admin' };
+      const loadPt = async () => ({ plan: null, planFrom: null, logs: [], notes: [], ...(await loadDoc('pt', {})) });
+      const cleanPlan = (pl) => {
+        if (!pl || !Array.isArray(pl.days)) throw Object.assign(new Error('Bad plan'), { status: 400 });
+        const str = (v, n) => String(v ?? '').slice(0, n);
+        return { id: str(pl.id, 40) || `plan-${Date.now()}`, name: str(pl.name, 60) || 'Plan', text: str(pl.text, 300), at: new Date().toISOString(), by: meTag.name,
+          days: pl.days.slice(0, 7).map((d) => ({ name: str(d.name, 40) || 'Day', exercises: (d.exercises ?? []).slice(0, 15).map((e) => ({ name: str(e.name, 60), sets: Math.min(10, Math.max(1, Number(e.sets) || 3)), reps: str(e.reps, 12) || '10', restSec: Math.min(600, Math.max(0, Number(e.restSec) || 90)), ...(Number(e.kg) > 0 ? { kg: Math.round(Number(e.kg) * 2) / 2 } : {}), ...(e.note ? { note: str(e.note, 80) } : {}) })).filter((e) => e.name) })).filter((d) => d.exercises.length) };
+      };
+      const addNote = (pt, text) => { const t = String(text ?? '').trim().slice(0, 2000); if (!t) throw Object.assign(new Error('Empty note'), { status: 400 }); pt.notes = [...pt.notes, { id: randomUUID(), at: new Date().toISOString(), by: meTag, text: t }].slice(-200); };
+      const p = url.pathname;
+      if (p === '/api/pt' && req.method === 'GET') {
+        const coach = me?.coachId ? await auth.findById(me.coachId) : null;
+        return send(res, 200, { pt: await loadPt(), coach: coach ? { id: coach.id, name: coach.name } : null });
+      }
+      if (p === '/api/pt/plan' && req.method === 'PUT') {
+        const pt = await loadPt(); const b = await jsonBody(req);
+        pt.plan = b.plan ? cleanPlan(b.plan) : null; pt.planFrom = b.plan ? (b.from === 'builtin' ? 'builtin' : 'self') : null;
+        await saveDoc('pt', pt); return send(res, 200, { pt });
+      }
+      if (p === '/api/pt/log' && req.method === 'POST') {
+        const pt = await loadPt(); const b = await jsonBody(req, 256 * 1024);
+        const l = b.log ?? {};
+        pt.logs = [...pt.logs, { at: String(l.at ?? new Date().toISOString()), planId: String(l.planId ?? ''), planName: String(l.planName ?? '').slice(0, 60), day: String(l.day ?? '').slice(0, 40), minutes: Number(l.minutes) || 0, note: l.note ? String(l.note).slice(0, 1000) : undefined,
+          exercises: (l.exercises ?? []).slice(0, 20).map((e) => ({ name: String(e.name ?? '').slice(0, 60), target: String(e.target ?? '').slice(0, 12), sets: (e.sets ?? []).slice(0, 12).map((x) => ({ reps: x.reps == null ? null : Number(x.reps), kg: x.kg == null ? null : Number(x.kg), done: !!x.done, ...(x.missed ? { missed: true } : {}) })) })) }].slice(-300);
+        if (l.note) addNote(pt, `Session note (${String(l.day ?? '').slice(0, 40)}): ${l.note}`);
+        await saveDoc('pt', pt); invalidate(); return send(res, 200, { ok: true });
+      }
+      if (p === '/api/pt/note' && req.method === 'POST') {
+        const pt = await loadPt(); addNote(pt, (await jsonBody(req)).text);
+        await saveDoc('pt', pt); return send(res, 200, { pt });
+      }
+      // The coach's side. Admins see everyone; coaches see people who have them as coach.
+      if (!me || (me.role !== 'admin' && me.role !== 'coach')) return send(res, 403, { error: 'Only coaches can see this' });
+      const all = await auth.loadUsers();
+      const mine = all.filter((u) => u.id !== me.id && (me.role === 'admin' || u.coachId === me.id));
+      const asClient = (u, fn) => als.run({ uid: u.id, user: u }, fn);
+      if (p === '/api/coach/clients' && req.method === 'GET') {
+        const weekAgo = Date.now() - 7 * 86400_000;
+        const list = await Promise.all(mine.map((u) => asClient(u, async () => {
+          const pt = await loadPt();
+          const recent = pt.logs.filter((l) => Date.parse(l.at) > weekAgo);
+          const sets = pt.logs.slice(-10).flatMap((l) => l.exercises.flatMap((e) => e.sets));
+          const lastNote = pt.notes.at(-1) ?? null;
+          return { user: auth.publicUser(u), plan: pt.plan ? { name: pt.plan.name, from: pt.planFrom } : null, lastAt: pt.logs.at(-1)?.at ?? null, sessions7d: recent.length,
+            missedPct: sets.length ? Math.round((100 * sets.filter((x) => x.missed).length) / sets.length) : null, lastNote: lastNote && { at: lastNote.at, by: lastNote.by.name, fromClient: lastNote.by.id === u.id } };
+        })));
+        return send(res, 200, { clients: list });
+      }
+      const cm = p.match(/^\/api\/coach\/clients\/([\w-]+)(?:\/(plan|note))?$/);
+      const client = cm && mine.find((u) => u.id === cm[1]);
+      if (cm && !client) return send(res, 404, { error: 'Not one of your clients' });
+      if (cm && !cm[2] && req.method === 'GET') return send(res, 200, { user: auth.publicUser(client), pt: await asClient(client, loadPt) });
+      if (cm && cm[2] === 'plan' && req.method === 'PUT') {
+        const b = await jsonBody(req);
+        const pt = await asClient(client, async () => { const pt = await loadPt(); pt.plan = b.plan ? cleanPlan(b.plan) : null; pt.planFrom = b.plan ? 'coach' : null; if (b.plan) addNote(pt, `New plan from ${meTag.name}: ${pt.plan.name}`); await saveDoc('pt', pt); return pt; });
+        return send(res, 200, { pt });
+      }
+      if (cm && cm[2] === 'note' && req.method === 'POST') {
+        const b = await jsonBody(req);
+        const pt = await asClient(client, async () => { const pt = await loadPt(); addNote(pt, b.text); await saveDoc('pt', pt); return pt; });
+        return send(res, 200, { pt });
+      }
+      return send(res, 404, { error: 'Not found' });
     }
 
     if (url.pathname === '/api/strava/disconnect' && req.method === 'POST') {

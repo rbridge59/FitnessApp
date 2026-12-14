@@ -13,8 +13,11 @@ import { FoodView } from './health/Food.tsx';
 import { StaminaPage } from './StaminaPage.tsx';
 import { HistoryPage } from './HistoryPage.tsx';
 import { LoginGate, AccountChip } from './ui/Accounts.tsx';
+import { PtPage } from './PtPage.tsx';
+import { CoachPage } from './CoachPage.tsx';
+import { currentUser } from './auth.ts';
 
-const PAGES: Page[] = ['home', 'ride', 'run', 'stamina', 'history', 'duel', 'darts', 'health', 'trainer', 'food', 'scan', 'settings'];
+const PAGES: Page[] = ['home', 'ride', 'run', 'stamina', 'history', 'duel', 'darts', 'health', 'trainer', 'pt', 'coach', 'food', 'scan', 'settings'];
 const fromHash = (): Page => { const p = location.hash.replace('#/', '') as Page; return PAGES.includes(p) ? p : 'home'; };
 
 function Root() {
@@ -31,6 +34,8 @@ function Root() {
         <button className={page === 'history' ? 'on' : ''} onClick={() => go('history')}>History</button>
         <button className={page === 'duel' ? 'on' : ''} onClick={() => go('duel')}>Duel</button>
         <button className={page === 'trainer' ? 'on' : ''} onClick={() => go('trainer')}>Trainer</button>
+        <button className={page === 'pt' ? 'on' : ''} onClick={() => go('pt')}>PT</button>
+        {(currentUser()?.role === 'coach' || currentUser()?.role === 'admin') && <button className={page === 'coach' ? 'on' : ''} onClick={() => go('coach')}>Coach</button>}
         <button className={page === 'darts' ? 'on' : ''} onClick={() => go('darts')}>Darts</button>
         <button className={page === 'health' ? 'on' : ''} onClick={() => go('health')}>Health</button>
         <button className={page === 'food' ? 'on' : ''} onClick={() => go('food')}>Food</button>
@@ -49,6 +54,8 @@ function Root() {
       {page === 'food' && <div className="app"><header><h1>Food</h1></header><KeyGate><FoodView /></KeyGate></div>}
       {page === 'settings' && <div className="app"><SettingsPage /></div>}
       {page === 'trainer' && <div className="app"><TrainerPage /></div>}
+      {page === 'pt' && <div className="app"><PtPage /></div>}
+      {page === 'coach' && <div className="app"><CoachPage /></div>}
       {page === 'health' && <div className="app"><HealthPage /></div>}
     </>
   );
