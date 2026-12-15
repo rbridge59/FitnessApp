@@ -54,6 +54,22 @@ export function makeGarmin({ email, password, dataDir }) {
         throw e;
       } finally { await rm(dir, { recursive: true, force: true }); }
     },
+    /** Create a structured workout in Garmin Connect and, if a date is given, put it on the calendar (it syncs to the watch / Edge). */
+    async sendWorkout(dto, date) {
+      const gc = await getClient();
+      try {
+        const w = await gc.addWorkout(dto);
+        const id = w?.workoutId;
+        if (!id) throw new Error('Garmin did not return a workout id');
+        if (date) await gc.post(`${gc.url.GC_API}/workout-service/schedule/${id}`, { date });
+        await saveTokens(gc);
+        return { id, url: `https://connect.garmin.com/modern/workout/${id}`, scheduled: Boolean(date) };
+      } catch (e) {
+        const st = e?.response?.status;
+        if (st === 401 || st === 403) { client = null; await rm(TOKENS, { force: true }); throw new Error('Garmin sign-in expired. Try again.'); }
+        throw new Error(`Garmin didn't accept the workout (${st ?? e.message})`);
+      }
+    },
     async signOut() { client = null; await rm(TOKENS, { force: true }); },
   };
 }

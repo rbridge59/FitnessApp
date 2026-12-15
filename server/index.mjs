@@ -276,7 +276,7 @@ async function handle(req, res, who) {
         const list = await loadWorkouts();
         if (req.method === 'POST') {
           const w = JSON.parse((await readBody(req, 8192)).toString());
-          if (!w?.start || !['bike', 'run', 'strength'].includes(w.kind)) return send(res, 400, { error: 'Bad workout' });
+          if (!w?.start || !['bike', 'run', 'row', 'strength'].includes(w.kind)) return send(res, 400, { error: 'Bad workout' });
           const next = [w, ...list.filter((x) => x.start !== w.start)].slice(0, 1000);
           await mkdir(udir(), { recursive: true });
           await writeFile(WORKOUTS(), JSON.stringify(next)); invalidate();
@@ -350,6 +350,10 @@ async function handle(req, res, who) {
           await saveDoc('plans', plans);
         }
         return send(res, 200, { plans });
+      }
+      if (p === '/api/weekplan') {
+        if (req.method === 'PUT') { const b = await jsonBody(req); if (JSON.stringify(b).length > 200_000) return send(res, 400, { error: 'Too big' }); await saveDoc('weekplan', b); return send(res, 200, b); }
+        return send(res, 200, { plan: await loadDoc('weekplan', null) });
       }
       if (p === '/api/profile') {
         if (req.method === 'PUT') { const b = await jsonBody(req); await saveDoc('profile', b); invalidate(); return send(res, 200, b); }
@@ -531,6 +535,14 @@ async function handle(req, res, who) {
         await mkdir(udir(), { recursive: true });
         await writeFile(`${udir()}/garmin.json`, JSON.stringify({ email: String(b.email).trim(), password: String(b.password ?? '') }), { mode: 0o600 });
         return send(res, 200, { ok: true });
+      }
+      if (url.pathname === '/api/garmin/workout' && req.method === 'POST') {
+        const b = await jsonBody(req);
+        const dto = b.workout;
+        if (!dto || typeof dto !== 'object' || !Array.isArray(dto.workoutSegments) || JSON.stringify(dto).length > 100_000) return send(res, 400, { error: 'Bad workout' });
+        const date = /^\d{4}-\d{2}-\d{2}$/.test(b.date ?? '') ? b.date : null;
+        await mkdir(udir(), { recursive: true });
+        return send(res, 200, await garmin.sendWorkout(dto, date));
       }
       if (url.pathname === '/api/garmin/signout' && req.method === 'POST') { await garmin.signOut(); garmins.delete(cur()?.id ?? 'owner'); return send(res, 200, { ok: true }); }
     }

@@ -16,8 +16,11 @@ import { LoginGate, AccountChip } from './ui/Accounts.tsx';
 import { PtPage } from './PtPage.tsx';
 import { CoachPage } from './CoachPage.tsx';
 import { currentUser } from './auth.ts';
+import { RowPage } from './RowPage.tsx';
+import { WeekPage } from './WeekPage.tsx';
+import { ZoneToast } from './ui/ZonesPanel.tsx';
 
-const PAGES: Page[] = ['home', 'ride', 'run', 'stamina', 'history', 'duel', 'darts', 'health', 'trainer', 'pt', 'coach', 'food', 'scan', 'settings'];
+const PAGES: Page[] = ['home', 'ride', 'run', 'row', 'week', 'stamina', 'history', 'duel', 'darts', 'health', 'trainer', 'pt', 'coach', 'food', 'scan', 'settings'];
 const fromHash = (): Page => { const p = location.hash.replace('#/', '') as Page; return PAGES.includes(p) ? p : 'home'; };
 
 function Root() {
@@ -30,7 +33,9 @@ function Root() {
         <button className={page === 'home' ? 'on' : ''} onClick={() => go('home')}>Home</button>
         <button className={page === 'ride' ? 'on' : ''} onClick={() => go('ride')}>Bike</button>
         <button className={page === 'run' ? 'on' : ''} onClick={() => go('run')}>Treadmill</button>
-        <button className={page === 'stamina' ? 'on' : ''} onClick={() => go('stamina')}>Plan</button>
+        <button className={page === 'row' ? 'on' : ''} onClick={() => go('row')}>Rower</button>
+        <button className={page === 'week' ? 'on' : ''} onClick={() => go('week')}>My week</button>
+        <button className={page === 'stamina' ? 'on' : ''} onClick={() => go('stamina')}>Plans</button>
         <button className={page === 'history' ? 'on' : ''} onClick={() => go('history')}>History</button>
         <button className={page === 'duel' ? 'on' : ''} onClick={() => go('duel')}>Duel</button>
         <button className={page === 'trainer' ? 'on' : ''} onClick={() => go('trainer')}>Trainer</button>
@@ -43,9 +48,12 @@ function Root() {
         <button className={page === 'settings' ? 'on' : ''} onClick={() => go('settings')} title="Settings">⚙️</button>
         <AccountChip />
       </nav>
+      <ZoneToast />
       {page === 'home' && <Home go={go} />}
       {page === 'ride' && <App />}
       {page === 'run' && <div className="app"><RunPage /></div>}
+      {page === 'row' && <div className="app"><RowPage /></div>}
+      {page === 'week' && <div className="app"><WeekPage go={go} /></div>}
       {page === 'stamina' && <div className="app"><StaminaPage go={go} /></div>}
       {page === 'history' && <div className="app"><HistoryPage /></div>}
       {page === 'duel' && <DuelPage />}

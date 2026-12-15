@@ -79,8 +79,11 @@ export function WorldView(props: ViewProps & { weather: Weather }) {
       }
     };
 
+    // Rowing: the route becomes a river.
     const roadTex = roadTexture();
-    const roadMesh = new THREE.Mesh(buildRoadMesh(road), new THREE.MeshStandardMaterial({ map: roadTex, roughness: wet ? 0.35 : 0.85, metalness: wet ? 0.1 : 0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+    const roadMesh = kind === 'row'
+      ? new THREE.Mesh(buildRoadMesh(road, 16), new THREE.MeshStandardMaterial({ color: grey ? 0x5b86a8 : 0x3d8fd6, roughness: 0.12, metalness: 0.15, envMap: lights.env, envMapIntensity: 0.8, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }))
+      : new THREE.Mesh(buildRoadMesh(road), new THREE.MeshStandardMaterial({ map: roadTex, roughness: wet ? 0.35 : 0.85, metalness: wet ? 0.1 : 0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
     roadMesh.receiveShadow = high; scene.add(roadMesh);
     const boards = kmBoards(road, route.lengthM); scene.add(boards);
     const props3 = skyProps(grey ? 1 : 0.25); scene.add(props3.clouds, props3.peaks);

@@ -15,7 +15,7 @@ export interface Sample {
 const toSemicircles = (deg: number) => Math.round(deg * (2 ** 31 / 180));
 
 /** Encode recorded samples as a FIT activity file that Garmin Connect, Strava etc. accept. */
-export function encodeActivity(samples: Sample[], sport: 'cycling' | 'running' = 'cycling'): Uint8Array {
+export function encodeActivity(samples: Sample[], sport: 'cycling' | 'running' | 'rowing' = 'cycling'): Uint8Array {
   if (samples.length === 0) throw new Error('Nothing recorded yet');
   const start = samples[0].time;
   const end = samples[samples.length - 1].time;
@@ -50,7 +50,7 @@ export function encodeActivity(samples: Sample[], sport: 'cycling' | 'running' =
     timestamp: end, startTime: start, totalElapsedTime: elapsed, totalTimerTime: elapsed,
     totalDistance: last.distance, avgPower: avg('power'), maxPower: max('power'),
     avgHeartRate: avg('heartRate'), maxHeartRate: max('heartRate'), avgCadence: avg('cadence'),
-    sport, subSport: sport === 'cycling' ? 'virtualActivity' : 'treadmill',
+    sport, subSport: sport === 'cycling' ? 'virtualActivity' : sport === 'rowing' ? 'indoorRowing' : 'treadmill',
   };
   put(Profile.MesgNum.LAP, { ...summary, messageIndex: 0 });
   put(Profile.MesgNum.SESSION, { ...summary, messageIndex: 0, firstLapIndex: 0, numLaps: 1 });

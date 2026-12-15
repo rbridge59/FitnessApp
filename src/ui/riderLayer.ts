@@ -3,17 +3,18 @@ import * as THREE from 'three';
 import * as maplibregl from 'maplibre-gl';
 import type { CustomLayerInterface, CustomRenderMethodInput, Map as MlMap } from 'maplibre-gl';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { buildRider, buildRunner } from './models';
+import { buildRider, buildRower, buildRunner } from './models';
 
 export interface RiderState { lng: number; lat: number; headingDeg: number; cadence: number; speedMs: number; elevation: number; scale: number }
 
-export function createRiderLayer(kind: 'bike' | 'run' = 'bike', id = 'rider-3d'): CustomLayerInterface & { update(s: RiderState): void; setSun(dir: THREE.Vector3, color: string, intensity: number, ambient: number): void } {
+export function createRiderLayer(kind: 'bike' | 'run' | 'row' = 'bike', id = 'rider-3d'): CustomLayerInterface & { update(s: RiderState): void; setSun(dir: THREE.Vector3, color: string, intensity: number, ambient: number): void } {
   let map: MlMap;
   let renderer: THREE.WebGLRenderer;
   const scene = new THREE.Scene(), camera = new THREE.Camera();
   const rider = kind === 'bike' ? buildRider() : null;
   const runner = kind === 'run' ? buildRunner() : null;
-  scene.add((rider ?? runner)!.root);
+  const rower = kind === 'row' ? buildRower() : null;
+  scene.add((rider ?? runner ?? rower)!.root);
   const hemi = new THREE.HemisphereLight(0xdfeeff, 0x4a4038, 1.6); scene.add(hemi);
   const sun = new THREE.DirectionalLight(0xfff4e0, 2.4); sun.position.set(0.6, 1, 0.4); scene.add(sun);
   let state: RiderState | null = null;
@@ -41,8 +42,9 @@ export function createRiderLayer(kind: 'bike' | 'run' = 'bike', id = 'rider-3d')
       wheelAngle += (state.speedMs / 0.34) * dt;
       if (rider) { rider.pose(crank); rider.spin(wheelAngle); }
       if (runner) { runner.setSpeed(state.speedMs); runner.pose(crank); }
+      if (rower) rower.pose(crank);
 
-      (rider ?? runner)!.root.rotation.y = (-state.headingDeg * Math.PI) / 180;
+      (rider ?? runner ?? rower)!.root.rotation.y = (-state.headingDeg * Math.PI) / 180;
       const mc = maplibregl.MercatorCoordinate.fromLngLat([state.lng, state.lat], state.elevation);
       const s = mc.meterInMercatorCoordinateUnits() * state.scale;
       const model = new THREE.Matrix4()

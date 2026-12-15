@@ -190,3 +190,62 @@ export function buildRunner(kit: Kit = { ...DEFAULT_KIT, jersey: 0xf26b1d }) {
   pose(0);
   return { root, pose, setSpeed: (v: number) => { speedMs = v; } };
 }
+
+/** A single sculling boat with a rower. Faces -Z (bow first); the rower faces the stern (+Z). */
+export function buildRower(kit: Kit = { ...DEFAULT_KIT, jersey: 0x0ea5e9 }) {
+  const shirtM = mat(kit.jersey, 0.6, 0, { sheen: 0.15 }), shortsM = mat(kit.shorts, 0.65), skinM = mat(kit.skin, 0.65, 0, { sheen: 0.3 });
+  const hullM = mat(0xf8fafc, 0.25, 0.05, { clearcoat: 0.6 }), trimM = mat(0xf26b1d, 0.4), metalM = mat(0xb8c0cc, 0.3, 0.8), oarM = mat(0x1f2937, 0.4), bladeM = mat(0xf26b1d, 0.45), hairM = mat(0x3b2a1e, 0.8);
+  const root = new THREE.Group();
+  root.add(shadowDisc(1.2, 7.5));
+  const hull = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 12), hullM); hull.scale.set(0.24, 0.12, 3.6); hull.position.y = 0.08; hull.castShadow = true;
+  const deck = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.01, 5.2), trimM); deck.position.set(0, 0.2, 0);
+  const stretcher = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.2, 0.03), metalM); stretcher.position.set(0, 0.26, 0.62); stretcher.rotation.x = -0.6;
+  const seat = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.04, 0.24), oarM);
+  root.add(hull, deck, stretcher, seat);
+  const LOCK_Y = 0.42, INB = 0.88, OUTB = 2.0;
+  const locks = [-1, 1].map((sx) => { const l = new THREE.Vector3(sx * 0.8, LOCK_Y, -0.05); root.add(rod(new THREE.Vector3(sx * 0.2, 0.2, -0.3), l, 0.015, metalM), rod(new THREE.Vector3(sx * 0.2, 0.2, 0.2), l, 0.015, metalM)); return l; });
+  const torso = makeLimb(0.12, shirtM, 0.15), neck = makeLimb(0.045, skinM);
+  const pelvis = ball(0.14, shortsM, new THREE.Vector3(), 1.05, 0.8, 0.9);
+  const head = ball(0.1, skinM, new THREE.Vector3(), 0.95, 1.05, 1.05), hair = ball(0.103, hairM, new THREE.Vector3(), 0.95, 0.9, 1.05);
+  root.add(torso.group, neck.group, pelvis, head, hair);
+  const sides = [-1, 1].map((sx, i) => {
+    const thigh = makeLimb(0.07, shortsM, 0.055), shin = makeLimb(0.05, skinM, 0.036), up = makeLimb(0.045, shirtM, 0.04), lo = makeLimb(0.038, skinM, 0.032);
+    const oar = makeLimb(0.018, oarM, 0.022), blade = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.2, 0.02), bladeM); blade.castShadow = true;
+    const hand = ball(0.035, skinM, new THREE.Vector3());
+    root.add(thigh.group, shin.group, up.group, lo.group, oar.group, blade, hand);
+    return { sx, lock: locks[i], thigh, shin, up, lo, oar, blade, hand };
+  });
+  const sm = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+  const hip = new THREE.Vector3(), shoulder = new THREE.Vector3(), foot = new THREE.Vector3(), knee2 = new THREE.Vector3(), sh = new THREE.Vector3(), elbow = new THREE.Vector3(), hand = new THREE.Vector3(), bl = new THREE.Vector3(), dir = new THREE.Vector3();
+  function pose(phase: number) {
+    const t = ((phase / (Math.PI * 2)) % 1 + 1) % 1;
+    const d = t < 0.4 ? t / 0.4 : 1 - (t - 0.4) / 0.6; // 0 = catch, 1 = finish
+    const seatZ = -0.55 * sm(0, 0.6, d), lean = 0.45 - 0.8 * sm(0.3, 0.85, d), arms = sm(0.6, 1, d);
+    hip.set(0, 0.36, seatZ); seat.position.set(0, 0.27, seatZ);
+    shoulder.set(0, hip.y + Math.cos(lean) * 0.55, hip.z + Math.sin(lean) * 0.55);
+    torso.set(hip, shoulder); pelvis.position.copy(hip);
+    head.position.copy(shoulder).add(new THREE.Vector3(0, 0.2, Math.sin(lean) * 0.08)); hair.position.copy(head.position).add(new THREE.Vector3(0, 0.01, -0.01));
+    neck.set(shoulder, head.position.clone().add(new THREE.Vector3(0, -0.08, 0)));
+    const bladeUp = t < 0.38 ? 0 : t < 0.46 ? sm(0.38, 0.46, t) : t < 0.94 ? 1 : 1 - sm(0.94, 1, t);
+    for (const S of sides) {
+      foot.set(S.sx * 0.1, 0.3, 0.6);
+      const h = hip.clone().add(new THREE.Vector3(S.sx * 0.1, 0, 0));
+      const mid = h.clone().add(foot).multiplyScalar(0.5), half = h.distanceTo(foot) / 2;
+      knee2.copy(mid).add(new THREE.Vector3(S.sx * 0.03, Math.sqrt(Math.max(0, 0.46 * 0.46 - half * half)), 0));
+      S.thigh.set(h, knee2); S.shin.set(knee2, foot);
+      // Hands: reaching toward the stern at the catch, drawn to the chest at the finish.
+      const reach = shoulder.z + 0.62, drawn = shoulder.z + 0.14;
+      const bladeY = 0.03 + 0.3 * bladeUp;
+      hand.set(S.sx * 0.14, LOCK_Y - (bladeY - LOCK_Y) * (INB / OUTB), reach + (drawn - reach) * arms);
+      dir.copy(S.lock).sub(hand); dir.y = 0; dir.normalize();
+      bl.copy(S.lock).addScaledVector(dir, OUTB); bl.y = bladeY;
+      S.oar.set(hand, bl);
+      S.blade.position.copy(bl); S.blade.rotation.set(0, Math.atan2(dir.x, dir.z) + Math.PI / 2, bladeUp > 0.5 ? Math.PI / 2 * 0.9 : 0);
+      sh.copy(shoulder).add(new THREE.Vector3(S.sx * 0.18, -0.05, 0));
+      elbow.copy(sh).add(hand).multiplyScalar(0.5).add(new THREE.Vector3(S.sx * 0.12, -0.06 * (1 - arms) - 0.04, -0.06 * arms));
+      S.up.set(sh, elbow); S.lo.set(elbow, hand); S.hand.position.copy(hand);
+    }
+  }
+  pose(0);
+  return { root, pose };
+}

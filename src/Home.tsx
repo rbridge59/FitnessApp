@@ -1,8 +1,10 @@
-export type Page = 'home' | 'ride' | 'run' | 'stamina' | 'history' | 'duel' | 'darts' | 'health' | 'trainer' | 'pt' | 'coach' | 'food' | 'scan' | 'settings';
+export type Page = 'home' | 'ride' | 'run' | 'row' | 'week' | 'stamina' | 'history' | 'duel' | 'darts' | 'health' | 'trainer' | 'pt' | 'coach' | 'food' | 'scan' | 'settings';
 
 const TILES: { page: Page; title: string; text: string; icon: string; soon?: boolean; before?: () => void }[] = [
   { page: 'ride', title: 'Bike', text: 'Ride real-world routes in 3D on the KICKR, with the Climb, virtual gears and Zwift controllers.', icon: '🚴' },
   { page: 'run', title: 'Treadmill', text: 'Walking and running workouts that set the speed and incline for you.', icon: '🏃' },
+  { page: 'week', title: 'My week', text: 'A plan built around the days and time you have, with coach tips, zones that keep up with you, and workouts sent to your Garmin.', icon: '🗓️' },
+  { page: 'row', title: 'Rower', text: 'Row a river through the game world or real routes, with split, stroke rate and rowing workouts.', icon: '🚣' },
   { page: 'stamina', title: 'Stamina 10', text: 'A 10-week plan that alternates bike and treadmill to build your endurance. Shows your next session.', icon: '📈' },
   { page: 'run', title: 'Walk to 5K', text: 'A 9-week treadmill plan from walk/jog intervals to running 5 km. Picks up your next session.', icon: '👟', before: () => localStorage.setItem('run.workout', 'p5k-next') },
   { page: 'history', title: 'History', text: 'Every saved ride and run, with charts, and the option to download the .FIT file or upload it to Strava later.', icon: '🗂️' },

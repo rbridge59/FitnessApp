@@ -3,15 +3,16 @@
 import { getAppKey } from './strava';
 import { postOrQueue } from './api';
 import type { Sample } from './fit/exportFit';
+import { autoZonesAfter } from './coach/zonesStore';
 
 export interface LiveSnapshot {
-  kind: 'bike' | 'run' | 'strength'; state: string; name: string; elapsedS: number; distanceM: number;
+  kind: 'bike' | 'run' | 'row' | 'strength'; state: string; name: string; elapsedS: number; distanceM: number;
   speedKmh: number; exercise?: string; reps?: number; target?: number; formPct?: number; kg?: number; hr?: number; power?: number; cadence?: number; gradePct?: number; inclinePct?: number; gear?: number;
 }
 export interface WorkoutSummary {
-  kind: 'bike' | 'run' | 'strength'; name: string; start: string; durationS: number; distanceM: number;
+  kind: 'bike' | 'run' | 'row' | 'strength'; name: string; start: string; durationS: number; distanceM: number;
   avgSpeedKmh: number; reps?: number; formPct?: number; volumeKg?: number; avgHr?: number; maxHr?: number; avgPower?: number; maxPower?: number; climbM?: number; kcal?: number;
-  steps?: number; hasStream?: boolean;
+  steps?: number; hasStream?: boolean; strokes?: number; avgSpm?: number; plannedId?: string;
   /** Second-by-second data, sent to the server separately (not part of the stored summary). */
   samples?: Sample[];
 }
@@ -36,7 +37,7 @@ const avg = (v: (number | undefined)[]) => { const x = v.filter((n): n is number
 const max = (v: (number | undefined)[]) => { const x = v.filter((n): n is number => n !== undefined); return x.length ? Math.max(...x) : undefined; };
 
 /** Build a summary from recorded samples (1 per second). Returns null for very short sessions. */
-export function summarise(kind: 'bike' | 'run', name: string, samples: Sample[], climbM?: number, kcalIn?: number): WorkoutSummary | null {
+export function summarise(kind: 'bike' | 'run' | 'row', name: string, samples: Sample[], climbM?: number, kcalIn?: number): WorkoutSummary | null {
   if (samples.length < 60) return null;
   const first = samples[0], last = samples[samples.length - 1];
   const durationS = Math.round((last.time.getTime() - first.time.getTime()) / 1000);
@@ -61,6 +62,7 @@ export function saveWorkout(w: WorkoutSummary | null) {
   const { samples, ...summary } = w;
   void postKeep('/api/activity/workouts', summary);
   if (samples?.length) void postKeep(`/api/activity/stream?start=${encodeURIComponent(w.start)}`, packStream(samples));
+  if (samples?.length && w.kind !== 'strength') void autoZonesAfter(w.kind, samples).catch(() => {});
 }
 
 // ---- Second-by-second streams, packed as columns to keep them small ----

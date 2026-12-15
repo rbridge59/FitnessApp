@@ -1,3 +1,4 @@
+import { findPlanned } from '../plan/weekPlan';
 import { STAMINA_BIKE } from '../sim/stamina';
 import { useEffect, useMemo, useState } from 'react';
 import { BIKE_WORKOUTS, workoutLength, zoneFor, type BikeWorkout, type TargetNow } from '../sim/bikeWorkouts';
@@ -53,6 +54,7 @@ export function WorkoutPicker({ value, onChange, erg, setErg, ftp, setFtp, disab
         <select value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)}>
           <option value="">Free ride (follow the route's hills)</option>
           {BIKE_WORKOUTS.map((x) => <option key={x.id} value={x.id}>{x.name}{x.ramp ? '' : ` · ${Math.round(workoutLength(x) / 60)} min`}</option>)}
+          {value.startsWith('wk-') && findPlanned(value)?.bike && <option value={value}>My week: {findPlanned(value)!.title}</option>}
           <optgroup label="Stamina 10 plan">{STAMINA_BIKE.map((x) => <option key={x.id} value={x.id}>{x.name.replace('Stamina · ', '')}</option>)}</optgroup>
         </select>
         {w && <small>{w.description}</small>}

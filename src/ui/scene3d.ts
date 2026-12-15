@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { buildRider, buildRunner } from './models';
+import { buildRider, buildRower, buildRunner } from './models';
 import type { Other } from './Flyover';
 import type { SunPos } from './sun';
 import { skyFor } from './sun';
@@ -40,7 +40,8 @@ export function addLights(scene: THREE.Scene, renderer: THREE.WebGLRenderer, sun
 }
 
 type Model = { root: THREE.Object3D; pose(a: number): void; spin?(a: number): void; setSpeed?(v: number): void };
-const makeModel = (kind: 'bike' | 'run'): Model => (kind === 'bike' ? buildRider() : buildRunner());
+export type AthleteKind = 'bike' | 'run' | 'row';
+const makeModel = (kind: AthleteKind): Model => (kind === 'bike' ? buildRider() : kind === 'run' ? buildRunner() : buildRower());
 
 export interface Placement { pos: THREE.Vector3; fwd: THREE.Vector3 }
 
@@ -48,7 +49,7 @@ export interface Placement { pos: THREE.Vector3; fwd: THREE.Vector3 }
  * You and the others on the route. `place(distance)` turns a distance along the route into a scene position
  * (on the ground) and a forward direction.
  */
-export function createAthletes(scene: THREE.Scene, kind: 'bike' | 'run', env: THREE.Texture | null) {
+export function createAthletes(scene: THREE.Scene, kind: AthleteKind, env: THREE.Texture | null) {
   const me = makeModel(kind); scene.add(me.root);
   const all = new Map<string, { m: Model; shown: number; yaw: number | null; phase: number; tag: CSS2DObject; wheel: number }>();
   let myShown = 0, myYaw: number | null = null, crank = 0, wheel = 0;
@@ -87,7 +88,7 @@ export function createAthletes(scene: THREE.Scene, kind: 'bike' | 'run', env: TH
         x.shown += (t - x.shown) * Math.min(1, dt * 6);
         const q = place(x.shown); if (!q) continue;
         x.yaw = ease(x.yaw, yawOf(q.fwd), Math.min(1, dt * 2.5));
-        const cad = o.speedMs < 0.3 ? 0 : o.kind === 'bike' ? 85 : 70 + o.speedMs * 2;
+        const cad = o.speedMs < 0.3 ? 0 : o.kind === 'bike' ? 85 : o.kind === 'row' ? 24 : 70 + o.speedMs * 2;
         x.phase += (cad / 60) * Math.PI * 2 * dt; x.wheel += (o.speedMs / 0.34) * dt;
         x.m.root.position.copy(q.pos); x.m.root.rotation.y = x.yaw;
         x.m.setSpeed?.(o.speedMs); x.m.pose(x.phase); x.m.spin?.(x.wheel);

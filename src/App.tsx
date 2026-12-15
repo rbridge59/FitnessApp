@@ -22,6 +22,9 @@ import { api, type Profile } from './api';
 import { inDraft, makeRace, results as raceResults, stepRace, type Placing, type Race } from './sim/race';
 import { RaceLive, RacePicker, RaceResults, type RaceChoice } from './ui/RacePanels';
 import { getAppKey } from './strava';
+import { findPlanned, WEEK_PLAN } from './plan/weekPlan';
+import { CoachFeedback, CoachTips } from './ui/CoachTips';
+import { hrDrift, shapeBike } from './coach/tips';
 import './index.css';
 
 type RideState = 'idle' | 'riding' | 'paused' | 'finished';
@@ -61,7 +64,7 @@ export default function App() {
   const [raceView, setRaceView] = useState<Race | null>(null);
   const [raceDone, setRaceDone] = useState<Placing[] | null>(null);
   const [drafting, setDrafting] = useState(false);
-  const workout = raceChoice.on ? undefined : BIKE_WORKOUTS.find((w) => w.id === workoutId) ?? STAMINA_BIKE.find((w) => w.id === workoutId);
+  const workout = raceChoice.on ? undefined : BIKE_WORKOUTS.find((w) => w.id === workoutId) ?? STAMINA_BIKE.find((w) => w.id === workoutId) ?? (workoutId.startsWith('wk-') ? findPlanned(workoutId)?.bike : undefined);
   const lapping = !!workout || raceChoice.on;
   const [erg, setErg] = useState(() => localStorage.getItem('bike.erg') !== '0');
   const [ftp, setFtpState] = useState(() => +(localStorage.getItem('bike.ftp') ?? 0) || 200);
@@ -218,6 +221,7 @@ export default function App() {
     trainer?.setResistance({ gradePct: 0 });
     saveWorkout(summarise('bike', workout ? `${workout.name} (${route.name})` : route.name, r.samples, undefined, r.workJ / 1000));
     if (workout?.id.startsWith('st-')) void markDone(STAMINA_PLAN, workout.id);
+    if (workout?.id.startsWith('wk-')) void markDone(WEEK_PLAN, workout.id);
     if (workout?.ramp) {
       const f = ftpFromRamp(r.samples.map((x) => x.power ?? 0));
       setRampResult(f > 0 ? f : null);
@@ -380,6 +384,8 @@ export default function App() {
       <RacePicker value={raceChoice} onChange={setRaceChoice} disabled={state === 'riding'}
         distances={[{ m: Math.round(route.lengthM), label: `Full route (${(route.lengthM / 1000).toFixed(1)} km)` }, ...[3000, 5000, 10000, 20000, 40000].map((m) => ({ m, label: `${m / 1000} km${m > route.lengthM ? ' (laps)' : ''}` }))]}
         extra={<small className="muted">Bots are matched to your FTP ({ftp} W).</small>} />
+      {!raceChoice.on && workout && state !== 'finished' && <CoachTips shape={shapeBike(workout)} />}
+      {state === 'finished' && workout && <CoachFeedback shape={shapeBike(workout)} done={{ durationS: ride.current.elapsed, avgPower: avgN(ride.current.samples.map((x) => x.power)), avgHr: avgN(ride.current.samples.map((x) => x.heartRate)), hrDriftPct: hrDrift(ride.current.samples.map((x) => x.heartRate)) }} />}
       {!raceChoice.on && <WorkoutPicker value={workoutId} onChange={setWorkoutId} erg={erg} setErg={setErg} ftp={ftp} setFtp={setFtp} disabled={state === 'riding'} />}
       {!raceChoice.on && <PartnersPicker on={partners} setOn={setPartners} riderKg={rider.riderKg} hasGhost={!!ghost} ghostOn={ghostOn} setGhostOn={setGhostOn} ghostTime={ghost?.seconds} disabled={state === 'riding'} />}
 
@@ -426,3 +432,5 @@ function Metric({ label, value, unit, big, className = '' }: { label: string; va
     </div>
   );
 }
+
+function avgN(v: (number | undefined)[]) { const x = v.filter((n): n is number => !!n); return x.length ? Math.round(x.reduce((a, b) => a + b, 0) / x.length) : undefined; }

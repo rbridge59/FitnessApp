@@ -18,6 +18,11 @@ import { say } from './trainer/coach';
 import { localWeightKg, runKcalPerMin, stepsPerMin } from './sim/calories';
 import { getAppKey } from './strava';
 import { healthStates } from './health/api';
+import { findPlanned, WEEK_PLAN } from './plan/weekPlan';
+import { CoachFeedback, CoachTips } from './ui/CoachTips';
+import { hrDrift, shapeRun } from './coach/tips';
+import { localZones, saveZones } from './coach/zonesStore';
+import { kmhToPace } from './sim/zones';
 
 type RunState = 'idle' | 'countdown' | 'running' | 'paused' | 'finished';
 const FREE: Workout = { id: 'free', name: 'Free run (manual)', kind: 'run', description: 'You set speed and incline with the buttons or keys.', steps: [{ label: 'Free', minutes: 600, speedKmh: 0, inclinePct: 0 }] };
@@ -59,12 +64,20 @@ export function RunPage() {
     return () => { live = false; };
   }, [routeId]);
   useEffect(() => { localStorage.setItem('runFollowHills', followHills ? '1' : '0'); }, [followHills]);
-  const workout = workoutId === 'free' ? FREE : WORKOUTS.find((w) => w.id === workoutId) ?? PLAN_5K.find((w) => w.id === workoutId) ?? STAMINA_RUN.find((w) => w.id === workoutId) ?? WORKOUTS[0];
+  const planned = workoutId.startsWith('wk-') ? findPlanned(workoutId) : undefined;
+  const workout = workoutId === 'free' ? FREE : planned?.run ?? WORKOUTS.find((w) => w.id === workoutId) ?? PLAN_5K.find((w) => w.id === workoutId) ?? STAMINA_RUN.find((w) => w.id === workoutId) ?? WORKOUTS[0];
   const [planDone, setPlanDone] = useState(() => planDoneLocal('walk5k'));
   useEffect(() => { void fetchPlan('walk5k').then(setPlanDone); }, []);
   const completePlan = (id: string) => {
     if (id.startsWith('p5k-')) void markDone('walk5k', id).then(setPlanDone);
     if (id.startsWith('st-')) void markDone(STAMINA_PLAN, id);
+    if (id.startsWith('wk-')) void markDone(WEEK_PLAN, id);
+    // A 30-minute run test sets your threshold pace (about 98% of the 30-minute average).
+    const tt = run.current.samples.filter((x) => x.speed > 1.5);
+    if (/time trial|run test/i.test(workout.name) && tt.length >= 1500) {
+      const kmh = Math.round(((tt.reduce((a, x) => a + x.speed, 0) / tt.length) * 3.6 * 0.98) * 10) / 10;
+      void saveZones({ thresholdKmh: kmh }, `30-minute run test: ${kmhToPace(kmh)} /km threshold`);
+    }
   };
   const planNext = PLAN_5K.find((w) => !planDone.includes(w.id));
   useEffect(() => { if (workoutId === 'p5k-next') setWorkoutId(planNext?.id ?? 'p5k-1-1'); }, [workoutId, planNext]);
@@ -201,7 +214,7 @@ export function RunPage() {
           }
           setRaceView({ ...race, bots: race.bots.map((b) => ({ ...b })) });
         }
-        if (!stepAt(workout, r.elapsed)) { stopBelt(); setState('finished'); if (/^(p5k|st)-/.test(workout.id)) { completePlan(workout.id); say('Session complete. Well done!'); } saveWorkout(withSteps(summarise('run', workout.name, r.samples, r.climb, kcalOf(r)), r)); }
+        if (!stepAt(workout, r.elapsed)) { stopBelt(); setState('finished'); if (/^(p5k|st|wk)-/.test(workout.id)) { completePlan(workout.id); say('Session complete. Well done!'); } saveWorkout(withSteps(summarise('run', workout.name, r.samples, r.climb, kcalOf(r)), r)); }
       }
       reportLive({ kind: 'run', state: state === 'running' || state === 'countdown' ? 'riding' : state, name: route ? `${workout.name} · ${route.name}` : workout.name, elapsedS: r.elapsed, distanceM: r.distance, speedKmh: L.speed ?? 0, hr: L.hr === undefined ? undefined : Math.round(L.hr), inclinePct: L.incline ?? 0 });
       setView({ speed: L.speed ?? 0, incline: L.incline ?? 0, distance: r.distance, elapsed: r.elapsed, hr: Math.round(L.hr ?? 0), targetSpeed: tSpeed, targetIncline: tIncline, step: at?.index ?? -1, remaining: at?.remaining ?? 0, kcal: kcalOf(r), kcalSource: r.tmKcal > 0 ? 'tm' : 'est', steps: Math.round(garmin.current.seen ? garmin.current.delta + (r.steps - garmin.current.estAt) : r.steps), stepsSource: garmin.current.seen ? 'garmin' : 'est' });
@@ -223,7 +236,7 @@ export function RunPage() {
   };
   const pause = () => { stopBelt(); setState('paused'); };
   const finish = () => { stopBelt(); tm?.setIncline(0); setState('finished');
-    if (/^(p5k|st)-/.test(workout.id) && (run.current.elapsed >= totalSeconds(workout) * 0.9 || (workout.id === 'p5k-9-3' && run.current.distance >= 5000))) completePlan(workout.id);
+    if (/^(p5k|st|wk)-/.test(workout.id) && (run.current.elapsed >= totalSeconds(workout) * 0.9 || (workout.id === 'p5k-9-3' && run.current.distance >= 5000))) completePlan(workout.id);
     saveWorkout(withSteps(summarise('run', workout.name, run.current.samples, run.current.climb, kcalOf(run.current)), run.current)); };
   const voice = useVoiceCommands(state === 'running' || state === 'paused' || state === 'countdown', {
     stop: ['stop', 'emergency'], pause: ['pause', 'hold on'], resume: ['resume', 'go', 'start', 'continue'],
@@ -332,6 +345,7 @@ export function RunPage() {
         <div className="panel">
           <label>Workout{' '}
             <select value={workoutId} onChange={(e) => setWorkoutId(e.target.value)} disabled={state !== 'idle' && state !== 'finished'}>
+              {planned && <option value={planned.id}>My week: {planned.title}</option>}
               <optgroup label="Walking">{WORKOUTS.filter((w) => w.kind === 'walk').map((w) => <option key={w.id} value={w.id}>{w.name} ({Math.round(totalSeconds(w) / 60)} min)</option>)}</optgroup>
               <optgroup label="Running">{WORKOUTS.filter((w) => w.kind === 'run').map((w) => <option key={w.id} value={w.id}>{w.name} ({Math.round(totalSeconds(w) / 60)} min)</option>)}</optgroup>
               <optgroup label="Walk to 5K plan">{PLAN_5K.map((w) => <option key={w.id} value={w.id}>{planDone.includes(w.id) ? '✓ ' : ''}Week {w.week}, run {w.day} ({Math.round(totalSeconds(w) / 60)} min)</option>)}</optgroup>
@@ -340,6 +354,7 @@ export function RunPage() {
             </select>
           </label>
           <p className="muted">{workout.description}</p>
+          {workout !== FREE && <CoachTips shape={shapeRun(workout, localZones().thresholdKmh)} />}
           <div className="plan5k">
             <div><strong>Walk to 5K</strong> · {planDone.length} of {PLAN_5K.length} runs done</div>
             <div className="progress"><div style={{ width: `${(planDone.length / PLAN_5K.length) * 100}%` }} /></div>
@@ -377,6 +392,7 @@ export function RunPage() {
         </div>
       )}
 
+      {state === 'finished' && view.elapsed > 0 && workout !== FREE && <CoachFeedback shape={shapeRun(workout, localZones().thresholdKmh)} done={{ durationS: view.elapsed, plannedS: totalSeconds(workout), avgHr: avgOf(run.current.samples.map((x) => x.heartRate)), hrDriftPct: hrDrift(run.current.samples.map((x) => x.heartRate)) }} />}
       {state === 'finished' && view.elapsed > 0 && (
         <div className="panel">
           <button onClick={saveFit}>Save .FIT</button>{' '}
@@ -393,3 +409,5 @@ export function RunPage() {
 function kcalOf(r: { kcalEst: number; tmKcal: number }) { return r.tmKcal > 0 ? r.tmKcal : r.kcalEst; }
 
 function withSteps<T extends { steps?: number } | null>(w: T, r: { steps: number }): T { if (w) w.steps = Math.round(r.steps); return w; }
+
+function avgOf(v: (number | undefined)[]) { const x = v.filter((n): n is number => !!n); return x.length ? Math.round(x.reduce((a, b) => a + b, 0) / x.length) : undefined; }

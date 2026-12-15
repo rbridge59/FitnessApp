@@ -23,11 +23,11 @@ export type CameraMode = 'chase' | 'overhead';
 interface Live { distance: number; speedMs: number; at: number; cadence: number; mode: CameraMode; grade: number; others: Other[] }
 
 /** Someone else on the same route (shown as a 3D rider or runner with a name tag). */
-export interface Other { id: string; kind: 'bike' | 'run'; distance: number; speedMs: number; label: string }
+export interface Other { id: string; kind: 'bike' | 'run' | 'row'; distance: number; speedMs: number; label: string }
 
 export type ViewStyle = MapLook | 'photoreal' | 'world';
 export type Quality = 'high' | 'balanced';
-export interface ViewProps { route: Route; distance: number; gradePct: number; mode: CameraMode; cadence: number; speedMs: number; kind: 'bike' | 'run'; others: Other[]; time: TimeOfDay; quality: Quality; onFail: (why: string) => void }
+export interface ViewProps { route: Route; distance: number; gradePct: number; mode: CameraMode; cadence: number; speedMs: number; kind: 'bike' | 'run' | 'row'; others: Other[]; time: TimeOfDay; quality: Quality; onFail: (why: string) => void }
 
 const VIEWS: { id: ViewStyle; label: string }[] = [
   { id: 'cartoon', label: 'Cartoon map' }, { id: 'satellite', label: 'Satellite map' },
@@ -44,7 +44,7 @@ export function sunVector(az: number, alt: number) {
 }
 
 /** 3D view that follows the rider along a real-world route, in one of several styles. */
-export function Flyover({ route, distance, gradePct, mode, cadence, speedMs, kind = 'bike', others = [] }: { route: Route; distance: number; gradePct: number; mode: CameraMode; cadence: number; speedMs: number; kind?: 'bike' | 'run'; others?: Other[] }) {
+export function Flyover({ route, distance, gradePct, mode, cadence, speedMs, kind = 'bike', others = [] }: { route: Route; distance: number; gradePct: number; mode: CameraMode; cadence: number; speedMs: number; kind?: 'bike' | 'run' | 'row'; others?: Other[] }) {
   const [view, setView] = useState<ViewStyle>(() => stored('mapLook', ['cartoon', 'satellite', 'photoreal', 'world'] as const, 'cartoon'));
   const [time, setTime] = useState<TimeOfDay>(() => stored('viewTime', ['now', 'morning', 'midday', 'evening', 'night'] as const, 'midday'));
   const [quality, setQuality] = useState<Quality>(() => stored('gfx', ['high', 'balanced'] as const, 'high'));
@@ -98,7 +98,7 @@ function MapView({ look, route, distance, gradePct, mode, cadence, speedMs, kind
       m.addSource('route', { type: 'geojson', data: { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: coords } } });
       m.addLayer({
         id: 'route-line', type: 'line', source: 'route', layout: { 'line-join': 'round', 'line-cap': 'round' },
-        paint: { 'line-color': '#ff8a2a', 'line-opacity': 0.55, 'line-width': ['interpolate', ['exponential', 2], ['zoom'], 14, 3, 18, 10, 21, 60] },
+        paint: { 'line-color': kind === 'row' ? '#2f7fd8' : '#ff8a2a', 'line-opacity': kind === 'row' ? 0.85 : 0.55, 'line-width': ['interpolate', ['exponential', 2], ['zoom'], 14, kind === 'row' ? 6 : 3, 18, kind === 'row' ? 22 : 10, 21, kind === 'row' ? 140 : 60] },
       }, 'buildings');
       m.addSource('rider', { type: 'geojson', data: { type: 'Point', coordinates: [start.lon, start.lat] } });
       m.addLayer({ id: 'rider-dot', type: 'circle', source: 'rider', maxzoom: 17, paint: { 'circle-radius': 7, 'circle-color': '#2b6fff', 'circle-stroke-color': '#fff', 'circle-stroke-width': 2 } });
@@ -139,7 +139,7 @@ function MapView({ look, route, distance, gradePct, mode, cadence, speedMs, kind
         if (!p || !b || !a) continue;
         const want = bearing(b, a);
         x.heading = x.heading === null ? want : lerpAngle(x.heading, want, Math.min(1, dt * 2.5));
-        const cad = o.speedMs < 0.3 ? 0 : o.kind === 'bike' ? 85 : 70 + o.speedMs * 2;
+        const cad = o.speedMs < 0.3 ? 0 : o.kind === 'bike' ? 85 : o.kind === 'row' ? 24 : 70 + o.speedMs * 2;
         x.layer.update({ lng: p.lon, lat: p.lat, headingDeg: x.heading, cadence: cad, speedMs: o.speedMs, elevation: groundAt(p.lon, p.lat, x.shown), scale: live.current.mode === 'chase' ? 1 : 10 });
         x.tag.setLngLat([p.lon, p.lat]);
         (x.tag.getElement() as HTMLElement).textContent = o.label;
