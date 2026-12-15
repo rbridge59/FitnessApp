@@ -74,15 +74,24 @@ export function PhotorealView(props: ViewProps) {
       const toScene = (lat: number, lon: number, h: number) => { tiles.group.updateMatrixWorld(); return ell.getCartographicToPosition((lat * Math.PI) / 180, (lon * Math.PI) / 180, h, v.clone()).applyMatrix4(tiles.group.matrixWorld); };
       const ray = new THREE.Raycaster(); const down = new THREE.Vector3(0, -1, 0);
       const groundCache = new Map<number, number>(); // per 5 m of route: tile surface height in scene Y
-      let geoid = 50; // tiles use ellipsoid heights; the route uses sea level. Learnt from the first hits.
+      let geoid = 50; // tiles use ellipsoid heights; the route uses sea level. Learnt from the hits.
+      let lastGround: number | null = null;
+      // Finer tiles keep arriving, so forget cached heights whenever new ones load (at most once a second).
+      let dirty = false, lastClear = 0;
+      tiles.addEventListener('load-model', () => { dirty = true; });
       const groundAt = (d: number, p: THREE.Vector3) => {
         const k = Math.round(d / 5);
         const hit = groundCache.get(k);
         if (hit !== undefined) return hit;
-        ray.set(new THREE.Vector3(p.x, p.y + 400, p.z), down);
-        const h = ray.intersectObject(tiles.group, true)[0];
-        if (h) { groundCache.set(k, h.point.y); if (groundCache.size > 4000) groundCache.clear(); return h.point.y; }
-        return p.y;
+        // Cast from well above: the route's own heights can be hundreds of metres out (or missing).
+        ray.set(new THREE.Vector3(p.x, Math.max(p.y, lastGround ?? p.y) + 3000, p.z), down);
+        ray.far = 8000;
+        const hits = ray.intersectObject(tiles.group, true);
+        if (!hits.length) return null;
+        // Prefer the surface nearest where we were (so trees and bridges overhead don't lift us); first time, the top.
+        const h = lastGround === null ? hits[0] : hits.reduce((a, x) => (Math.abs(x.point.y - lastGround!) < Math.abs(a.point.y - lastGround!) ? x : a));
+        groundCache.set(k, h.point.y); if (groundCache.size > 4000) groundCache.clear();
+        return h.point.y;
       };
       let lastRay = 0;
       const place = (d: number): Placement | null => {
@@ -91,9 +100,10 @@ export function PhotorealView(props: ViewProps) {
         const pos = toScene(a.lat, a.lon, elevationAt(route, d) + geoid);
         const fwd = toScene(c.lat, c.lon, 0).sub(toScene(b.lat, b.lon, 0)); fwd.y = 0; fwd.normalize();
         const now = performance.now();
+        if (dirty && now - lastClear > 1000) { dirty = false; lastClear = now; groundCache.clear(); }
         const cached = groundCache.get(Math.round(d / 5));
         if (cached !== undefined) pos.y = cached;
-        else if (now - lastRay > 60) { lastRay = now; const g = groundAt(d, pos); if (g !== pos.y) { geoid += (g - pos.y) * 0.5; pos.y = g; } }
+        else if (now - lastRay > 60) { lastRay = now; const g = groundAt(d, pos); if (g !== null) { geoid += g - pos.y; pos.y = g; lastGround = g; } }
         return { pos, fwd };
       };
 
