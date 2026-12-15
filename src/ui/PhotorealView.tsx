@@ -58,10 +58,16 @@ export function PhotorealView(props: ViewProps) {
       tiles.errorTarget = quality === 'high' ? 8 : 16;
       tiles.setCamera(cam); tiles.setResolutionFromRenderer(cam, renderer);
       scene.add(tiles.group);
-      let failed = 0;
-      tiles.addEventListener('load-error', (e: { error?: Error }) => {
-        if (++failed === 3) onFail(`Google's 3D tiles didn't load (${e.error?.message ?? 'error'}). Check the key has the Map Tiles API turned on and allows this site.`);
-      });
+      // Give up quickly (and fall back to another view) if Google refuses the key or no tiles arrive.
+      let gotTiles = false, gaveUp = false;
+      const giveUp = (why: string) => { if (gaveUp || stop) return; gaveUp = true; onFail(why); };
+      const explain = (m: string) => /\b(400|401|403)\b/.test(m) ? `Google refused the key (${m}). Check the Map Tiles API is turned on, billing is set up, and the key allows https://fitness.russellbridge.co.uk/*.`
+        : /\b429\b/.test(m) ? 'Google says the daily limit for 3D tiles has been reached. Try again tomorrow, or raise the "root requests" quota for the Map Tiles API.'
+        : `Google's 3D tiles didn't load (${m}).`;
+      tiles.addEventListener('load-model', () => { gotTiles = true; });
+      tiles.addEventListener('load-error', (e: { error?: Error }) => { if (!gotTiles) giveUp(explain(e.error?.message ?? 'error')); });
+      const timer = setTimeout(() => { if (!gotTiles) giveUp("Google's 3D tiles didn't arrive within 25 seconds. Showing the map instead."); }, 25000);
+      cleanups.push(() => clearTimeout(timer));
 
       // Route distance → scene position. Height comes from the tiles themselves (ray cast straight down).
       const ell = tiles.ellipsoid, v = new THREE.Vector3();
@@ -105,7 +111,8 @@ export function PhotorealView(props: ViewProps) {
           lights.light.target.position.copy(r.place.pos); lights.light.position.copy(r.place.pos).add(lights.light.position.clone().sub(lights.light.target.position).normalize().multiplyScalar(100));
           sky.dome.position.copy(cam.position);
         }
-        cam.updateMatrixWorld(); tiles.update();
+        cam.updateMatrixWorld();
+        try { tiles.update(); } catch (e) { giveUp(explain((e as Error).message)); }
         renderer.render(scene, cam); labels.render(scene, cam);
         if (now - creditT > 2000) {
           creditT = now;
@@ -117,7 +124,7 @@ export function PhotorealView(props: ViewProps) {
       const onResize = () => { renderer.setSize(box.clientWidth, box.clientHeight); labels.setSize(box.clientWidth, box.clientHeight); cam.aspect = box.clientWidth / box.clientHeight; cam.updateProjectionMatrix(); tiles.setResolutionFromRenderer(cam, renderer); };
       const ro = new ResizeObserver(onResize); ro.observe(box);
       cleanups.push(() => { ro.disconnect(); tiles.dispose(); draco.dispose(); renderer.dispose(); renderer.domElement.remove(); labels.domElement.remove(); });
-    })().catch((e) => onFail(`Photoreal view failed: ${(e as Error).message}`));
+    })().catch((e) => { if (!stop) onFail(`Photoreal view failed: ${(e as Error).message}`); });
     return () => { stop = true; cancelAnimationFrame(raf); cleanups.forEach((f) => f()); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [route, kind, time, quality]);

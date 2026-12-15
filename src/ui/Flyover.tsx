@@ -51,7 +51,7 @@ export function Flyover({ route, distance, gradePct, mode, cadence, speedMs, kin
   const [weather, setWeather] = useState<Weather>(() => stored('weather', ['clear', 'cloudy', 'rain', 'fog'] as const, 'clear'));
   const [notice, setNotice] = useState('');
   const pick = (v: ViewStyle) => { localStorage.setItem('mapLook', v); setView(v); setNotice(''); };
-  const props: ViewProps = { route, distance, gradePct, mode, cadence, speedMs, kind, others, time, quality, onFail: (why) => { const n = view === 'cartoon' ? 'satellite' : 'cartoon'; localStorage.setItem('mapLook', n); setView(n); setNotice(why); } };
+  const props: ViewProps = { route, distance, gradePct, mode, cadence, speedMs, kind, others, time, quality, onFail: (why) => { const n: ViewStyle = view === 'cartoon' ? 'satellite' : 'cartoon'; localStorage.setItem('mapLook', n); setView(n); setNotice(why); } };
   return (
     <>
       {view === 'photoreal' ? <PhotorealView key="p" {...props} /> : view === 'world' ? <WorldView key="w" {...props} weather={weather} /> : <MapView key={view} look={view} {...props} />}

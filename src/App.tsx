@@ -79,8 +79,8 @@ export default function App() {
   useEffect(() => {
     if (!getAppKey()) return;
     api<{ profile: Profile & { ftpHistory?: number[] } }>('/api/profile').then(({ profile }) => {
-      if (profile.ftp) setFtp(profile.ftp);
-      if (profile.ftpHistory?.length) setFtpHistory(profile.ftpHistory);
+      if (profile?.ftp) setFtp(profile.ftp);
+      if (profile?.ftpHistory?.length) setFtpHistory(profile.ftpHistory);
     }, () => {});
   }, []);
   const saveFtp = async (n: number) => {
