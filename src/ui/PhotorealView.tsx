@@ -130,8 +130,10 @@ export function PhotorealView(props: ViewProps) {
   }, [route, kind, time, quality]);
 
   return (
-    <div ref={el} className="flyover photoreal">
-      {credits && <div className="tile-credits">{credits}</div>}
+    <div className="flyover photoreal">
+      {/* The 3D canvas lives in its own box that React never touches (an empty-string child made React clear it). */}
+      <div ref={el} className="photoreal-canvas" />
+      {credits ? <div className="tile-credits">{credits}</div> : null}
     </div>
   );
 }

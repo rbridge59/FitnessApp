@@ -589,3 +589,4 @@ td.warn { color: #ffb36b; font-weight: 600; }
 button.link { background: none; border: none; color: #7aa7ff; padding: 4px 0; box-shadow: none; }
 .week button.wk-main { display: grid; grid-template-columns: 110px 1fr auto; width: 100%; align-items: center; gap: 10px; background: #1b2130; color: #e6e9ef; border: 1px solid #2a3140; border-radius: 8px; padding: 8px 12px; margin: 4px 0; text-align: left; font-weight: 500; }
 .week button.wk-main:hover { border-color: #3d7bff; }
+.photoreal-canvas { position: absolute; inset: 0; }
