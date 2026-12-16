@@ -24,3 +24,19 @@ The Health page opens on three daily scores, each 0–100, with their own tabs:
 Also on Today: nutrition from the food log, water and caffeine (with caffeine still active at 10 pm, 5-hour half-life), energy from Garmin body battery and stress, vitals against your 30-day range, the journal check-in, goals and the weekly review.
 
 Server: `GET /api/insights` returns these under `scores` (additive). Water, caffeine and alcohol go to `/api/log/habit` (`{ time, kind, amount }`), same app key as the other logs, and are included in the export.
+
+## Early illness warning (Health > Today, and a morning phone alert)
+
+Several overnight numbers moving together often show up a day or two before you feel ill. Each is compared with your own usual (median of the 30 days before, leaving out the last two days):
+
+| Signal | Counts when | Counts double when |
+|---|---|---|
+| Resting heart rate | 4+ bpm above usual | 7+ bpm |
+| HRV | 15% below | 25% below |
+| Breathing rate (sleep) | 1+ br/min above | 2+ |
+| Temperature (skin/wrist, if your watch or Apple Health has it) | 0.4 °C above | 0.8 °C |
+| Blood oxygen | 2 points below | 4 points |
+| Garmin stress | 8 above | 15 above |
+| How you feel | energy 1–2 in the check-in (1 point), or the note mentions feeling ill, a cold, sore throat… (2 points) | |
+
+A signal that has lasted two days adds a point. **Warning** needs at least two body signals and 4+ points: the Today card turns amber, today's suggestion becomes rest, My week swaps today's hard session for an easy one, and the phone alert "You may be coming down with something" goes out once between 7 am and noon (turn it off in Settings > Alerts). **Watch** (3+ points from two signals) only shows a card. It needs at least a week of history for each signal. It is a nudge, not a diagnosis.

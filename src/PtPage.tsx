@@ -6,9 +6,19 @@ import { saveWorkout } from './activity';
 import { addMyNote, getPt, logSession, setMyPlan, type PtDoc } from './pt/api';
 import { BUILT_IN, bottomReps, nextKg, restAfter, sessionStats, type ExerciseLog, type PtPlan, type SessionLog } from './pt/programme';
 import { Notes, PlanEditor, PlanSummary } from './pt/PlanEditor';
+import { findExercise } from './library/exercises';
+import { ExerciseDetail } from './library/ExercisesPage';
+
+/** "How to" button that opens the library entry (demo, steps, mistakes) right inside the session. */
+function HowTo({ name }: { name: string }) {
+  const [open, setOpen] = useState(false);
+  const ex = findExercise(name);
+  if (!ex) return null;
+  return <><button className="link xl-how" onClick={() => setOpen((v) => !v)}>{open ? 'Hide how-to' : 'How to ▸'}</button>{open && <div style={{ flexBasis: '100%' }}><ExerciseDetail ex={ex} compact /></div>}</>;
+}
 
 export function PtPage() {
-  return <><header><h1>PT sessions</h1></header><KeyGate><PtBody /></KeyGate></>;
+  return <><header><h1>PT sessions</h1><a href="#/exercises" className="small">📖 Exercise library</a></header><KeyGate><PtBody /></KeyGate></>;
 }
 
 function PtBody() {
@@ -166,7 +176,7 @@ function SessionRunner({ plan, dayIdx, logs, onDone, onCancel }: { plan: PtPlan;
         const prev = lastFor(x.name);
         return (
           <section key={xi} className="panel pt-ex">
-            <div className="row wrap"><b>{x.name}</b><span className="muted small">{x.sets} × {x.reps}{x.note ? ` · ${x.note}` : ''} · rest {x.restSec}s</span></div>
+            <div className="row wrap"><b>{x.name}</b><span className="muted small">{x.sets} × {x.reps}{x.note ? ` · ${x.note}` : ''} · rest {x.restSec}s</span><HowTo name={x.name} /></div>
             {prev && <div className="muted small">Last time: {prev.sets.map((s) => `${s.reps ?? '?'}${s.kg ? `@${s.kg}` : ''}${s.missed ? '✗' : ''}`).join(', ')}</div>}
             <table className="sets">
               <thead><tr><th>Set</th><th>Reps</th><th>kg</th><th></th></tr></thead>

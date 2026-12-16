@@ -19,8 +19,10 @@ import { currentUser } from './auth.ts';
 import { RowPage } from './RowPage.tsx';
 import { WeekPage } from './WeekPage.tsx';
 import { ZoneToast } from './ui/ZonesPanel.tsx';
+import { ExercisesPage } from './library/ExercisesPage.tsx';
+import { ChallengesPage } from './social/ChallengesPage.tsx';
 
-const PAGES: Page[] = ['home', 'ride', 'run', 'row', 'week', 'stamina', 'history', 'duel', 'darts', 'health', 'trainer', 'pt', 'coach', 'food', 'scan', 'settings'];
+const PAGES: Page[] = ['home', 'ride', 'run', 'row', 'week', 'stamina', 'history', 'duel', 'darts', 'health', 'trainer', 'pt', 'coach', 'food', 'scan', 'settings', 'exercises', 'challenges'];
 const fromHash = (): Page => { const p = location.hash.replace('#/', '') as Page; return PAGES.includes(p) ? p : 'home'; };
 
 function Root() {
@@ -41,6 +43,7 @@ function Root() {
         <button className={page === 'trainer' ? 'on' : ''} onClick={() => go('trainer')}>Trainer</button>
         <button className={page === 'pt' ? 'on' : ''} onClick={() => go('pt')}>PT</button>
         {(currentUser()?.role === 'coach' || currentUser()?.role === 'admin') && <button className={page === 'coach' ? 'on' : ''} onClick={() => go('coach')}>Coach</button>}
+        <button className={page === 'challenges' ? 'on' : ''} onClick={() => go('challenges')}>Challenges</button>
         <button className={page === 'darts' ? 'on' : ''} onClick={() => go('darts')}>Darts</button>
         <button className={page === 'health' ? 'on' : ''} onClick={() => go('health')}>Health</button>
         <button className={page === 'food' ? 'on' : ''} onClick={() => go('food')}>Food</button>
@@ -63,6 +66,8 @@ function Root() {
       {page === 'settings' && <div className="app"><SettingsPage /></div>}
       {page === 'trainer' && <div className="app"><TrainerPage /></div>}
       {page === 'pt' && <div className="app"><PtPage /></div>}
+      {page === 'exercises' && <div className="app"><ExercisesPage /></div>}
+      {page === 'challenges' && <div className="app"><ChallengesPage /></div>}
       {page === 'coach' && <div className="app"><CoachPage /></div>}
       {page === 'health' && <div className="app"><HealthPage /></div>}
     </>
