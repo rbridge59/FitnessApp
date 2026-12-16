@@ -14,7 +14,11 @@ import { StravaPanel } from './ui/StravaPanel';
 import { ControllersPanel } from './ui/ControllersPanel';
 import { GEAR_COUNT, NEUTRAL_GEAR, gearFactor, resistanceForGear } from './sim/gears';
 import { stravaUpload, type StravaStatus, garminUpload } from './strava';
-import { reportLive, saveWorkout, summarise } from './activity';
+import { reportLive, saveWorkout, summarise, withScore } from './activity';
+import { scoreBike, type SessionScore } from './coach/score';
+import { ScorePanel } from './ui/ScorePanel';
+import { WPrimeGauge } from './ui/WPrimeGauge';
+import { localWprime, setLocalWprime, stepWbal, suggestWprime, wbalSeries } from './sim/wbal';
 import { BIKE_WORKOUTS, ftpFromRamp, targetAt, type TargetNow } from './sim/bikeWorkouts';
 import { ghostDistance, ghostGap, loadGhost, offerGhost, type Ghost } from './sim/ghosts';
 import { BadgesPanel, PACE_PARTNERS, PartnersPicker, RaceBoard, WorkoutHud, WorkoutPicker, type Racer } from './ui/TrainingPanels';
@@ -108,8 +112,14 @@ export default function App() {
 
   // Live values are kept in refs and copied to `view` a few times a second.
   const live = useRef<BikeData & { hr?: number }>({});
-  const ride = useRef({ distance: 0, speed: 0, elapsed: 0, samples: [] as Sample[], lastSample: 0, workJ: 0 });
-  const [view, setView] = useState({ power: 0, cadence: 0, hr: 0, speed: 0, distance: 0, elapsed: 0, grade: 0, ele: 0, kcal: 0 });
+  const [wPrime, setWPrimeState] = useState(localWprime);
+  const setWPrime = (j: number) => { setWPrimeState(j); setLocalWprime(j); };
+  const [wbalOn, setWbalOn] = useState(() => localStorage.getItem('bike.wbalOn') !== '0');
+  useEffect(() => { localStorage.setItem('bike.wbalOn', wbalOn ? '1' : '0'); }, [wbalOn]);
+  const [score, setScore] = useState<SessionScore | null>(null);
+  const freshRide = () => ({ distance: 0, speed: 0, elapsed: 0, samples: [] as Sample[], lastSample: 0, workJ: 0, wbal: localWprime(), minWbal: localWprime() });
+  const ride = useRef(freshRide());
+  const [view, setView] = useState({ power: 0, cadence: 0, hr: 0, speed: 0, distance: 0, elapsed: 0, grade: 0, ele: 0, kcal: 0, wbal: localWprime() });
 
   useEffect(() => { localStorage.setItem('rider', JSON.stringify(rider)); }, [rider]);
 
@@ -159,6 +169,7 @@ export default function App() {
         r.distance += r.speed * dt;
         r.elapsed += dt;
         r.workJ += Math.max(0, power) * dt;
+        r.wbal = stepWbal(r.wbal, power, dt, ftp, wPrime); r.minWbal = Math.min(r.minWbal, r.wbal);
         if (workout) {
           tgt = targetAt(workout, r.elapsed, ftp);
           if (erg) trainer?.setTargetPower(tgt.watts);
@@ -208,36 +219,40 @@ export default function App() {
       reportLive({ kind: 'bike', state, name: route.name, elapsedS: r.elapsed, distanceM: r.distance, speedKmh: r.speed * 3.6, hr: live.current.hr === undefined ? undefined : Math.round(live.current.hr), power, cadence: Math.round(live.current.cadence ?? 0), gradePct: grade, gear });
       setView({
         power, cadence: Math.round(live.current.cadence ?? 0), hr: Math.round(live.current.hr ?? 0),
-        speed: r.speed * 3.6, distance: r.distance, elapsed: r.elapsed, grade, ele: elevationAt(route, lapD(r.distance)), kcal: r.workJ / 1000,
+        speed: r.speed * 3.6, distance: r.distance, elapsed: r.elapsed, grade, ele: elevationAt(route, lapD(r.distance)), kcal: r.workJ / 1000, wbal: r.wbal,
       });
     }, DT * 1000);
     return () => clearInterval(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state, route, rider, difficulty, trainer, hrm, gear, workout, erg, ftp, partners, ghost, ghostOn, lapping]);
+  }, [state, route, rider, difficulty, trainer, hrm, gear, workout, erg, ftp, partners, ghost, ghostOn, lapping, wPrime]);
 
   function finishWorkout() {
     const r = ride.current;
     setState('finished');
     trainer?.setResistance({ gradePct: 0 });
-    saveWorkout(summarise('bike', workout ? `${workout.name} (${route.name})` : route.name, r.samples, undefined, r.workJ / 1000));
+    const sc = workout ? scoreBike(workout, r.samples, ftp) : null;
+    setScore(sc);
+    const sum = withScore(summarise('bike', workout ? `${workout.name} (${route.name})` : route.name, r.samples, undefined, r.workJ / 1000), workout?.id, sc);
+    saveWorkout(sum && { ...sum, minWbalPct: Math.round((r.minWbal / wPrime) * 100) });
+    const biggerW = suggestWprime(wbalSeries(r.samples.map((x) => x.power), ftp, wPrime), wPrime);
     if (workout?.id.startsWith('st-')) void markDone(STAMINA_PLAN, workout.id);
     if (workout?.id.startsWith('wk-')) void markDone(WEEK_PLAN, workout.id);
     if (workout?.ramp) {
       const f = ftpFromRamp(r.samples.map((x) => x.power ?? 0));
       setRampResult(f > 0 ? f : null);
-    } else setNote('Workout complete. Nice work.');
+    } else setNote(`Workout complete. Nice work.${biggerW ? ` You went past an empty W′, so yours is bigger than ${(wPrime / 1000).toFixed(1)} kJ: about ${(biggerW / 1000).toFixed(1)} kJ (change it in the settings below).` : ''}`);
     setBadgeRefresh((n) => n + 1);
   }
 
   const start = () => {
     if (state === 'idle' || state === 'finished') setUpload({ state: 'idle' });
-    if (state === 'idle' || state === 'finished') { ride.current = { distance: 0, speed: 0, elapsed: 0, samples: [], lastSample: 0, workJ: 0 }; bots.current = {}; rampLow.current = 0; setRampResult(null); setNote(''); setRaceDone(null);
+    if (state === 'idle' || state === 'finished') { ride.current = freshRide(); bots.current = {}; rampLow.current = 0; setRampResult(null); setNote(''); setRaceDone(null); setScore(null);
       raceRef.current = raceChoice.on ? makeRace('bike', raceChoice.distanceM || route.lengthM, raceChoice.size, raceChoice.difficulty) : null; setRaceView(raceRef.current); }
     setState('riding');
   };
   // Keep a record of the ride when it is reset or the page is left.
   useEffect(() => () => saveWorkout(summarise('bike', route.name, ride.current.samples, undefined, ride.current.workJ / 1000)), [route]);
-  const reset = () => { saveWorkout(summarise('bike', route.name, ride.current.samples, undefined, ride.current.workJ / 1000)); reportLive({ kind: 'bike', state: 'idle', name: route.name, elapsedS: 0, distanceM: 0, speedKmh: 0 }, true); ride.current = { distance: 0, speed: 0, elapsed: 0, samples: [], lastSample: 0, workJ: 0 }; bots.current = {}; raceRef.current = null; setRaceView(null); setRaceDone(null); setRacers([]); setTarget(null); setState('idle'); trainer?.setResistance({ gradePct: 0 }); };
+  const reset = () => { saveWorkout(summarise('bike', route.name, ride.current.samples, undefined, ride.current.workJ / 1000)); reportLive({ kind: 'bike', state: 'idle', name: route.name, elapsedS: 0, distanceM: 0, speedKmh: 0 }, true); ride.current = freshRide(); bots.current = {}; raceRef.current = null; setRaceView(null); setRaceDone(null); setRacers([]); setTarget(null); setState('idle'); trainer?.setResistance({ gradePct: 0 }); };
 
   const buildFit = async () => {
     const { encodeActivity } = await import('./fit/exportFit'); // FIT SDK is large; load on demand
@@ -337,6 +352,7 @@ export default function App() {
         <p className="hint">Load a GPX route (from Strava, Komoot or Garmin Connect) below to ride it in 3D. Built-in routes show the elevation profile only.</p>
       )}
 
+      {wbalOn && state !== 'idle' && state !== 'finished' && <WPrimeGauge bal={view.wbal} w0={wPrime} cp={ftp} power={view.power} target={workout && !workout.ramp ? target?.watts : undefined} remainingS={workout && !workout.ramp ? target?.remaining : undefined} />}
       {workout && target && state !== 'idle' && <WorkoutHud w={workout} target={target} power={view.power} erg={erg} t={view.elapsed} ftp={ftp} />}
       {rampResult !== null && (
         <section className="panel ramp-result">
@@ -385,6 +401,7 @@ export default function App() {
         distances={[{ m: Math.round(route.lengthM), label: `Full route (${(route.lengthM / 1000).toFixed(1)} km)` }, ...[3000, 5000, 10000, 20000, 40000].map((m) => ({ m, label: `${m / 1000} km${m > route.lengthM ? ' (laps)' : ''}` }))]}
         extra={<small className="muted">Bots are matched to your FTP ({ftp} W).</small>} />
       {!raceChoice.on && workout && state !== 'finished' && <CoachTips shape={shapeBike(workout)} />}
+      {state === 'finished' && <ScorePanel score={score} />}
       {state === 'finished' && workout && <CoachFeedback shape={shapeBike(workout)} done={{ durationS: ride.current.elapsed, avgPower: avgN(ride.current.samples.map((x) => x.power)), avgHr: avgN(ride.current.samples.map((x) => x.heartRate)), hrDriftPct: hrDrift(ride.current.samples.map((x) => x.heartRate)) }} />}
       {!raceChoice.on && <WorkoutPicker value={workoutId} onChange={setWorkoutId} erg={erg} setErg={setErg} ftp={ftp} setFtp={setFtp} disabled={state === 'riding'} />}
       {!raceChoice.on && <PartnersPicker on={partners} setOn={setPartners} riderKg={rider.riderKg} hasGhost={!!ghost} ghostOn={ghostOn} setGhostOn={setGhostOn} ghostTime={ghost?.seconds} disabled={state === 'riding'} />}
@@ -415,6 +432,10 @@ export default function App() {
         </label>
         <label>Bike weight (kg)
           <input type="number" min={5} max={30} value={rider.bikeKg} onChange={(e) => setRider({ ...rider, bikeKg: +e.target.value || DEFAULT_RIDER.bikeKg })} />
+        </label>
+        <label>W′ (kJ): energy above FTP
+          <input type="number" min={5} max={60} step={0.5} value={wPrime / 1000} onChange={(e) => setWPrime(Math.max(5000, Math.min(60000, (+e.target.value || 20) * 1000)))} />
+          <small><input type="checkbox" checked={wbalOn} onChange={(e) => setWbalOn(e.target.checked)} /> Show W′ balance while riding. Most riders are 15–25 kJ.</small>
         </label>
         <label>Trainer difficulty: {difficulty}%
           <input type="range" min={0} max={100} step={5} value={difficulty} onChange={(e) => setDifficulty(+e.target.value)} />

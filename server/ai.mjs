@@ -91,3 +91,36 @@ export async function labelFromPhoto(base64, mediaType) {
   if (!response.parsed_output) throw new Error('The AI reply could not be read.');
   return response.parsed_output;
 }
+
+const PlanEdit = z.object({
+  actions: z.array(z.object({
+    op: z.enum(['move', 'skip', 'change', 'add', 'avail']),
+    id: z.string().nullable().describe('Session id for move, skip and change'),
+    date: z.string().nullable().describe('YYYY-MM-DD: new date for move, date for add'),
+    machine: z.enum(['bike', 'run', 'row', 'strength']).nullable(),
+    type: z.enum(['recovery', 'endurance', 'long', 'tempo', 'sweetspot', 'threshold', 'vo2', 'sprint', 'test', 'strength']).nullable(),
+    minutes: z.number().nullable(),
+    weekday: z.number().nullable().describe('For avail: 0 = Monday ... 6 = Sunday'),
+  })),
+  reply: z.string(),
+});
+
+/** Turn a typed request ("busy Thursday, move my long ride") into changes to the training plan. */
+export async function planEdit({ text, today, sessions }) {
+  const response = await getClient().messages.parse({
+    model: MODEL,
+    max_tokens: 4000,
+    output_config: { effort: 'low', format: zodOutputFormat(PlanEdit) },
+    system: `You rearrange one person's training week from what they type. You get today's date and their planned sessions (id, date, weekday, machine, type, minutes, done). Reply with actions:
+- move: id + date (YYYY-MM-DD) to put a session on another day. Prefer a day with nothing planned, keep hard sessions (long, threshold, vo2, sprint, sweetspot, test) apart and in the same week if possible.
+- skip: id, to drop a session.
+- change: id + any of type, minutes, machine.
+- add: date, machine, type, minutes for a new session.
+- avail: weekday (0 = Monday) + minutes (0 = can no longer train that day), only when they say it is permanent ("every", "from now on", "Thursdays").
+Only touch sessions that are not done and dated today or later unless asked. Use only ids from the list. If you can't tell what they want, return no actions and ask in the reply. The reply is one or two plain British English sentences saying what you changed. Set fields you don't use to null.`,
+    messages: [{ role: 'user', content: `Today is ${today}.\nSessions:\n${JSON.stringify(sessions)}\n\nMy request: ${text}` }],
+  });
+  check(response);
+  if (!response.parsed_output) throw new Error('The AI reply could not be read.');
+  return response.parsed_output;
+}

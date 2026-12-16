@@ -171,6 +171,8 @@ export const ALERTS = {
   goalBehind: 'Behind on a weekly goal',
   weekly: 'Weekly summary ready (Sunday evening)',
   checkin: 'Daily mood check-in reminder',
+  planAdapt: "My week: today's session changed for your recovery (morning)",
+  weeklyReport: 'My week: weekly training report (Monday morning)',
 };
 const hourOf = (t) => new Date(t).getHours();
 const inQuiet = (p, now) => { const h = hourOf(now), a = p.quietStart ?? 22, b = p.quietEnd ?? 7; return a > b ? h >= a || h < b : h >= a && h < b; };

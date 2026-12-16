@@ -7,8 +7,9 @@ import { loadRoute } from './routing.mjs';
 import { makeHass } from './hass.mjs';
 import { makeGarmin } from './garmin.mjs';
 import { als, makeAuth, tooMany, checkPassword } from './auth.mjs';
-import { pickSensors, pickScoreSensors, dailyScores, readiness, goalProgress, adaptGoal, weekSummary, dueAlerts, calorieTarget, toCsv, GOAL_TYPES, ALERTS, weekStart } from './wellbeing.mjs';
-import { aiConfigured, weeklyReview, mealFromPhoto, labelFromPhoto } from './ai.mjs';
+import { pickSensors, pickScoreSensors, dailyScores, readiness, goalProgress, adaptGoal, weekSummary, dueAlerts, calorieTarget, toCsv, GOAL_TYPES, ALERTS, weekStart, dayKey } from './wellbeing.mjs';
+import { aiConfigured, weeklyReview, mealFromPhoto, labelFromPhoto, planEdit } from './ai.mjs';
+import { adaptPlan, undoAdapt, weeklyReport, reportWeek } from './planadapt.mjs';
 
 const ROUTES = JSON.parse(await readFile(new URL('./routes.json', import.meta.url), 'utf8'));
 
@@ -145,8 +146,62 @@ async function forEveryone(fn) {
   if (!users.length) return fn();
   for (const u of users) await als.run({ uid: u.id, user: u }, fn).catch((e) => console.error(`${u.email}:`, e.message));
 }
-setInterval(() => { forEveryone(() => runAlerts()).catch((e) => console.error('Alerts:', e.message)); }, 15 * 60_000);
-setTimeout(() => { forEveryone(() => runAlerts()).catch(() => {}); }, 30_000);
+
+// ---------- My week: morning recovery check and the Monday report ----------
+async function adaptNow({ force = false } = {}) {
+  const plan = await loadDoc('weekplan', null);
+  if (!plan?.cache) return { plan, applied: null, recovery: null };
+  const ctx = hassAllowed() ? await gather() : null;
+  const recovery = ctx ? dailyScores(ctx).recovery : null;
+  const done = (await loadDoc('plans', {})).week ?? [];
+  const out = adaptPlan(plan, { recovery, done, force });
+  if (out.plan !== plan) await saveDoc('weekplan', out.plan);
+  return { ...out, recovery };
+}
+async function reportFor(current = false) {
+  const [plan, plans, workouts, profile] = await Promise.all([loadDoc('weekplan', null), loadDoc('plans', {}), loadWorkouts(), loadDoc('profile', {})]);
+  let history = [];
+  if (hassAllowed()) { try { history = dailyScores(await gather()).history; } catch { /* no health data */ } }
+  return weeklyReport({ plan, done: plans.week ?? [], workouts, profile, history, from: reportWeek(Date.now(), current) });
+}
+async function runPlanJobs() {
+  const profile = await loadDoc('profile', {});
+  const h = new Date().getHours(), dow = (new Date().getDay() + 6) % 7;
+  const canNotify = hassAllowed() && profile.notifyService && profile.alertsOn !== false;
+  const state = await loadDoc('alerts-state', { sent: {}, log: [] });
+  const tell = async (id, title, message, key) => {
+    if (!canNotify || profile.alerts?.[id] === false || state.sent[id] === key) return;
+    try {
+      await hass.notify(profile.notifyService, title, message);
+      state.sent[id] = key;
+      state.log = [{ at: new Date().toISOString(), id, title, message }, ...state.log].slice(0, 50);
+      await saveDoc('alerts-state', state);
+    } catch (e) { console.error('Notify failed:', e.message); }
+  };
+  // Morning: once last night's sleep has synced, check today's session against recovery.
+  if (h >= 6 && h < 11) {
+    const plan = await loadDoc('weekplan', null);
+    const today = dayKey(Date.now());
+    if (plan?.cache && plan.adaptedOn !== today && hassAllowed()) {
+      const ctx = await gather();
+      const rec = dailyScores(ctx).recovery;
+      // Wait for sleep data unless it's getting late in the morning.
+      if (rec.parts?.some((p) => p.key === 'sleep') || h >= 9) {
+        const { applied } = await adaptNow();
+        if (applied) await tell('planAdapt', "Today's session changed", `${applied.message} Open My week to undo.`, applied.date);
+      }
+    }
+  }
+  // Monday morning: last week's report.
+  if (dow === 0 && h >= 8) {
+    const r = await reportFor(false);
+    await saveDoc('weekreport', r);
+    if (r.plan.planned || r.training.sessions) await tell('weeklyReport', r.headline, r.lines.slice(0, 4).join(' '), `r${r.week}`);
+  }
+}
+
+setInterval(() => { forEveryone(() => runAlerts()).catch((e) => console.error('Alerts:', e.message)); forEveryone(() => runPlanJobs()).catch((e) => console.error('Plan jobs:', e.message)); }, 15 * 60_000);
+setTimeout(() => { forEveryone(() => runAlerts()).catch(() => {}); forEveryone(() => runPlanJobs()).catch(() => {}); }, 30_000);
 
 const EXPORTABLE = { workouts: () => loadWorkouts(), body: () => loadJson(BODY()), mood: () => loadDoc('mood', []), food: () => loadDoc('food', []), goals: () => loadDoc('goals', []), habits: () => loadDoc('habit', []) };
 
@@ -275,7 +330,7 @@ async function handle(req, res, who) {
       if (url.pathname === '/api/activity/workouts') {
         const list = await loadWorkouts();
         if (req.method === 'POST') {
-          const w = JSON.parse((await readBody(req, 8192)).toString());
+          const w = JSON.parse((await readBody(req, 32768)).toString());
           if (!w?.start || !['bike', 'run', 'row', 'strength'].includes(w.kind)) return send(res, 400, { error: 'Bad workout' });
           const next = [w, ...list.filter((x) => x.start !== w.start)].slice(0, 1000);
           await mkdir(udir(), { recursive: true });
@@ -311,7 +366,7 @@ async function handle(req, res, who) {
 
 
     // ---------- Profile, goals, logs, insights, alerts, export (all private) ----------
-    const COACH = /^\/api\/(profile|goals|log\/(mood|food|habit)|insights(\/ai)?|food\/(photo|label)|alerts\/(services|test|log)|export|plans|config)$/;
+    const COACH = /^\/api\/(profile|goals|log\/(mood|food|habit)|insights(\/ai)?|food\/(photo|label)|alerts\/(services|test|log)|export|plans|config|weekplan(\/(adapt|report|ai))?)$/;
     if (COACH.test(url.pathname)) {
       if (!authed) return send(res, 401, { error: 'Please sign in' });
       const p = url.pathname;
@@ -354,6 +409,21 @@ async function handle(req, res, who) {
       if (p === '/api/weekplan') {
         if (req.method === 'PUT') { const b = await jsonBody(req); if (JSON.stringify(b).length > 200_000) return send(res, 400, { error: 'Too big' }); await saveDoc('weekplan', b); return send(res, 200, b); }
         return send(res, 200, { plan: await loadDoc('weekplan', null) });
+      }
+      if (p === '/api/weekplan/adapt' && req.method === 'POST') {
+        const b = await jsonBody(req);
+        if (b.undo) { const plan = undoAdapt(await loadDoc('weekplan', null)); await saveDoc('weekplan', plan); return send(res, 200, { plan, applied: null }); }
+        const { plan, applied, recovery } = await adaptNow({ force: !!b.force });
+        return send(res, 200, { plan, applied, recovery: recovery ? { score: recovery.score, parts: recovery.parts } : null, hass: hassAllowed() });
+      }
+      if (p === '/api/weekplan/report' && req.method === 'GET') return send(res, 200, { report: await reportFor(url.searchParams.get('current') === '1') });
+      if (p === '/api/weekplan/ai' && req.method === 'POST') {
+        if (!aiConfigured()) return send(res, 409, { error: "I couldn't work that out. Try wording like \"busy Thursday\", \"move my long ride to Sunday\" or \"only 30 minutes on Friday\". (Add ANTHROPIC_API_KEY in Settings > Connections to understand anything you type.)" });
+        const b = await jsonBody(req);
+        const text = String(b.text ?? '').slice(0, 500), today = /^\d{4}-\d{2}-\d{2}$/.test(b.today ?? '') ? b.today : new Date().toISOString().slice(0, 10);
+        const sessions = (Array.isArray(b.sessions) ? b.sessions : []).slice(0, 40);
+        if (!text.trim()) return send(res, 400, { error: 'Type what you want to change' });
+        return send(res, 200, await planEdit({ text, today, sessions }));
       }
       if (p === '/api/profile') {
         if (req.method === 'PUT') { const b = await jsonBody(req); await saveDoc('profile', b); invalidate(); return send(res, 200, b); }

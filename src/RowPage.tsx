@@ -6,7 +6,9 @@ import { HeartRateMonitor } from './ble/heartRate';
 import { ROW_WORKOUTS, rowLength, rowStepAt, type RowWorkout } from './sim/rowWorkouts';
 import type { Sample } from './fit/exportFit';
 import { garminUpload, stravaUpload } from './strava';
-import { reportLive, saveWorkout, summarise } from './activity';
+import { reportLive, saveWorkout, summarise, withScore } from './activity';
+import { scoreRow, type SessionScore } from './coach/score';
+import { ScorePanel } from './ui/ScorePanel';
 import { WORLD_ROUTES, loadWorldRoute } from './sim/worldRoutes';
 import type { Route } from './sim/route';
 import { Flyover, type CameraMode, type Other } from './ui/Flyover';
@@ -84,7 +86,12 @@ export function RowPage() {
       if (i > 0) { const from = Math.max(0, warm), t = (s[i].time.getTime() - s[from].time.getTime()) / 1000, d = s[i].distance - s[from].distance; if (d > 1500) { const split = Math.round((t / d) * 500); setSplit2k(split); void saveZones({ split2kS: split }, `2K test: ${fmtSplit(split)} /500 m`); } }
     }
   };
-  const save = () => saveWorkout(summarise('row', workout.name, run.current.samples, 0, kcalOf(run.current)));
+  const [score, setScore] = useState<SessionScore | null>(null);
+  const save = () => {
+    const sc = workout !== FREE && run.current.samples.length >= 60 ? scoreRow(workout, run.current.samples, split2k) : null;
+    if (sc) setScore(sc);
+    saveWorkout(withScore(summarise('row', workout.name, run.current.samples, 0, kcalOf(run.current)), workout === FREE ? undefined : workout.id, sc));
+  };
   useEffect(() => {
     let last = performance.now();
     const id = setInterval(() => {
@@ -121,7 +128,7 @@ export function RowPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state, workout, split2k]);
 
-  const begin = () => {
+  const begin = () => { setScore(null);
     if (state === 'idle' || state === 'finished') {
       run.current = { elapsed: 0, distance: 0, lastDist: live.current.dist ?? -1, samples: [], lastSample: 0, step: -1, strokes0: -1, strokes: 0, kcalEst: 0, kcal0: -1, kcalRower: 0 };
       setUpload({ state: 'idle' }); setRaceDone(null); lastEvent.current = '';
@@ -214,6 +221,7 @@ export function RowPage() {
       )}
       {state === 'finished' && view.elapsed > 0 && (
         <>
+          <ScorePanel score={score} />
           <CoachFeedback shape={shape} done={{ durationS: view.elapsed, plannedS: total || undefined, avgHr: avg(run.current.samples.map((s) => s.heartRate)), hrDriftPct: hrDrift(run.current.samples.map((s) => s.heartRate)) }} />
           <div className="panel">
             <button onClick={() => void saveFit()}>Save .FIT</button>{' '}

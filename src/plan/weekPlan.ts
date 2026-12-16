@@ -18,8 +18,29 @@ export interface PlanSetup {
 export interface Planned {
   id: string; date: string; week: number; machine: Machine; type: SessionType; title: string; description: string; minutes: number;
   bike?: BikeWorkout; run?: Workout; row?: RowWorkout;
+  /** Set when the session was changed from the original plan (by your recovery, a typed request or by hand). */
+  changed?: { by: ChangeBy; note: string; was?: string };
+  skipped?: boolean;
+  added?: boolean;
 }
-export interface StoredPlan { setup: PlanSetup; moves: Record<string, string>; created: string }
+export type ChangeBy = 'recovery' | 'text' | 'you';
+/** A change to one planned session. The workout is rebuilt from the new type and length. */
+export interface Change { type?: SessionType; minutes?: number; machine?: Machine; skip?: boolean; by: ChangeBy; note: string; at: string }
+/** A session added on top of the generated plan. */
+export interface Added { id: string; date: string; machine: Machine; type: SessionType; minutes: number; note?: string }
+/** What the server sees of each session (it can't build workouts itself), for recovery checks and the weekly report. */
+export interface CacheItem { id: string; date: string; machine: Machine; type: SessionType; title: string; minutes: number; skipped?: boolean }
+export interface StoredPlan {
+  setup: PlanSetup; moves: Record<string, string>; created: string;
+  changes?: Record<string, Change>; added?: Added[];
+  /** Ease off or swap sessions when recovery is poor (on unless turned off). */
+  autoAdapt?: boolean;
+  /** Day (YYYY-MM-DD) the recovery check last ran. */
+  adaptedOn?: string;
+  cache?: CacheItem[];
+  /** The last recovery check that changed something (set by the server). */
+  lastAdapt?: { date: string; ids: string[]; addedIds: string[]; message: string; recovery: number; undone?: boolean };
+}
 
 export const GOALS: { id: Goal; label: string; text: string }[] = [
   { id: 'fitness', label: 'All-round fitness', text: 'A mix of everything you have, with some strength.' },
@@ -138,15 +159,40 @@ function assign(minutes: number[], rs: Role[]): Map<number, Role> {
   return out;
 }
 
+const titleOf = (machine: Machine, type: SessionType) => type === 'test' ? (machine === 'bike' ? 'FTP ramp test' : machine === 'run' ? '30-minute run test' : machine === 'row' ? '2K row test' : 'Strength') : machine === 'strength' ? 'Strength session' : `${TYPE_NAME[type]} ${MACHINE_NAME[machine].toLowerCase()}`;
+export const thrOf = (s: PlanSetup) => s.thrKmh ?? (s.level === 'new' ? 9 : s.level === 'regular' ? 11 : 12.5);
+/** Progression factor for a week (1-based): intervals get longer through each block. */
+export const progressOf = (week: number) => { const w = Math.max(0, week - 1); return Math.min(1.4, 1 + 0.07 * (w - Math.floor(w / 4))); };
+
+/** One session with its workout built for the machine, type and length. */
+export function makeSession(s: PlanSetup, o: { id: string; date: string; week: number; machine: Machine; type: SessionType; minutes: number; p?: number; thr?: number; phase?: string }): Planned {
+  const { id, date, week, machine } = o;
+  let type = o.type;
+  if (machine === 'strength') type = 'strength';
+  else if (type === 'strength') type = 'endurance';
+  const M = Math.max(15, Math.round(o.minutes));
+  const p = o.p ?? progressOf(week), thr = o.thr ?? thrOf(s);
+  const title = titleOf(machine, type);
+  const desc = `Week ${week}${o.phase ? ` (${o.phase})` : ''}. ${type === 'strength' ? 'Follow your PT programme or the Trainer full-body plan.' : `About ${M} minutes.`}`;
+  const pl: Planned = { id, date, week, machine, type, title, description: desc, minutes: M };
+  if (machine === 'bike') pl.bike = type === 'test' ? { ...BIKE_WORKOUTS[0], id } : bikeW(id, title, desc, M, type, p);
+  if (machine === 'run') pl.run = runW(id, title, desc, type === 'test' ? 39 : M, type, p, thr, s.level);
+  if (machine === 'row') pl.row = rowW(id, title, desc, M, type, p);
+  if (pl.bike && !pl.bike.ramp) pl.minutes = Math.round(pl.bike.intervals.reduce((a, i) => a + i.seconds, 0) / 60);
+  if (pl.run) pl.minutes = Math.round(pl.run.steps.reduce((a, x) => a + x.minutes, 0));
+  if (pl.row) pl.minutes = Math.round(pl.row.steps.reduce((a, x) => a + x.seconds, 0) / 60);
+  return pl;
+}
+
 export function buildPlan(s: PlanSetup): Planned[] {
   const cardio = (['bike', 'run', 'row'] as Machine[]).filter((m) => s.machines[m]);
   if (!cardio.length) cardio.push('bike');
-  const thr = s.thrKmh ?? (s.level === 'new' ? 9 : s.level === 'regular' ? 11 : 12.5);
+  const thr = thrOf(s);
   const avail = s.minutes.filter((m) => m >= 20).length;
   const out: Planned[] = [];
   for (let w = 0; w < s.weeks; w++) {
     const lastWeek = w === s.weeks - 1 && s.weeks >= 4, recovery = !lastWeek && (w + 1) % 4 === 0;
-    const p = Math.min(1.4, 1 + 0.07 * (w - Math.floor(w / 4)));
+    const p = progressOf(w + 1);
     const vol = recovery ? 0.7 : lastWeek ? 0.8 : Math.min(1, 0.85 + 0.05 * (w % 4));
     const third = w / Math.max(1, s.weeks - 1);
     const keyType: SessionType = s.level === 'new' && third < 0.5 ? 'tempo' : third < 0.34 ? (w % 2 ? 'sweetspot' : 'tempo') : third < 0.67 ? 'threshold' : 'vo2';
@@ -156,13 +202,12 @@ export function buildPlan(s: PlanSetup): Planned[] {
     const main: Machine = s.goal === 'bike' && s.machines.bike ? 'bike' : s.goal === 'run' && s.machines.run ? 'run' : cardio[w % cardio.length];
     let rot = w;
     const other = () => { const list = cardio.length > 1 ? cardio.filter((m) => m !== main) : cardio; return list[rot++ % list.length]; };
-    let testsDone = 0;
     for (const [day, role] of [...map.entries()].sort((a, b) => a[0] - b[0])) {
       const date = addDays(s.start, w * 7 + day);
       const M = Math.max(20, Math.round((s.minutes[day] * (role === 'long' ? 1 : role === 'strength' ? 0.8 : 0.9) * vol) / 5) * 5);
       let machine: Machine, type: SessionType;
       if (role === 'strength') { machine = 'strength'; type = 'strength'; }
-      else if (lastWeek && (role === 'key' || role === 'key2')) { machine = role === 'key' ? main : other(); type = 'test'; testsDone++; }
+      else if (lastWeek && (role === 'key' || role === 'key2')) { machine = role === 'key' ? main : other(); type = 'test'; }
       else if (role === 'long') { machine = s.goal === 'endurance' ? cardio[w % cardio.length] : main; type = 'long'; }
       else if (role === 'key') { machine = main; type = recovery ? 'tempo' : keyType; }
       else if (role === 'key2') { machine = other(); type = recovery ? 'endurance' : key2Type; }
@@ -171,18 +216,8 @@ export function buildPlan(s: PlanSetup): Planned[] {
       if (machine === 'run' && s.level === 'new' && type === 'long') type = 'endurance';
       const id = `wk-${date}-${machine}`;
       const phase = recovery ? 'easier week' : lastWeek ? 'test week' : `build ${(w % 4) + 1}`;
-      const title = type === 'test' ? (machine === 'bike' ? 'FTP ramp test' : machine === 'run' ? '30-minute run test' : machine === 'row' ? '2K row test' : 'Strength') : machine === 'strength' ? 'Strength session' : `${TYPE_NAME[type]} ${MACHINE_NAME[machine].toLowerCase()}`;
-      const desc = `Week ${w + 1} (${phase}). ${type === 'strength' ? 'Follow your PT programme or the Trainer full-body plan.' : `About ${M} minutes.`}`;
-      const pl: Planned = { id, date, week: w + 1, machine, type, title, description: desc, minutes: M };
-      if (machine === 'bike') pl.bike = type === 'test' ? { ...BIKE_WORKOUTS[0], id } : bikeW(id, title, desc, M, type, p);
-      if (machine === 'run') pl.run = runW(id, title, desc, type === 'test' ? 39 : M, type, p, thr, s.level);
-      if (machine === 'row') pl.row = rowW(id, title, desc, M, type, p);
-      if (pl.bike && !pl.bike.ramp) pl.minutes = Math.round(pl.bike.intervals.reduce((a, i) => a + i.seconds, 0) / 60);
-      if (pl.run) pl.minutes = Math.round(pl.run.steps.reduce((a, x) => a + x.minutes, 0));
-      if (pl.row) pl.minutes = Math.round(pl.row.steps.reduce((a, x) => a + x.seconds, 0) / 60);
-      out.push(pl);
+      out.push(makeSession(s, { id, date, week: w + 1, machine, type, minutes: M, p, thr, phase }));
     }
-    void testsDone;
   }
   return out;
 }
@@ -193,7 +228,21 @@ export function localPlan(): StoredPlan | null { try { return JSON.parse(localSt
 export function keepLocal(p: StoredPlan | null) { if (p) localStorage.setItem(KEY, JSON.stringify(p)); else localStorage.removeItem(KEY); }
 export function sessionsOf(p: StoredPlan | null): Planned[] {
   if (!p) return [];
-  return buildPlan(p.setup).map((s) => (p.moves[s.id] ? { ...s, date: p.moves[s.id] } : s)).sort((a, b) => a.date.localeCompare(b.date));
+  const weekOf = (date: string) => Math.max(1, Math.floor((Date.parse(`${date}T12:00:00`) - Date.parse(`${p.setup.start}T12:00:00`)) / (7 * 86400_000)) + 1);
+  const base = [...buildPlan(p.setup), ...(p.added ?? []).map((a) => ({ ...makeSession(p.setup, { ...a, week: weekOf(a.date) }), added: true, changed: { by: 'text' as ChangeBy, note: a.note ?? 'Added' } }))];
+  return base.map((s0) => {
+    let s = p.moves[s0.id] ? { ...s0, date: p.moves[s0.id] } : s0;
+    const c = p.changes?.[s.id];
+    if (c) {
+      if (c.skip) s = { ...s, skipped: true, changed: { by: c.by, note: c.note, was: s.title } };
+      else {
+        const rebuilt = makeSession(p.setup, { id: s.id, date: s.date, week: s.week, machine: c.machine ?? s.machine, type: c.type ?? s.type, minutes: c.minutes ?? s.minutes });
+        s = { ...rebuilt, description: s.description.replace(/About \d+ minutes\./, `About ${rebuilt.minutes} minutes.`), added: s.added, changed: { by: c.by, note: c.note, was: s.title === rebuilt.title && s.minutes === rebuilt.minutes ? undefined : `${s.title}, ${s.minutes} min` } };
+      }
+    }
+    return s;
+  }).sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
 }
+export const cacheOf = (p: StoredPlan | null): CacheItem[] => sessionsOf(p).map((s) => ({ id: s.id, date: s.date, machine: s.machine, type: s.type, title: s.title, minutes: s.minutes, ...(s.skipped ? { skipped: true } : {}) }));
 export const findPlanned = (id: string) => sessionsOf(localPlan()).find((s) => s.id === id);
 export const WEEK_PLAN = 'week';
