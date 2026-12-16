@@ -8,7 +8,9 @@ import { markDone, planDone as fetchPlan, planDoneLocal, resetPlan } from './pla
 import { WORKOUTS, stepAt, targetSpeed, totalSeconds, type Workout } from './sim/workouts';
 import type { Sample } from './fit/exportFit';
 import { garminUpload, stravaUpload } from './strava';
-import { reportLive, saveWorkout, summarise } from './activity';
+import { reportLive, saveWorkout, summarise, withScore } from './activity';
+import { scoreRun, type SessionScore } from './coach/score';
+import { ScorePanel } from './ui/ScorePanel';
 import { WORLD_ROUTES, loadWorldRoute } from './sim/worldRoutes';
 import { gradeAt, type Route } from './sim/route';
 import { Flyover, type CameraMode } from './ui/Flyover';
@@ -37,6 +39,7 @@ function loadNum(k: string, d: number) { const v = Number(localStorage.getItem(k
 export function RunPage() {
   const [tm, setTm] = useState<Treadmill | null>(null);
   const [hrm, setHrm] = useState<HeartRateMonitor | null>(null);
+  const [score, setScore] = useState<SessionScore | null>(null);
   const [error, setError] = useState('');
   const [workoutId, setWorkoutId] = useState(() => localStorage.getItem('run.workout') ?? 'walk-easy');
   useEffect(() => { localStorage.setItem('run.workout', workoutId); }, [workoutId]);
@@ -214,7 +217,7 @@ export function RunPage() {
           }
           setRaceView({ ...race, bots: race.bots.map((b) => ({ ...b })) });
         }
-        if (!stepAt(workout, r.elapsed)) { stopBelt(); setState('finished'); if (/^(p5k|st|wk)-/.test(workout.id)) { completePlan(workout.id); say('Session complete. Well done!'); } saveWorkout(withSteps(summarise('run', workout.name, r.samples, r.climb, kcalOf(r)), r)); }
+        if (!stepAt(workout, r.elapsed)) { stopBelt(); setState('finished'); if (/^(p5k|st|wk)-/.test(workout.id)) { completePlan(workout.id); say('Session complete. Well done!'); } saveScored(r); }
       }
       reportLive({ kind: 'run', state: state === 'running' || state === 'countdown' ? 'riding' : state, name: route ? `${workout.name} · ${route.name}` : workout.name, elapsedS: r.elapsed, distanceM: r.distance, speedKmh: L.speed ?? 0, hr: L.hr === undefined ? undefined : Math.round(L.hr), inclinePct: L.incline ?? 0 });
       setView({ speed: L.speed ?? 0, incline: L.incline ?? 0, distance: r.distance, elapsed: r.elapsed, hr: Math.round(L.hr ?? 0), targetSpeed: tSpeed, targetIncline: tIncline, step: at?.index ?? -1, remaining: at?.remaining ?? 0, kcal: kcalOf(r), kcalSource: r.tmKcal > 0 ? 'tm' : 'est', steps: Math.round(garmin.current.seen ? garmin.current.delta + (r.steps - garmin.current.estAt) : r.steps), stepsSource: garmin.current.seen ? 'garmin' : 'est' });
@@ -222,12 +225,17 @@ export function RunPage() {
     return () => clearInterval(id);
   }, [state, workout, intensity, maxSpeed, tm, stopBelt, route, followHills, racePace]);
 
+  function saveScored(r: typeof run.current) {
+    const sc = workout !== FREE && r.samples.length >= 60 ? scoreRun(workout, r.samples) : null;
+    setScore(sc);
+    saveWorkout(withScore(withSteps(summarise('run', workout.name, r.samples, r.climb, kcalOf(r)), r), workout === FREE ? undefined : workout.id, sc));
+  }
   const begin = () => {
     if (state === 'idle' || state === 'finished') {
       run.current = { elapsed: 0, distance: 0, lastTmDist: live.current.dist ?? -1, samples: [], lastSample: 0, step: -1, adjSpeed: workout === FREE ? 3 : 0, adjIncline: 0, sentSpeed: -1, sentIncline: NaN, climb: 0, kcalEst: 0, tmKcal0: -1, tmKcal: 0, steps: 0 };
       void readGarmin(true);
       setUpload({ state: 'idle' });
-      setRaceDone(null); lastEvent.current = '';
+      setRaceDone(null); lastEvent.current = ''; setScore(null);
       raceRef.current = raceChoice.on ? makeRace('run', raceChoice.distanceM, raceChoice.size, raceChoice.difficulty) : null;
       setRaceView(raceRef.current);
     }
@@ -237,7 +245,7 @@ export function RunPage() {
   const pause = () => { stopBelt(); setState('paused'); };
   const finish = () => { stopBelt(); tm?.setIncline(0); setState('finished');
     if (/^(p5k|st|wk)-/.test(workout.id) && (run.current.elapsed >= totalSeconds(workout) * 0.9 || (workout.id === 'p5k-9-3' && run.current.distance >= 5000))) completePlan(workout.id);
-    saveWorkout(withSteps(summarise('run', workout.name, run.current.samples, run.current.climb, kcalOf(run.current)), run.current)); };
+    saveScored(run.current); };
   const voice = useVoiceCommands(state === 'running' || state === 'paused' || state === 'countdown', {
     stop: ['stop', 'emergency'], pause: ['pause', 'hold on'], resume: ['resume', 'go', 'start', 'continue'],
     faster: ['faster', 'speed up'], slower: ['slower', 'slow down'], steeper: ['steeper', 'incline up', 'higher'], flatter: ['flatter', 'incline down', 'lower'], finish: ['finish', 'end workout'],
@@ -392,6 +400,7 @@ export function RunPage() {
         </div>
       )}
 
+      {state === 'finished' && <ScorePanel score={score} />}
       {state === 'finished' && view.elapsed > 0 && workout !== FREE && <CoachFeedback shape={shapeRun(workout, localZones().thresholdKmh)} done={{ durationS: view.elapsed, plannedS: totalSeconds(workout), avgHr: avgOf(run.current.samples.map((x) => x.heartRate)), hrDriftPct: hrDrift(run.current.samples.map((x) => x.heartRate)) }} />}
       {state === 'finished' && view.elapsed > 0 && (
         <div className="panel">

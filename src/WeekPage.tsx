@@ -4,7 +4,10 @@ import { useEffect, useMemo, useState } from 'react';
 import type { Page } from './Home';
 import { api } from './api';
 import { markDone, planDone, planDoneLocal, resetPlan } from './plans';
-import { DAYS, GOALS, WEEK_PLAN, addDays, keepLocal, localPlan, mondayOf, sessionsOf, today, type Goal, type Level, type Machine, type Planned, type PlanSetup, type StoredPlan } from './plan/weekPlan';
+import { DAYS, GOALS, WEEK_PLAN, addDays, cacheOf, keepLocal, localPlan, mondayOf, sessionsOf, today, type Goal, type Level, type Machine, type Planned, type PlanSetup, type StoredPlan } from './plan/weekPlan';
+import { applyEdits, cleanActions, describeEdit, parseEdit, type EditAction } from './plan/edit';
+import { fetchWorkouts } from './activity';
+import { getAppKey } from './strava';
 import { download, fitWorkout, icsOf, sendToGarmin } from './plan/export';
 import { localZones } from './coach/zonesStore';
 import { ZonesPanel } from './ui/ZonesPanel';
@@ -24,15 +27,64 @@ export function WeekPage({ go }: { go: (p: Page) => void }) {
   const [busy, setBusy] = useState('');
   const [msg, setMsg] = useState('');
   const [open, setOpen] = useState<string | null>(null);
+  const [recovery, setRecovery] = useState<{ score: number | null; parts: { key: string; score: number; note: string }[] } | null>(null);
+  const [ask, setAsk] = useState('');
+  const [preview, setPreview] = useState<{ actions: EditAction[]; reply?: string } | null>(null);
+  const [lastEdit, setLastEdit] = useState<StoredPlan | null>(null);
+  const [scores, setScores] = useState<Record<string, number>>({});
   useEffect(() => {
     void planDone(WEEK_PLAN).then(setDone);
-    api<{ plan: StoredPlan | null }>('/api/weekplan').then(({ plan: p }) => { if (p) { setPlan(p); keepLocal(p); } }).catch(() => {});
+    if (!getAppKey()) return;
+    (async () => {
+      const { plan: p } = await api<{ plan: StoredPlan | null }>('/api/weekplan');
+      if (!p) return;
+      // The server keeps a list of the sessions for the morning recovery check and the weekly report.
+      const cache = cacheOf(p);
+      const cur = JSON.stringify(cache) === JSON.stringify(p.cache) ? p : { ...p, cache };
+      if (cur !== p) await api('/api/weekplan', { method: 'PUT', body: cur });
+      setPlan(cur); keepLocal(cur);
+      const r = await api<{ plan: StoredPlan | null; recovery: typeof recovery }>('/api/weekplan/adapt', { method: 'POST', body: {} });
+      setRecovery(r.recovery);
+      if (r.plan) { setPlan(r.plan); keepLocal(r.plan); }
+    })().catch(() => {});
+    fetchWorkouts(true).then((r) => setScores(Object.fromEntries(r.workouts.filter((w) => w.plannedId && w.score).map((w) => [w.plannedId!, w.score!.overall])))).catch(() => {});
   }, []);
-  const save = (p: StoredPlan | null) => { setPlan(p); keepLocal(p); void api('/api/weekplan', { method: 'PUT', body: p ?? {} }).catch(() => {}); };
+  const save = (p: StoredPlan | null) => {
+    const full = p ? { ...p, cache: cacheOf(p) } : null;
+    setPlan(full); keepLocal(full); void api('/api/weekplan', { method: 'PUT', body: full ?? {} }).catch(() => {});
+  };
+  const undoRecovery = async () => {
+    try { const r = await api<{ plan: StoredPlan }>('/api/weekplan/adapt', { method: 'POST', body: { undo: true } }); save(r.plan); }
+    catch (e) { setMsg((e as Error).message); }
+  };
+  const putBack = (s: Planned) => {
+    if (!plan) return;
+    const changes = { ...(plan.changes ?? {}) }; delete changes[s.id];
+    save({ ...plan, changes, added: s.added ? (plan.added ?? []).filter((a) => a.id !== s.id) : plan.added });
+  };
+  const read = async () => {
+    if (!plan || !ask.trim()) return;
+    setPreview(null); setMsg('');
+    const r = parseEdit(ask, sessions, t, done, plan.setup.minutes);
+    if (r.understood) { setPreview({ actions: r.actions }); return; }
+    setBusy('ask');
+    try {
+      const list = sessions.filter((s) => s.date >= addDays(t, -7) && s.date <= addDays(t, 14)).map((s) => ({ id: s.id, date: s.date, weekday: DAYS[(new Date(`${s.date}T12:00:00`).getDay() + 6) % 7], machine: s.machine, type: s.type, title: s.title, minutes: s.minutes, done: done.includes(s.id), skipped: !!s.skipped }));
+      const ai = await api<{ actions: unknown[]; reply: string }>('/api/weekplan/ai', { method: 'POST', body: { text: ask, today: t, sessions: list } });
+      const actions = cleanActions(ai.actions, sessions);
+      if (actions.length) setPreview({ actions, reply: ai.reply }); else setMsg(ai.reply || "I couldn't work out a change from that.");
+    } catch (e) { setMsg((e as Error).message); }
+    setBusy('');
+  };
+  const apply = () => {
+    if (!plan || !preview) return;
+    setLastEdit(plan); save(applyEdits(plan, preview.actions, ask.trim())); setPreview(null); setAsk('');
+    setMsg('Plan updated.');
+  };
   const sessions = useMemo(() => sessionsOf(plan), [plan]);
   const t = today();
-  const next = sessions.find((s) => !done.includes(s.id) && s.date >= t);
-  const missed = sessions.filter((s) => !done.includes(s.id) && s.date < t && s.date >= addDays(t, -7));
+  const next = sessions.find((s) => !done.includes(s.id) && !s.skipped && s.date >= t);
+  const missed = sessions.filter((s) => !done.includes(s.id) && !s.skipped && s.date < t && s.date >= addDays(t, -7));
   const weekStart = mondayOf();
   const thisWeek = sessions.filter((s) => s.date >= weekStart && s.date < addDays(weekStart, 7));
   const upcoming = sessions.filter((s) => s.date >= addDays(weekStart, 7) && s.date < addDays(weekStart, 21));
@@ -49,7 +101,7 @@ export function WeekPage({ go }: { go: (p: Page) => void }) {
   const toGarmin = async (list: Planned[]) => {
     setBusy('garmin'); setMsg('');
     let ok = 0; const errs: string[] = [];
-    for (const s of list.filter((x) => x.machine !== 'strength')) { try { await sendToGarmin(s, z); ok++; } catch (e) { errs.push((e as Error).message); break; } }
+    for (const s of list.filter((x) => x.machine !== 'strength' && !x.skipped)) { try { await sendToGarmin(s, z); ok++; } catch (e) { errs.push((e as Error).message); break; } }
     setBusy(''); setMsg(ok ? `Sent ${ok} workout${ok > 1 ? 's' : ''} to your Garmin calendar. They reach your watch or Edge at the next sync.` : errs[0] ?? 'Nothing to send.');
   };
 
@@ -58,20 +110,21 @@ export function WeekPage({ go }: { go: (p: Page) => void }) {
   const row = (s: Planned) => {
     const isDone = done.includes(s.id), past = s.date < t;
     return (
-      <div key={s.id} className={`wk-row ${isDone ? 'done' : ''} ${s.date === t ? 'today' : ''}`}>
+      <div key={s.id} className={`wk-row ${isDone ? 'done' : ''} ${s.date === t ? 'today' : ''} ${s.skipped ? 'skipped' : ''}`}>
         <button className="link wk-main" onClick={() => setOpen(open === s.id ? null : s.id)}>
           <span className="wk-date">{s.date === t ? 'Today' : nice(s.date)}</span>
-          <span>{isDone ? '✓' : ICON[s.machine]} {s.title}</span>
-          <span className="muted">{s.minutes}′</span>
+          <span>{isDone ? '✓' : ICON[s.machine]} {s.title}{s.changed && <span className={`wk-tag ${s.changed.by}`}>{s.skipped ? 'skipped' : s.added ? 'added' : s.changed.by === 'recovery' ? 'eased for recovery' : 'changed'}</span>}{scores[s.id] !== undefined && <span className="wk-tag score">{scores[s.id]}%</span>}</span>
+          <span className="muted">{s.skipped ? '' : `${s.minutes}′`}</span>
         </button>
         {open === s.id && (
           <div className="wk-detail">
+            {s.changed && <p className="small">{s.changed.by === 'recovery' ? '🔋 ' : '✏️ '}{s.changed.note}{s.changed.was ? ` Was: ${s.changed.was}.` : ''} <button className="link" onClick={() => putBack(s)}>{s.added ? 'Remove' : 'Put back as planned'}</button></p>}
             <p className="muted">{s.description}</p>
             <CoachTips shape={shapeOf(s)} />
             <div className="row-buttons">
-              {!isDone && <button onClick={() => start(s)}>Start</button>}
+              {!isDone && !s.skipped && <button onClick={() => start(s)}>Start</button>}
               {!isDone && <button className="secondary" onClick={() => void markDone(WEEK_PLAN, s.id).then(setDone)}>Mark done</button>}
-              {!isDone && past && <button className="secondary" onClick={() => move(s, freeDay(s))}>Move to {nice(freeDay(s))}</button>}
+              {!isDone && !s.skipped && past && <button className="secondary" onClick={() => move(s, freeDay(s))}>Move to {nice(freeDay(s))}</button>}
               {s.machine !== 'strength' && <button className="secondary" disabled={busy === 'garmin'} onClick={() => void toGarmin([s])}>Send to Garmin</button>}
               {s.machine !== 'strength' && <button className="secondary" onClick={() => download(fitWorkout(s, z) as BlobPart, `${s.date}-${s.machine}.fit`, 'application/vnd.ant.fit')}>.FIT workout</button>}
             </div>
@@ -82,11 +135,38 @@ export function WeekPage({ go }: { go: (p: Page) => void }) {
   };
 
   const doneCount = sessions.filter((s) => done.includes(s.id)).length;
+  const live = sessions.filter((s) => !s.skipped);
+  const la = plan.lastAdapt && plan.lastAdapt.date === t && !plan.lastAdapt.undone ? plan.lastAdapt : null;
   return (
     <div className="week">
       <h1>My week</h1>
-      <p className="muted">{GOALS.find((g) => g.id === plan.setup.goal)?.label} · {plan.setup.weeks} weeks from {nice(plan.setup.start)} · {doneCount} of {sessions.length} sessions done</p>
-      <div className="progress"><div style={{ width: `${(doneCount / Math.max(1, sessions.length)) * 100}%` }} /></div>
+      <p className="muted">{GOALS.find((g) => g.id === plan.setup.goal)?.label} · {plan.setup.weeks} weeks from {nice(plan.setup.start)} · {doneCount} of {live.length} sessions done</p>
+      <div className="progress"><div style={{ width: `${(doneCount / Math.max(1, live.length)) * 100}%` }} /></div>
+      {la ? (
+        <section className="panel wk-recovery">
+          <strong>🔋 Adjusted for your recovery</strong>
+          <p>{la.message}</p>
+          <button className="secondary" onClick={() => void undoRecovery()}>Undo, I feel fine</button>
+        </section>
+      ) : recovery?.score != null && plan.autoAdapt !== false ? (
+        <p className="muted small">🔋 Recovery {recovery.score} today{recovery.score >= 67 ? ': plan stays as it is.' : '.'}</p>
+      ) : null}
+      <section className="panel">
+        <h3>Change my plan</h3>
+        <div className="wk-ask">
+          <input value={ask} onChange={(e) => setAsk(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') void read(); }} placeholder={'e.g. "busy Thursday, move my long ride" or "only 30 min on Friday"'} />
+          <button disabled={!ask.trim() || busy === 'ask'} onClick={() => void read()}>{busy === 'ask' ? 'Thinking…' : 'Go'}</button>
+        </div>
+        {preview && (
+          <div>
+            {preview.reply && <p>{preview.reply}</p>}
+            <ul className="wk-preview">{preview.actions.map((a, i) => <li key={i}>{describeEdit(a, sessions)}</li>)}</ul>
+            <div className="row-buttons"><button onClick={apply}>Apply</button><button className="secondary" onClick={() => setPreview(null)}>Cancel</button></div>
+          </div>
+        )}
+        {lastEdit && !preview && <button className="link" onClick={() => { save(lastEdit); setLastEdit(null); setMsg('Change undone.'); }}>Undo last change</button>}
+        <label className="check small"><input type="checkbox" checked={plan.autoAdapt !== false} onChange={(e) => save({ ...plan, autoAdapt: e.target.checked })} /> Ease off or swap sessions when my sleep, HRV or recovery are poor</label>
+      </section>
       {msg && <p className="muted" onClick={() => setMsg('')}>{msg}</p>}
       {next && (
         <section className="panel st-next">
@@ -108,8 +188,26 @@ export function WeekPage({ go }: { go: (p: Page) => void }) {
         <button className="secondary" onClick={() => setEditing(true)}>Change my week</button>
         <button className="link" onClick={() => { if (confirm('Delete this plan?')) { save(null); void resetPlan(WEEK_PLAN); setDone([]); } }}>Delete plan</button>
       </div>
+      <WeekReport />
       <ZonesPanel />
     </div>
+  );
+}
+
+interface Report { week: string; headline: string; lines: string[] }
+function WeekReport() {
+  const [current, setCurrent] = useState(false);
+  const [r, setR] = useState<Report | null>(null);
+  useEffect(() => { if (getAppKey()) api<{ report: Report }>(`/api/weekplan/report${current ? '?current=1' : ''}`).then((x) => setR(x.report), () => setR(null)); }, [current]);
+  if (!r) return null;
+  return (
+    <section className="panel wk-report">
+      <h3>Weekly report <span className="muted small">week of {nice(r.week)}</span></h3>
+      <div className="adjust"><button className={current ? 'secondary' : ''} onClick={() => setCurrent(false)}>Last week</button><button className={current ? '' : 'secondary'} onClick={() => setCurrent(true)}>This week so far</button></div>
+      <p><strong>{r.headline}</strong></p>
+      <ul>{r.lines.map((l) => <li key={l}>{l}</li>)}</ul>
+      <p className="muted small">Sent to your phone on Monday mornings when alerts are on (Settings).</p>
+    </section>
   );
 }
 

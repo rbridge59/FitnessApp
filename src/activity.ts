@@ -4,6 +4,7 @@ import { getAppKey } from './strava';
 import { postOrQueue } from './api';
 import type { Sample } from './fit/exportFit';
 import { autoZonesAfter } from './coach/zonesStore';
+import type { SessionScore } from './coach/score';
 
 export interface LiveSnapshot {
   kind: 'bike' | 'run' | 'row' | 'strength'; state: string; name: string; elapsedS: number; distanceM: number;
@@ -13,6 +14,8 @@ export interface WorkoutSummary {
   kind: 'bike' | 'run' | 'row' | 'strength'; name: string; start: string; durationS: number; distanceM: number;
   avgSpeedKmh: number; reps?: number; formPct?: number; volumeKg?: number; avgHr?: number; maxHr?: number; avgPower?: number; maxPower?: number; climbM?: number; kcal?: number;
   steps?: number; hasStream?: boolean; strokes?: number; avgSpm?: number; plannedId?: string;
+  /** How closely the session matched its plan (structured workouts only). */
+  score?: SessionScore; minWbalPct?: number;
   /** Second-by-second data, sent to the server separately (not part of the stored summary). */
   samples?: Sample[];
 }
@@ -53,6 +56,12 @@ export function summarise(kind: 'bike' | 'run' | 'row', name: string, samples: S
     kcal: kcalIn !== undefined ? Math.round(kcalIn) : kind === 'bike' && avgPower ? Math.round((avgPower * durationS) / 1000) : undefined,
     samples,
   };
+}
+
+/** Attach the plan id and its score to a summary. */
+export function withScore(w: WorkoutSummary | null, plannedId: string | undefined, score: SessionScore | null | undefined): WorkoutSummary | null {
+  if (!w) return w;
+  return { ...w, ...(plannedId ? { plannedId } : {}), ...(score ? { score } : {}) };
 }
 
 const saved = new Set<string>();

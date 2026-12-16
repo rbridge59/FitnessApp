@@ -3,6 +3,9 @@ import { useEffect, useMemo, useState } from 'react';
 import { deleteWorkout, fetchStream, fetchWorkouts, unpackStream, type WorkoutSummary } from './activity';
 import { encodeActivity, type Sample } from './fit/exportFit';
 import { garminUpload, stravaUpload } from './strava';
+import { ScorePanel } from './ui/ScorePanel';
+import { localWprime, wbalSeries } from './sim/wbal';
+import { localZones } from './coach/zonesStore';
 
 type Filter = 'all' | 'bike' | 'run';
 const fmtDur = (s: number) => { const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60; return h ? `${h}:${String(m).padStart(2, '0')}:${String(x).padStart(2, '0')}` : `${m}:${String(x).padStart(2, '0')}`; };
@@ -34,16 +37,17 @@ export function HistoryPage() {
         <>
           <p className="muted">{totals.n} sessions · {totals.km.toFixed(1)} km · {totals.h.toFixed(1)} hours · {Math.round(totals.kcal).toLocaleString()} kcal</p>
           <table className="hist-table">
-            <thead><tr><th></th><th>When</th><th>Session</th><th>Time</th><th>Distance</th><th>kcal</th><th>Avg HR</th><th>Power / steps</th></tr></thead>
+            <thead><tr><th></th><th>When</th><th>Session</th><th>Time</th><th>Distance</th><th>kcal</th><th>Avg HR</th><th>Power / steps</th><th>Plan score</th></tr></thead>
             <tbody>
               {shown.map((w) => (
                 <tr key={w.start} onClick={() => setOpen(w)}>
                   <td>{icon(w.kind)}</td><td>{fmtDate(w.start)}</td><td>{w.name}</td><td>{fmtDur(w.durationS)}</td>
                   <td>{(w.distanceM / 1000).toFixed(2)} km</td><td>{w.kcal ?? '–'}</td><td>{w.avgHr ?? '–'}</td>
                   <td>{w.kind === 'bike' ? (w.avgPower ? `${w.avgPower} W` : '–') : (w.steps ? w.steps.toLocaleString() : '–')}</td>
+                  <td>{w.score ? `${w.score.overall}%` : '–'}</td>
                 </tr>
               ))}
-              {!shown.length && <tr><td colSpan={8} className="muted">No sessions yet. Finished rides and runs are saved here automatically.</td></tr>}
+              {!shown.length && <tr><td colSpan={9} className="muted">No sessions yet. Finished rides and runs are saved here automatically.</td></tr>}
             </tbody>
           </table>
         </>
@@ -87,12 +91,14 @@ function Detail({ w, onBack, onDeleted }: { w: WorkoutSummary; onBack: () => voi
       <h1>{icon(w.kind)} {w.name}</h1>
       <p className="muted">{fmtDate(w.start)}</p>
       <div className="hist-stats">{stats.map(([k, v]) => <div key={k} className="metric"><span className="label">{k}</span><span className="value">{v}</span></div>)}</div>
+      <ScorePanel score={w.score} title="Score against the plan" />
       {samples === null ? <p className="muted">Loading the detailed data…</p> : samples.length === 0 ? (
         <p className="muted">Only the summary was saved for this session (it was recorded before history saving was added), so there's no chart or file.</p>
       ) : (
         <>
           <Chart samples={samples} label="Speed" unit="km/h" get={(s) => s.speed * 3.6} digits={1} colour="#3b82f6" />
           {has('power') && <Chart samples={samples} label="Power" unit="W" get={(s) => s.power} colour="#f59e0b" />}
+          {w.kind === 'bike' && has('power') && <WbalChart samples={samples} />}
           {has('heartRate') && <Chart samples={samples} label="Heart rate" unit="bpm" get={(s) => s.heartRate} colour="#ef4444" />}
           {has('cadence') && <Chart samples={samples} label="Cadence" unit="rpm" get={(s) => s.cadence} colour="#8b5cf6" />}
           <div className="adjust">
@@ -134,4 +140,13 @@ function Chart({ samples, label, unit, get, colour, digits = 0 }: { samples: Sam
       </svg>
     </div>
   );
+}
+
+/** W′ balance through the ride, from the power data (CP = your current FTP). */
+function WbalChart({ samples }: { samples: Sample[] }) {
+  const w0 = localWprime(), cp = localZones().ftp;
+  const series = wbalSeries(samples.map((s) => s.power), cp, w0);
+  const min = Math.min(...series);
+  const idx = new Map(samples.map((s, i) => [s, i]));
+  return <Chart samples={samples} label={`W′ balance (lowest ${Math.round((min / w0) * 100)}%, FTP ${cp} W, W′ ${(w0 / 1000).toFixed(1)} kJ)`} unit="kJ" get={(s) => Math.max(0, series[idx.get(s) ?? 0]) / 1000} digits={1} colour="#22c55e" />;
 }
