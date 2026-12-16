@@ -15,7 +15,7 @@ export interface WorkoutSummary {
   avgSpeedKmh: number; reps?: number; formPct?: number; volumeKg?: number; avgHr?: number; maxHr?: number; avgPower?: number; maxPower?: number; climbM?: number; kcal?: number;
   steps?: number; hasStream?: boolean;
   /** Recorded outdoors with GPS (or imported from a watch): which sport, and where from. */
-  outdoor?: 'walk' | 'run' | 'ride'; source?: 'phone' | 'garmin' | 'file'; descentM?: number; avgCadence?: number; strokes?: number; avgSpm?: number; plannedId?: string;
+  outdoor?: 'walk' | 'run' | 'ride'; source?: 'phone' | 'garmin' | 'file' | 'watch'; descentM?: number; avgCadence?: number; strokes?: number; avgSpm?: number; plannedId?: string;
   /** How closely the session matched its plan (structured workouts only). */
   score?: SessionScore; minWbalPct?: number;
   /** Second-by-second data, sent to the server separately (not part of the stored summary). */

@@ -13,7 +13,10 @@ final class HealthStore {
         .bodyFatPercentage, .bodyMassIndex, .leanBodyMass, .appleExerciseTime, .distanceWalkingRunning,
         .distanceCycling, .bloodPressureSystolic, .bloodPressureDiastolic, .appleSleepingWristTemperature,
         .dietaryEnergyConsumed, .dietaryProtein, .dietaryCarbohydrates, .dietaryFatTotal, .dietaryWater,
+        .runningPower, .runningSpeed, .cyclingPower, .cyclingCadence, .cyclingSpeed,
     ]
+    /// Outdoor workouts recorded on the watch: the workout, its route and what the watch measured.
+    static let workoutWrites: [HKQuantityTypeIdentifier] = [.activeEnergyBurned, .basalEnergyBurned, .distanceWalkingRunning, .distanceCycling, .heartRate]
     static let writes: [HKQuantityTypeIdentifier] = [.dietaryEnergyConsumed, .dietaryProtein, .dietaryCarbohydrates, .dietaryFatTotal, .dietaryWater]
 
     func requestAuthorization() async throws {
@@ -21,9 +24,12 @@ final class HealthStore {
         var read: Set<HKObjectType> = Set(Self.quantityReads.map { HKQuantityType($0) })
         read.insert(HKCategoryType(.sleepAnalysis))
         read.insert(HKObjectType.workoutType())
+        read.insert(HKSeriesType.workoutRoute())
         read.insert(HKCharacteristicType(.dateOfBirth))
         read.insert(HKCharacteristicType(.biologicalSex))
-        let write: Set<HKSampleType> = Set(Self.writes.map { HKQuantityType($0) })
+        var write: Set<HKSampleType> = Set((Self.writes + Self.workoutWrites).map { HKQuantityType($0) })
+        write.insert(HKObjectType.workoutType())
+        write.insert(HKSeriesType.workoutRoute())
         try await store.requestAuthorization(toShare: write, read: read)
     }
 

@@ -4,6 +4,9 @@ struct MoreView: View {
     var body: some View {
         List {
             Section {
+                NavigationLink { OutdoorListView() } label: { Label("Outdoor walks, runs and rides", systemImage: "map.fill") }
+            }
+            Section {
                 NavigationLink { JournalView() } label: { Label("Journal", systemImage: "book.closed.fill") }
                 NavigationLink { CoachView() } label: { Label("Goals and weekly review", systemImage: "target") }
                 NavigationLink { HassView() } label: { Label("Home Assistant sensors", systemImage: "house.fill") }

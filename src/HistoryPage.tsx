@@ -102,7 +102,7 @@ export function SessionDetail({ w, onBack, onDeleted, onChanged, backLabel = '�
     <div className="history">
       <button className="secondary" onClick={onBack}>{backLabel}</button>
       <h1>{icon(w.kind, w)} {w.name}</h1>
-      <p className="muted">{fmtDate(w.start)}{w.source === 'garmin' ? ' · from your Garmin' : w.source === 'file' ? ' · imported file' : w.source === 'phone' ? ' · recorded on your phone' : ''}</p>
+      <p className="muted">{fmtDate(w.start)}{w.source === 'watch' ? ' · recorded on your Apple Watch' : w.source === 'garmin' ? ' · from your Garmin' : w.source === 'file' ? ' · imported file' : w.source === 'phone' ? ' · recorded on your phone' : ''}</p>
       <div className="hist-stats">{stats.map(([k, v]) => <div key={k} className="metric"><span className="label">{k}</span><span className="value">{v}</span></div>)}</div>
       <ScorePanel score={w.score} title="Score against the plan" />
       {samples === null ? <p className="muted">Loading the detailed data…</p> : samples.length === 0 ? (

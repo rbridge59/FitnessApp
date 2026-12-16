@@ -29,3 +29,11 @@ History › "Import a walk, run or ride": lists recent outdoor activities on Gar
 (`GET /api/garmin/activities`) and imports the watch's original FIT file (`GET /api/garmin/activity?id=`, unzipped
 on the server) with heart rate every second, cadence (steps = 2 × FIT cadence), power, height and GPS.
 Any .FIT or .GPX file can be imported too (`src/outdoor/importFile.ts`).
+
+## Apple Watch (Pulse app)
+`apple/Watch/OutdoorRecorder.swift` runs an `HKWorkoutSession` (outdoor) with a live builder and an
+`HKWorkoutRouteBuilder`, so recording carries on with the screen off. It keeps one point a second (same fields
+as the web stream) for the watch's map and stages, saves the workout and route to Apple Health, and posts the
+session to `/api/activity/workouts` + `/api/activity/stream` with `source: 'watch'`. On the iPhone,
+More › Outdoor (`apple/iOS/OutdoorView.swift`) rebuilds points from Health (route, heart rate, step samples,
+power, cadence) for any outdoor workout and can send it to History.

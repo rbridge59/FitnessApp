@@ -16,7 +16,7 @@ export function defaultName(sport: OutdoorSport, start: Date): string {
 }
 
 /** Summary of an outdoor session. `movingS` excludes pauses; climb/descent come from the cleaned track when known. */
-export function summariseOutdoor(sport: OutdoorSport, samples: Sample[], o: { name?: string; kcal?: number; movingS?: number; climbM?: number; descentM?: number; source: 'phone' | 'garmin' | 'file' }): WorkoutSummary | null {
+export function summariseOutdoor(sport: OutdoorSport, samples: Sample[], o: { name?: string; kcal?: number; movingS?: number; climbM?: number; descentM?: number; source: 'phone' | 'garmin' | 'file' | 'watch' }): WorkoutSummary | null {
   if (samples.length < 2) return null;
   const first = samples[0], last = samples[samples.length - 1];
   const distanceM = Math.round(last.distance - first.distance);
