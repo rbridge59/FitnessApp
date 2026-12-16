@@ -6,6 +6,7 @@ import { authorizeUrl, exchangeCode, freshTokens, uploadFit } from './strava.mjs
 import { loadRoute } from './routing.mjs';
 import { makeHass } from './hass.mjs';
 import { makeGarmin } from './garmin.mjs';
+import * as c2 from './concept2.mjs';
 import { als, makeAuth, tooMany, checkPassword } from './auth.mjs';
 import { pickSensors, pickScoreSensors, dailyScores, readiness, goalProgress, adaptGoal, weekSummary, dueAlerts, calorieTarget, toCsv, GOAL_TYPES, ALERTS, weekStart, dayKey } from './wellbeing.mjs';
 import { aiConfigured, weeklyReview, mealFromPhoto, labelFromPhoto, planEdit } from './ai.mjs';
@@ -22,6 +23,9 @@ const CONFIG = [
   { key: 'GARMIN_PASSWORD', label: 'Garmin Connect password', secret: true },
   { key: 'STRAVA_CLIENT_ID', label: 'Strava client ID', secret: false },
   { key: 'STRAVA_CLIENT_SECRET', label: 'Strava client secret', secret: true },
+  { key: 'C2_CLIENT_ID', label: 'Concept2 Logbook client ID', secret: false },
+  { key: 'C2_CLIENT_SECRET', label: 'Concept2 Logbook client secret', secret: true },
+  { key: 'C2_SERVER', label: 'Concept2 Logbook server (https://log-dev.concept2.com until Concept2 approves your app)', secret: false },
   { key: 'ANTHROPIC_API_KEY', label: 'Anthropic API key (weekly review, food photos)', secret: true },
   { key: 'GOOGLE_MAPS_KEY', label: 'Google Maps key (Photoreal 3D view; restrict it to your site)', secret: false },
 ];
@@ -36,6 +40,8 @@ const {
 } = process.env;
 const hass = makeHass({ url: HASS_URL, token: HASS_TOKEN });
 const strava = { clientId: STRAVA_CLIENT_ID, clientSecret: STRAVA_CLIENT_SECRET };
+const concept2 = { server: (process.env.C2_SERVER || 'https://log.concept2.com').replace(/\/+$/, ''), clientId: process.env.C2_CLIENT_ID ?? '', clientSecret: process.env.C2_CLIENT_SECRET ?? '' };
+const C2_TOKENS = () => `${udir()}/concept2.json`;
 
 // ---------- Accounts: each person's data lives in data/users/<id>/ ----------
 const auth = makeAuth(DATA_DIR, PUBLIC_URL.startsWith('https://'));
@@ -366,7 +372,7 @@ async function handle(req, res, who) {
 
 
     // ---------- Profile, goals, logs, insights, alerts, export (all private) ----------
-    const COACH = /^\/api\/(profile|goals|log\/(mood|food|habit)|insights(\/ai)?|food\/(photo|label)|alerts\/(services|test|log)|export|plans|config|weekplan(\/(adapt|report|ai))?)$/;
+    const COACH = /^\/api\/(profile|goals|log\/(mood|food|habit)|insights(\/ai)?|food\/(photo|label)|alerts\/(services|test|log)|export|plans|config|weekplan(\/(adapt|report|ai))?|rowing)$/;
     if (COACH.test(url.pathname)) {
       if (!authed) return send(res, 401, { error: 'Please sign in' });
       const p = url.pathname;
@@ -405,6 +411,11 @@ async function handle(req, res, who) {
           await saveDoc('plans', plans);
         }
         return send(res, 200, { plans });
+      }
+      if (p === '/api/rowing') {
+        // Rower extras: custom workouts, chosen boat, personal bests (with ghost traces), courses done.
+        if (req.method === 'PUT') { const b = await jsonBody(req, 500_000); if (JSON.stringify(b).length > 400_000) return send(res, 400, { error: 'Too big' }); await saveDoc('rowing', b); return send(res, 200, b); }
+        return send(res, 200, { rowing: await loadDoc('rowing', null) });
       }
       if (p === '/api/weekplan') {
         if (req.method === 'PUT') { const b = await jsonBody(req); if (JSON.stringify(b).length > 200_000) return send(res, 400, { error: 'Too big' }); await saveDoc('weekplan', b); return send(res, 200, b); }
@@ -688,6 +699,42 @@ async function handle(req, res, who) {
         const b = await jsonBody(req);
         const pt = await asClient(client, async () => { const pt = await loadPt(); addNote(pt, b.text); await saveDoc('pt', pt); return pt; });
         return send(res, 200, { pt });
+      }
+      return send(res, 404, { error: 'Not found' });
+    }
+
+    // ---------- Concept2 Logbook ----------
+    if (url.pathname === '/api/concept2/callback' && req.method === 'GET') {
+      const state = url.searchParams.get('state') ?? '';
+      const pend = pendingStates.get(state);
+      pendingStates.delete(state);
+      if (!pend || pend.exp < Date.now() || pend.kind !== 'c2') return redirect(res, '/?concept2=expired#/settings');
+      if (url.searchParams.get('error') || !url.searchParams.get('code')) return redirect(res, '/?concept2=denied#/settings');
+      const tokens = await c2.exchangeCode(fetch, { ...concept2, code: url.searchParams.get('code'), redirectUri: `${PUBLIC_URL}/api/concept2/callback` });
+      tokens.user = await c2.whoAmI(fetch, concept2.server, tokens.accessToken).catch(() => null);
+      const u = pend.uid ? await auth.findById(pend.uid) : null;
+      await als.run(u ? { uid: u.id, user: u } : {}, async () => { await mkdir(udir(), { recursive: true }); await writeFile(C2_TOKENS(), JSON.stringify(tokens), { mode: 0o600 }); });
+      return redirect(res, '/?concept2=connected#/settings');
+    }
+    if (url.pathname.startsWith('/api/concept2/')) {
+      if (!authed) return send(res, 401, { error: 'Please sign in' });
+      const configured = Boolean(concept2.clientId && concept2.clientSecret);
+      let t = await readFile(C2_TOKENS(), 'utf8').then(JSON.parse, () => null);
+      if (url.pathname === '/api/concept2/status') return send(res, 200, { configured, connected: Boolean(t), user: t?.user ?? null, server: concept2.server });
+      if (url.pathname === '/api/concept2/connect') {
+        if (!configured) return send(res, 409, { error: 'Add the Concept2 client ID and secret in Settings first' });
+        const state = randomBytes(16).toString('hex');
+        pendingStates.set(state, { exp: Date.now() + 10 * 60 * 1000, uid: cur()?.id ?? null, kind: 'c2' });
+        return send(res, 200, { url: c2.authorizeUrl({ ...concept2, redirectUri: `${PUBLIC_URL}/api/concept2/callback`, state }) });
+      }
+      if (url.pathname === '/api/concept2/disconnect' && req.method === 'POST') { await rm(C2_TOKENS(), { force: true }); return send(res, 200, { connected: false }); }
+      if (url.pathname === '/api/concept2/upload' && req.method === 'POST') {
+        if (!t) return send(res, 409, { error: 'Concept2 Logbook is not connected (Settings)' });
+        t = await c2.freshTokens(fetch, t, concept2);
+        await writeFile(C2_TOKENS(), JSON.stringify(t), { mode: 0o600 });
+        const b = JSON.parse((await readBody(req, 2_000_000)).toString() || '{}');
+        if (!(b.distanceM > 0 && b.durationS > 0 && b.start)) return send(res, 400, { error: 'Nothing to upload' });
+        return send(res, 200, await c2.postResult(fetch, concept2.server, t.accessToken, c2.buildResult(b)));
       }
       return send(res, 404, { error: 'Not found' });
     }

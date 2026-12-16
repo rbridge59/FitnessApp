@@ -192,9 +192,10 @@ export function buildRunner(kit: Kit = { ...DEFAULT_KIT, jersey: 0xf26b1d }) {
 }
 
 /** A single sculling boat with a rower. Faces -Z (bow first); the rower faces the stern (+Z). */
-export function buildRower(kit: Kit = { ...DEFAULT_KIT, jersey: 0x0ea5e9 }) {
+export interface BoatPaint { hull: number; trim: number; blade: number; ghost?: boolean }
+export function buildRower(kit: Kit = { ...DEFAULT_KIT, jersey: 0x0ea5e9 }, paint: BoatPaint = { hull: 0xf8fafc, trim: 0xf26b1d, blade: 0xf26b1d }) {
   const shirtM = mat(kit.jersey, 0.6, 0, { sheen: 0.15 }), shortsM = mat(kit.shorts, 0.65), skinM = mat(kit.skin, 0.65, 0, { sheen: 0.3 });
-  const hullM = mat(0xf8fafc, 0.25, 0.05, { clearcoat: 0.6 }), trimM = mat(0xf26b1d, 0.4), metalM = mat(0xb8c0cc, 0.3, 0.8), oarM = mat(0x1f2937, 0.4), bladeM = mat(0xf26b1d, 0.45), hairM = mat(0x3b2a1e, 0.8);
+  const hullM = mat(paint.hull, 0.25, 0.05, { clearcoat: 0.6 }), trimM = mat(paint.trim, 0.4), metalM = mat(0xb8c0cc, 0.3, 0.8), oarM = mat(0x1f2937, 0.4), bladeM = mat(paint.blade, 0.45), hairM = mat(0x3b2a1e, 0.8);
   const root = new THREE.Group();
   root.add(shadowDisc(1.2, 7.5));
   const hull = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 12), hullM); hull.scale.set(0.24, 0.12, 3.6); hull.position.y = 0.08; hull.castShadow = true;
@@ -247,5 +248,6 @@ export function buildRower(kit: Kit = { ...DEFAULT_KIT, jersey: 0x0ea5e9 }) {
     }
   }
   pose(0);
+  if (paint.ghost) root.traverse((o) => { const m = (o as THREE.Mesh).material as THREE.Material | undefined; if (m) { m.transparent = true; m.opacity = 0.45; m.depthWrite = false; } });
   return { root, pose };
 }
