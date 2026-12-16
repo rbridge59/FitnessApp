@@ -4,9 +4,32 @@
 import { writeFile, readFile, rm, mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { inflateRawSync } from 'node:zlib';
 import GarminConnectPkg from 'garmin-connect';
 
 const GarminConnect = GarminConnectPkg.GarminConnect ?? GarminConnectPkg.default ?? GarminConnectPkg;
+
+/** First .fit file in a zip (Garmin's "original file" download), without a zip library. */
+export function fitFromZip(buf) {
+  if (buf.length >= 12 && buf.toString('latin1', 8, 12) === '.FIT') return buf; // already a bare FIT file
+  let at = 0;
+  while (at + 30 <= buf.length && buf.readUInt32LE(at) === 0x04034b50) {
+    const method = buf.readUInt16LE(at + 8), flags = buf.readUInt16LE(at + 6);
+    let size = buf.readUInt32LE(at + 18);
+    const nameLen = buf.readUInt16LE(at + 26), extraLen = buf.readUInt16LE(at + 28);
+    const name = buf.toString('utf8', at + 30, at + 30 + nameLen);
+    const dataAt = at + 30 + nameLen + extraLen;
+    if (flags & 8 && size === 0) {
+      // Sizes are in the central directory; find this entry there.
+      const cd = buf.lastIndexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]));
+      if (cd >= 0) size = buf.readUInt32LE(cd + 20);
+    }
+    const raw = buf.subarray(dataAt, dataAt + size);
+    if (/\.fit$/i.test(name)) return method === 8 ? inflateRawSync(raw) : Buffer.from(raw);
+    at = dataAt + size + (flags & 8 ? 16 : 0);
+  }
+  throw new Error('No FIT file in the download from Garmin');
+}
 
 export function makeGarmin({ email, password, dataDir }) {
   const TOKENS = `${dataDir}/garmin_tokens.json`;
@@ -27,6 +50,16 @@ export function makeGarmin({ email, password, dataDir }) {
     }
     client = gc;
     return gc;
+  }
+
+  async function call(fn) {
+    const gc = await getClient();
+    try { const r = await fn(gc); await saveTokens(gc); return r; }
+    catch (e) {
+      const st = e?.response?.status;
+      if (st === 401 || st === 403) { client = null; await rm(TOKENS, { force: true }); throw new Error('Garmin sign-in expired. Try again; it will sign in afresh.'); }
+      throw new Error(`Garmin Connect didn't answer (${st ?? e.message})`);
+    }
   }
 
   return {
@@ -69,6 +102,24 @@ export function makeGarmin({ email, password, dataDir }) {
         if (st === 401 || st === 403) { client = null; await rm(TOKENS, { force: true }); throw new Error('Garmin sign-in expired. Try again.'); }
         throw new Error(`Garmin didn't accept the workout (${st ?? e.message})`);
       }
+    },
+    /** Recent activities on Garmin Connect (outdoor ones are the ones with GPS). */
+    async activities(start = 0, limit = 30) {
+      const list = await call((gc) => gc.getActivities(start, limit));
+      return (list ?? []).map((a) => ({
+        id: a.activityId, name: a.activityName, type: a.activityType?.typeKey ?? '', start: a.startTimeGMT ? `${a.startTimeGMT.replace(' ', 'T')}Z` : null,
+        distanceM: a.distance ?? 0, durationS: a.duration ?? 0, avgHr: a.averageHR ?? null, steps: a.steps ?? null, gps: Boolean(a.hasPolyline || a.startLatitude),
+      }));
+    },
+    /** The activity's original FIT file, as recorded by the watch (heart rate, cadence, GPS…). */
+    async activityFit(id) {
+      const zip = await call((gc) => gc.client.get(`${gc.url.DOWNLOAD_ZIP}${id}`, { responseType: 'arraybuffer' }));
+      return fitFromZip(Buffer.from(zip));
+    },
+    /** All-day heart rate for a date (the watch's reading every couple of minutes): [[ms, bpm], …]. */
+    async heartRate(date) {
+      const r = await call((gc) => gc.getHeartRate(new Date(`${date}T12:00:00Z`)));
+      return (r?.heartRateValues ?? []).filter((v) => Array.isArray(v) && v[1] > 0);
     },
     async signOut() { client = null; await rm(TOKENS, { force: true }); },
   };
