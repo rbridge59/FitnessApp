@@ -22,8 +22,9 @@ import { OutdoorPage } from './OutdoorPage.tsx';
 import { ZoneToast } from './ui/ZonesPanel.tsx';
 import { ExercisesPage } from './library/ExercisesPage.tsx';
 import { ChallengesPage } from './social/ChallengesPage.tsx';
+import { DoctorPage } from './DoctorPage.tsx';
 
-const PAGES: Page[] = ['home', 'outdoor', 'ride', 'run', 'row', 'week', 'stamina', 'history', 'duel', 'darts', 'health', 'trainer', 'pt', 'coach', 'food', 'scan', 'settings', 'exercises', 'challenges'];
+const PAGES: Page[] = ['home', 'outdoor', 'ride', 'run', 'row', 'week', 'stamina', 'history', 'duel', 'darts', 'health', 'trainer', 'pt', 'coach', 'food', 'scan', 'settings', 'exercises', 'challenges', 'doctor'];
 const fromHash = (): Page => { const p = location.hash.replace('#/', '') as Page; return PAGES.includes(p) ? p : 'home'; };
 
 function Root() {
@@ -48,6 +49,7 @@ function Root() {
         <button className={page === 'challenges' ? 'on' : ''} onClick={() => go('challenges')}>Challenges</button>
         <button className={page === 'darts' ? 'on' : ''} onClick={() => go('darts')}>Darts</button>
         <button className={page === 'health' ? 'on' : ''} onClick={() => go('health')}>Health</button>
+        <button className={page === 'doctor' ? 'on' : ''} onClick={() => go('doctor')}>Doctor</button>
         <button className={page === 'food' ? 'on' : ''} onClick={() => go('food')}>Food</button>
         <button className={page === 'scan' ? 'on' : ''} onClick={() => go('scan')}>Scan</button>
         <button className={page === 'settings' ? 'on' : ''} onClick={() => go('settings')} title="Settings">⚙️</button>
@@ -73,6 +75,7 @@ function Root() {
       {page === 'challenges' && <div className="app"><ChallengesPage /></div>}
       {page === 'coach' && <div className="app"><CoachPage /></div>}
       {page === 'health' && <div className="app"><HealthPage /></div>}
+      {page === 'doctor' && <div className="app"><DoctorPage /></div>}
     </>
   );
 }
