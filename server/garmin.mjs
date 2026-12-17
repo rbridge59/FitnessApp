@@ -33,7 +33,7 @@ export function fitFromZip(buf) {
 
 export function makeGarmin({ email, password, dataDir }) {
   const TOKENS = `${dataDir}/garmin_tokens.json`;
-  let client = null;
+  let client = null, displayName = null;
   const loadTokens = async () => { try { return JSON.parse(await readFile(TOKENS, 'utf8')); } catch { return null; } };
   const saveTokens = async (gc) => { try { await writeFile(TOKENS, JSON.stringify(gc.exportToken())); } catch { /* not signed in */ } };
 
@@ -121,6 +121,27 @@ export function makeGarmin({ email, password, dataDir }) {
       const r = await call((gc) => gc.getHeartRate(new Date(`${date}T12:00:00Z`)));
       return (r?.heartRateValues ?? []).filter((v) => Array.isArray(v) && v[1] > 0);
     },
-    async signOut() { client = null; await rm(TOKENS, { force: true }); },
+    /** One day's wellness data (daily summary, sleep, HRV, weight) as Garmin returns it. Missing parts are left out. */
+    async day(date) {
+      const gc = await getClient();
+      try {
+        displayName ??= (await gc.getUserProfile())?.displayName;
+        if (!displayName) throw new Error('Garmin did not return your profile');
+        const api = gc.url.GC_API, soft = (p) => p.catch(() => undefined);
+        const [summary, sleep, hrv, weight] = await Promise.all([
+          gc.get(`${api}/usersummary-service/usersummary/daily/${encodeURIComponent(displayName)}`, { params: { calendarDate: date } }),
+          soft(gc.get(`${api}/wellness-service/wellness/dailySleepData/${encodeURIComponent(displayName)}`, { params: { date, nonSleepBufferMinutes: 60 } })),
+          soft(gc.get(`${api}/hrv-service/hrv/${date}`)),
+          soft(gc.get(`${api}/weight-service/weight/dayview/${date}`)),
+        ]);
+        await saveTokens(gc);
+        return { summary, sleep, hrv, weight };
+      } catch (e) {
+        const st = e?.response?.status;
+        if (st === 401 || st === 403) { client = null; await rm(TOKENS, { force: true }); throw new Error('Garmin sign-in expired. Save your Garmin sign-in again.'); }
+        throw new Error(`Garmin didn't send your data (${st ?? e.message})`);
+      }
+    },
+    async signOut() { client = null; displayName = null; await rm(TOKENS, { force: true }); },
   };
 }

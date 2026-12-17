@@ -1,4 +1,4 @@
-export type Page = 'home' | 'outdoor' | 'ride' | 'run' | 'row' | 'week' | 'stamina' | 'history' | 'duel' | 'darts' | 'health' | 'trainer' | 'pt' | 'coach' | 'food' | 'scan' | 'settings';
+export type Page = 'home' | 'outdoor' | 'ride' | 'run' | 'row' | 'week' | 'stamina' | 'history' | 'duel' | 'darts' | 'health' | 'trainer' | 'pt' | 'coach' | 'food' | 'scan' | 'settings' | 'exercises' | 'challenges';
 
 const TILES: { page: Page; title: string; text: string; icon: string; soon?: boolean; before?: () => void }[] = [
   { page: 'ride', title: 'Bike', text: 'Ride real-world routes in 3D on the KICKR, with the Climb, virtual gears and Zwift controllers.', icon: '🚴' },
@@ -11,6 +11,8 @@ const TILES: { page: Page; title: string; text: string; icon: string; soon?: boo
   { page: 'history', title: 'History', text: 'Every saved ride, run and outdoor walk, with maps, km stages, charts, and the option to download the .FIT file or upload it to Strava later.', icon: '🗂️' },
   { page: 'duel', title: 'Bike vs Treadmill', text: 'Race each other on one screen: one on the KICKR, one on the treadmill, side by side on the same route.', icon: '⚔️' },
   { page: 'pt', title: 'PT sessions', text: 'Follow a programme or your coach’s plan, log every set, rest timers and notes with your coach.', icon: '🏋️' },
+  { page: 'exercises', title: 'Exercise library', text: 'How to do every move in your plans, with a moving demo, the muscles it works and mistakes to avoid.', icon: '📖' },
+  { page: 'challenges', title: 'Challenges', text: 'Set a distance or time challenge with friends and family on the app and race up the leaderboard.', icon: '🏆' },
   { page: 'trainer', title: 'Trainer', text: 'A camera coach that counts your reps, checks your form and talks you through guided workouts.', icon: '💪' },
   { page: 'food', title: 'Food', text: 'Scan barcodes or photograph meals with your phone to log calories and macros.', icon: '🥗' },
   { page: 'scan', title: 'Processed check', text: 'Scan a barcode with your iPhone to see how processed a food is, its additives and healthier swaps.', icon: '🔍' },

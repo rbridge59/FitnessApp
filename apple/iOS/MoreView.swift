@@ -188,19 +188,24 @@ struct SettingsView: View {
         Form {
             Section {
                 TextField("Server", text: $server).textInputAutocapitalization(.never).keyboardType(.URL).autocorrectionDisabled()
-                SecureField("App key", text: $key)
+                SecureField("Phone key or app key", text: $key)
                 Button("Save and test") {
                     Settings.server = server.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
                     Settings.appKey = key
                     PhoneLink.shared.push()
                     Task {
-                        do { let i = try await ServerAPI.insights(); status = "Connected."; if let t = i.calorieTarget { Settings.calorieTarget = t; kcal = t.r0 }; await FoodStore.shared.sync() }
+                        do { let i = try await ServerAPI.insights(); status = "Connected."; if let t = i.calorieTarget { Settings.calorieTarget = t; kcal = t.r0 }; await FoodStore.shared.sync(); await HealthUpload.runIfDue(force: true) }
                         catch { status = error.localizedDescription }
+                    }
+                }
+                if Settings.connected {
+                    Button("Send Health data now") {
+                        Task { do { try await HealthUpload.send(days: 60); UserDefaults.standard.set(Date.now, forKey: "healthUploadAt"); status = "Health data sent." } catch { status = error.localizedDescription } }
                     }
                 }
                 if !status.isEmpty { Text(status).font(.footnote).foregroundStyle(Theme.dim) }
             } header: { Text("Fitness server (optional)") } footer: {
-                Text("Syncs the food log and journal with the web app and brings in Home Assistant data, goals and the AI review. Use the same app key as the web app. Everything else works without it.")
+                Text("Syncs the food log and journal with the web app, sends your Apple Health data (including Hume) to it each time you open Pulse, and brings back goals and the AI review. Make a personal phone key on the website in Settings > Your devices. Everything else works without it.")
             }
             Section("You") {
                 TextField("Birth year (for max heart rate)", text: $birthYear).keyboardType(.numberPad)

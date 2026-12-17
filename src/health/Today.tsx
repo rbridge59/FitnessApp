@@ -1,7 +1,7 @@
 // "Today": recovery, strain and sleep at a glance, today's plan, nutrition, water and caffeine, vitals,
 // the journal check-in, goals and the weekly review.
 import { useEffect, useState } from 'react';
-import { api, postOrQueue, type Goal, type Insights, type MoodEntry } from '../api';
+import { api, postOrQueue, type Goal, type IllnessCheck, type Insights, type MoodEntry } from '../api';
 import type { Sensor } from './api';
 import { EnergyCard, HabitsCard, hm, NutritionCard, PILLAR, recoveryColour, recoveryWord, ScoreRing, sleepWord, strainWord, VitalsCard, WeekBars } from './Scores';
 
@@ -34,6 +34,8 @@ export function TodayView({ data, reload, sensors, go }: { data: Insights; reloa
         <span className="muted">{new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}</span>
         <h2>{hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening'}</h2>
       </div>
+
+      {data.illness && data.illness.level !== 'none' && <IllnessCard ill={data.illness} />}
 
       <div className="hx-trio">
         <button className="hx-pillar" onClick={() => go('recovery')}>
@@ -191,6 +193,21 @@ function CheckIn({ onSaved }: { onSaved: () => void }) {
       <input placeholder="Note (optional)" value={v.note} onChange={(e) => setV({ ...v, note: e.target.value })} />
       <button className="primary" onClick={save}>{today ? 'Update' : 'Save'}</button> {msg && <span className="muted small">{msg}</span>}
       {last14.length > 1 && <div className="mood-strip" title="Mood, last 14 check-ins">{last14.map((m) => <span key={m.time} title={`${new Date(m.time).toLocaleDateString('en-GB')}: mood ${m.mood}, stress ${m.stress}, energy ${m.energy}`}>{FACES[m.mood ?? 3]}</span>)}</div>}
+    </div>
+  );
+}
+
+/** Early warning when several overnight numbers are off your usual at once. */
+export function IllnessCard({ ill }: { ill: IllnessCheck }) {
+  const warn = ill.level === 'warning';
+  return (
+    <div className={`hx-card ill-card ${warn ? 'ill-warn' : 'ill-watch'}`} role="status">
+      <span className="hx-eyebrow">{warn ? '🤒 Early warning' : '👀 Worth watching'}</span>
+      <h3>{warn ? 'You may be coming down with something' : 'A couple of early signs'}</h3>
+      <p className="muted">{ill.headline}</p>
+      <ul className="ill-list">{ill.signals.map((s) => <li key={s.key}>{s.note}</li>)}</ul>
+      {ill.advice && <p><b>{ill.advice}</b></p>}
+      <p className="muted small">Based on your own usual over the last month. It's a nudge to take care, not a diagnosis.</p>
     </div>
   );
 }

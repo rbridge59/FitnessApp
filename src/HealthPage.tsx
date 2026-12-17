@@ -9,6 +9,7 @@ import { RecoveryView, SleepView, StrainView } from './health/Scores';
 import { FoodView } from './health/Food';
 import { api, type Insights } from './api';
 import { shareWorkout } from './health/share';
+import { currentUser } from './auth';
 
 const hms = (s: number) => { const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = Math.floor(s % 60); return `${h ? `${h}:` : ''}${String(m).padStart(h ? 2 : 1, '0')}:${String(x).padStart(2, '0')}`; };
 const pace = (kmh: number) => (kmh < 1 ? '–' : `${Math.floor(60 / kmh)}:${String(Math.round((60 / kmh % 1) * 60)).padStart(2, '0')}`);
@@ -168,7 +169,7 @@ export function HealthPage() {
         </div>
       </header>
       {error && <p className="warn" onClick={() => setError('')}>{error}{/key/i.test(error) && <> <button className="secondary" onClick={() => { setAppKey(''); setKey(''); }}>Change key</button></>}</p>}
-      {!configured && <p className="warn">The server isn't connected to Home Assistant yet. Add HASS_URL and HASS_TOKEN to the server's .env file (see docs/health.md).</p>}
+      {!configured && <p className="warn">No health data yet. Link your Garmin, Withings or Apple Health in <a href="#/settings">Settings → Your devices</a>{currentUser()?.role === 'admin' || !currentUser() ? ', or connect Home Assistant in Settings → Connections' : ''}.</p>}
       <nav className="hx-tabs" role="tablist">
         {TABS.map(([t, label]) => <button key={t} role="tab" aria-selected={tab === t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>{label}</button>)}
       </nav>
