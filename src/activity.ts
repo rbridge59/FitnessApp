@@ -13,7 +13,9 @@ export interface LiveSnapshot {
 export interface WorkoutSummary {
   kind: 'bike' | 'run' | 'row' | 'strength'; name: string; start: string; durationS: number; distanceM: number;
   avgSpeedKmh: number; reps?: number; formPct?: number; volumeKg?: number; avgHr?: number; maxHr?: number; avgPower?: number; maxPower?: number; climbM?: number; kcal?: number;
-  steps?: number; hasStream?: boolean; strokes?: number; avgSpm?: number; plannedId?: string;
+  steps?: number; hasStream?: boolean;
+  /** Recorded outdoors with GPS (or imported from a watch): which sport, and where from. */
+  outdoor?: 'walk' | 'run' | 'ride'; source?: 'phone' | 'garmin' | 'file' | 'watch'; descentM?: number; avgCadence?: number; strokes?: number; avgSpm?: number; plannedId?: string;
   /** How closely the session matched its plan (structured workouts only). */
   score?: SessionScore; minWbalPct?: number;
   /** Second-by-second data, sent to the server separately (not part of the stored summary). */
@@ -71,11 +73,18 @@ export function saveWorkout(w: WorkoutSummary | null) {
   const { samples, ...summary } = w;
   void postKeep('/api/activity/workouts', summary);
   if (samples?.length) void postKeep(`/api/activity/stream?start=${encodeURIComponent(w.start)}`, packStream(samples));
-  if (samples?.length && w.kind !== 'strength') void autoZonesAfter(w.kind, samples).catch(() => {});
+  if (samples?.length && w.kind !== 'strength' && w.outdoor !== 'walk') void autoZonesAfter(w.kind, samples).catch(() => {});
+}
+
+/** Save again after a change (e.g. heart rate filled in later): replaces the stored summary and data. */
+export function updateWorkout(w: WorkoutSummary) {
+  const { samples, ...summary } = w;
+  void postKeep('/api/activity/workouts', summary);
+  if (samples?.length) void postKeep(`/api/activity/stream?start=${encodeURIComponent(w.start)}`, packStream(samples));
 }
 
 // ---- Second-by-second streams, packed as columns to keep them small ----
-export interface PackedStream { t0: number; t: number[]; d: number[]; v: number[]; alt: number[]; p?: (number | null)[]; cad?: (number | null)[]; hr?: (number | null)[]; lat?: (number | null)[]; lon?: (number | null)[] }
+export interface PackedStream { t0: number; t: number[]; d: number[]; v: number[]; alt: number[]; p?: (number | null)[]; cad?: (number | null)[]; hr?: (number | null)[]; lat?: (number | null)[]; lon?: (number | null)[]; st?: (number | null)[] }
 const r1 = (x: number) => Math.round(x * 10) / 10;
 const opt = (v: (number | undefined)[], f = (x: number) => Math.round(x)) => (v.some((x) => x !== undefined) ? v.map((x) => (x === undefined ? null : f(x))) : undefined);
 export function packStream(s: Sample[]): PackedStream {
@@ -83,12 +92,12 @@ export function packStream(s: Sample[]): PackedStream {
   return {
     t0, t: s.map((x) => Math.round((x.time.getTime() - t0) / 1000)), d: s.map((x) => r1(x.distance)), v: s.map((x) => Math.round(x.speed * 100) / 100), alt: s.map((x) => r1(x.altitude)),
     p: opt(s.map((x) => x.power)), cad: opt(s.map((x) => x.cadence)), hr: opt(s.map((x) => x.heartRate)),
-    lat: opt(s.map((x) => x.lat), (x) => Math.round(x * 1e6) / 1e6), lon: opt(s.map((x) => x.lon), (x) => Math.round(x * 1e6) / 1e6),
+    lat: opt(s.map((x) => x.lat), (x) => Math.round(x * 1e6) / 1e6), lon: opt(s.map((x) => x.lon), (x) => Math.round(x * 1e6) / 1e6), st: opt(s.map((x) => x.steps)),
   };
 }
 export function unpackStream(p: PackedStream): Sample[] {
   const v = (a: (number | null)[] | undefined, i: number) => (a && a[i] !== null ? a[i]! : undefined);
-  return p.t.map((t, i) => ({ time: new Date(p.t0 + t * 1000), distance: p.d[i], speed: p.v[i], altitude: p.alt[i], power: v(p.p, i), cadence: v(p.cad, i), heartRate: v(p.hr, i), lat: v(p.lat, i), lon: v(p.lon, i) }));
+  return p.t.map((t, i) => ({ time: new Date(p.t0 + t * 1000), distance: p.d[i], speed: p.v[i], altitude: p.alt[i], power: v(p.p, i), cadence: v(p.cad, i), heartRate: v(p.hr, i), lat: v(p.lat, i), lon: v(p.lon, i), steps: v(p.st, i) }));
 }
 
 async function get<T>(path: string): Promise<T> {

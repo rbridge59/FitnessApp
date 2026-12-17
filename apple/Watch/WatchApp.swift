@@ -13,8 +13,11 @@ struct PulseWatchApp: App {
 
 struct WatchRoot: View {
     @State private var model = HealthModel.shared
+    @State private var outdoor = OutdoorRecorder.shared
     var body: some View {
-        if !model.authorised {
+        if outdoor.state != .idle && outdoor.state != .starting {
+            OutdoorLiveView()
+        } else if !model.authorised {
             VStack(spacing: 8) {
                 Text("Pulse").font(.title3.bold())
                 Text("Allow Apple Health to see recovery, strain and sleep.").font(.footnote).multilineTextAlignment(.center)
@@ -24,6 +27,7 @@ struct WatchRoot: View {
             NavigationStack {
                 TabView {
                     ScoresPage()
+                    OutdoorStartPage()
                     EnergyPage()
                     FoodPage()
                     CheckPage()

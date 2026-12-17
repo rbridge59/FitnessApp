@@ -28,6 +28,14 @@ https://fitness.russellbridge.co.uk.
 **Apple Watch** (runs on its own, also over Wi-Fi/cellular)
 - Strain / Recovery / Sleep rings, Energy bank and stress, quick-add food from your recents, water, and a
   processed check by barcode number with your phone's recent scans synced across.
+- **Outdoor** (second page): record a Walk, Run or Ride. A real workout session, so it keeps going with the
+  screen off: GPS route, heart rate, distance, pace or speed, steps and cadence (rides: cadence and power from
+  paired sensors), calories, height. Swipe for controls / numbers / map / km stages; a tap on the wrist at each km.
+  Saved to Apple Health with the route, and sent to the web app's History when the server is set up.
+
+**iPhone: More › Outdoor** lists outdoor walks, runs and rides in Apple Health (Pulse or any app that saves a
+route), with the route coloured by heart rate, pace or height, stages per km / 500 m / mile / 1,000 steps
+(pace, heart rate, steps, cadence, climb), charts you can drag to move a marker on the map, and "Send to my web History".
 
 Scores are our own formulas (see `Shared/Scores.swift`), not medical advice.
 

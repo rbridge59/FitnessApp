@@ -695,6 +695,22 @@ async function handle(req, res, who) {
         await mkdir(udir(), { recursive: true });
         return send(res, 200, await garmin.sendWorkout(dto, date));
       }
+      if (url.pathname === '/api/garmin/activities') {
+        await mkdir(udir(), { recursive: true });
+        return send(res, 200, { activities: await garmin.activities(Math.max(0, Number(url.searchParams.get('start')) || 0), 30) });
+      }
+      if (url.pathname === '/api/garmin/activity') {
+        const id = url.searchParams.get('id') ?? '';
+        if (!/^\d{1,15}$/.test(id)) return send(res, 400, { error: 'Bad activity id' });
+        const fit = await garmin.activityFit(id);
+        res.writeHead(200, { 'Content-Type': 'application/vnd.ant.fit', 'Cache-Control': 'no-store' });
+        return res.end(fit);
+      }
+      if (url.pathname === '/api/garmin/hr') {
+        const date = url.searchParams.get('date') ?? '';
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return send(res, 400, { error: 'Bad date' });
+        return send(res, 200, { values: await garmin.heartRate(date) });
+      }
       if (url.pathname === '/api/garmin/signout' && req.method === 'POST') { await garmin.signOut(); garmins.delete(cur()?.id ?? 'owner'); return send(res, 200, { ok: true }); }
     }
 
