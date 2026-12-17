@@ -7,10 +7,12 @@ import { loadRoute } from './routing.mjs';
 import { makeHass } from './hass.mjs';
 import { makeGarmin } from './garmin.mjs';
 import * as c2 from './concept2.mjs';
+import { CATALOG, emptyStore, mergeAll, ownSensors, ownHistory, mergeSensors, applePoints, withingsAuthorizeUrl, withingsExchange, withingsFresh, withingsPull, parseGarminDay, ymd } from './devices.mjs';
 import { als, makeAuth, tooMany, checkPassword } from './auth.mjs';
-import { pickSensors, pickScoreSensors, dailyScores, readiness, goalProgress, adaptGoal, weekSummary, dueAlerts, calorieTarget, toCsv, GOAL_TYPES, ALERTS, weekStart, dayKey } from './wellbeing.mjs';
+import { pickSensors, pickScoreSensors, dailyScores, readiness, goalProgress, adaptGoal, weekSummary, dueAlerts, illnessCheck, calorieTarget, toCsv, GOAL_TYPES, ALERTS, weekStart, dayKey } from './wellbeing.mjs';
 import { aiConfigured, weeklyReview, mealFromPhoto, labelFromPhoto, planEdit } from './ai.mjs';
 import { adaptPlan, undoAdapt, weeklyReport, reportWeek } from './planadapt.mjs';
+import * as challenges from './challenges.mjs';
 
 const ROUTES = JSON.parse(await readFile(new URL('./routes.json', import.meta.url), 'utf8'));
 
@@ -21,6 +23,8 @@ const CONFIG = [
   { key: 'HASS_TOKEN', label: 'Home Assistant token', secret: true },
   { key: 'GARMIN_EMAIL', label: 'Garmin Connect email', secret: false },
   { key: 'GARMIN_PASSWORD', label: 'Garmin Connect password', secret: true },
+  { key: 'WITHINGS_CLIENT_ID', label: 'Withings client ID (lets each person link their own Withings)', secret: false },
+  { key: 'WITHINGS_CLIENT_SECRET', label: 'Withings client secret', secret: true },
   { key: 'STRAVA_CLIENT_ID', label: 'Strava client ID', secret: false },
   { key: 'STRAVA_CLIENT_SECRET', label: 'Strava client secret', secret: true },
   { key: 'C2_CLIENT_ID', label: 'Concept2 Logbook client ID', secret: false },
@@ -36,9 +40,10 @@ for (const { key } of CONFIG) if (typeof appConfig[key] === 'string' && appConfi
 
 const {
   PORT = '3000', DATA_DIR = '/data', PUBLIC_URL = 'http://localhost:5173',
-  STRAVA_CLIENT_ID = '', STRAVA_CLIENT_SECRET = '', APP_KEY = '', HASS_URL = '', HASS_TOKEN = '', GARMIN_EMAIL = '', GARMIN_PASSWORD = '',
+  STRAVA_CLIENT_ID = '', STRAVA_CLIENT_SECRET = '', WITHINGS_CLIENT_ID = '', WITHINGS_CLIENT_SECRET = '', APP_KEY = '', HASS_URL = '', HASS_TOKEN = '', GARMIN_EMAIL = '', GARMIN_PASSWORD = '',
 } = process.env;
 const hass = makeHass({ url: HASS_URL, token: HASS_TOKEN });
+const withings = { clientId: WITHINGS_CLIENT_ID, clientSecret: WITHINGS_CLIENT_SECRET, redirectUri: `${PUBLIC_URL}/api/withings/callback` };
 const strava = { clientId: STRAVA_CLIENT_ID, clientSecret: STRAVA_CLIENT_SECRET };
 const concept2 = { server: (process.env.C2_SERVER || 'https://log.concept2.com').replace(/\/+$/, ''), clientId: process.env.C2_CLIENT_ID ?? '', clientSecret: process.env.C2_CLIENT_SECRET ?? '' };
 const C2_TOKENS = () => `${udir()}/concept2.json`;
@@ -99,15 +104,12 @@ async function gather() {
   if (ctxCache.data && Date.now() - ctxCache.at < 5 * 60_000) return ctxCache.data;
   const [workouts, body, mood, food, goals, profile] = await Promise.all([loadWorkouts(), loadJson(BODY()), loadDoc('mood', []), loadDoc('food', []), loadDoc('goals', []), loadDoc('profile', {})]);
   let sensors = {}, more = {}, hist = {};
-  if (hassAllowed()) {
-    try {
-      const all = await hass.states();
-      sensors = pickSensors(all); more = pickScoreSensors(all);
-      const ids = [...new Set([...Object.values(sensors), ...Object.values(more)].map((x) => x.id))];
-      // Home Assistant history is read 12 sensors at a time.
-      for (let i = 0; i < ids.length; i += 12) Object.assign(hist, await hass.history(ids.slice(i, i + 12), 45));
-    } catch (e) { console.error('Home Assistant:', e.message); }
-  }
+  try {
+    const all = await healthSensors();
+    sensors = pickSensors(all); more = pickScoreSensors(all);
+    const ids = [...new Set([...Object.values(sensors), ...Object.values(more)].map((x) => x.id))];
+    hist = await healthHistory(ids, 45);
+  } catch (e) { console.error('Health data:', e.message); }
   const series = (k) => (sensors[k] ? hist[sensors[k].id] ?? [] : undefined);
   const weights = [...body.map((w) => [Date.parse(w.time), w.weightKg]), ...(series('weight') ?? [])].filter(([t, v]) => Number.isFinite(t) && v > 20).sort((a, b) => a[0] - b[0]);
   const data = {
@@ -120,6 +122,69 @@ async function gather() {
   return data;
 }
 const invalidate = () => { ctxCaches.delete(cur()?.id ?? 'owner'); };
+
+// ---------- Each person's own devices (Garmin, Withings, Apple Health via Pulse); see devices.mjs ----------
+const METRICS = () => `${udir()}/metrics.json`;
+const loadMetrics = async () => { try { return { ...emptyStore(), ...JSON.parse(await readFile(METRICS(), 'utf8')) }; } catch { return emptyStore(); } };
+const saveMetrics = async (m) => { await mkdir(udir(), { recursive: true }); await writeFile(METRICS(), JSON.stringify(m)); invalidate(); };
+const WITHINGS_TOKENS = () => `${udir()}/withings.json`;
+const loadWithings = async () => { try { return JSON.parse(await readFile(WITHINGS_TOKENS(), 'utf8')); } catch { return null; } };
+const saveWithings = async (t) => { await mkdir(udir(), { recursive: true }); await writeFile(WITHINGS_TOKENS(), JSON.stringify(t), { mode: 0o600 }); };
+const hasOwnGarmin = () => readFile(`${udir()}/garmin.json`, 'utf8').then(() => true, () => false);
+
+/** Health sensors for this person: their own synced devices first, then Home Assistant's if they may see it. */
+async function healthSensors() {
+  const own = ownSensors(await loadMetrics());
+  let fromHass = [];
+  if (hassAllowed()) { try { fromHass = await hass.states(); } catch (e) { if (!own.length) throw e; console.error('Home Assistant:', e.message); } }
+  return mergeSensors(own, fromHass);
+}
+async function healthHistory(ids, days) {
+  const store = await loadMetrics();
+  const out = ownHistory(store, ids.filter((id) => store.series[id]), days);
+  const rest = ids.filter((id) => !store.series[id]);
+  if (rest.length && hassAllowed()) {
+    // Home Assistant history is read 12 sensors at a time.
+    for (let i = 0; i < rest.length; i += 12) { try { Object.assign(out, await hass.history(rest.slice(i, i + 12), days)); } catch (e) { console.error('Home Assistant:', e.message); } }
+  }
+  return out;
+}
+/** Is there any health data for this person (own devices or Home Assistant)? */
+const hasHealth = async () => hassAllowed() || Object.keys((await loadMetrics()).series).length > 0;
+
+const SYNC_ERR = (e) => String(e?.message ?? e).slice(0, 200);
+/** Pull new data from this person's linked Garmin and Withings accounts. */
+async function syncDevices({ only } = {}) {
+  const store = await loadMetrics();
+  const now = Date.now(), result = {};
+  store.sync ??= {};
+  if ((!only || only === 'garmin') && store.sync.garmin?.enabled) {
+    const g = store.sync.garmin;
+    try {
+      const garmin = await garminFor();
+      // First time: the last 14 days. After that: from two days before the last sync (late sleep / HRV).
+      const from = g.at ? Math.max(Date.parse(g.at) - 2 * 86400_000, now - 14 * 86400_000) : now - 13 * 86400_000;
+      let n = 0;
+      for (let t = from; ymd(t) <= ymd(now); t += 86400_000) n += mergeAll(store, parseGarminDay(ymd(t), await garmin.day(ymd(t))), now);
+      store.sync.garmin = { ...g, at: new Date(now).toISOString(), error: null, points: n };
+    } catch (e) { store.sync.garmin = { ...g, error: SYNC_ERR(e), triedAt: new Date(now).toISOString() }; }
+    result.garmin = store.sync.garmin;
+  }
+  const wt = (!only || only === 'withings') && withings.clientId ? await loadWithings() : null;
+  if (wt) {
+    const w = store.sync.withings ?? {};
+    try {
+      const fresh = await withingsFresh(fetch, wt, withings, now);
+      if (fresh !== wt) await saveWithings(fresh);
+      const since = w.at ? Date.parse(w.at) - 2 * 86400_000 : now - 90 * 86400_000;
+      const n = mergeAll(store, await withingsPull(fetch, fresh.accessToken, since, now), now);
+      store.sync.withings = { at: new Date(now).toISOString(), error: null, points: n };
+    } catch (e) { store.sync.withings = { ...w, error: SYNC_ERR(e), triedAt: new Date(now).toISOString() }; }
+    result.withings = store.sync.withings;
+  }
+  await saveMetrics(store);
+  return result;
+}
 
 /** Apply adaptive goal changes (once a week) and attach this week's progress. */
 async function goalsWithProgress(ctx) {
@@ -157,8 +222,10 @@ async function forEveryone(fn) {
 async function adaptNow({ force = false } = {}) {
   const plan = await loadDoc('weekplan', null);
   if (!plan?.cache) return { plan, applied: null, recovery: null };
-  const ctx = hassAllowed() ? await gather() : null;
-  const recovery = ctx ? dailyScores(ctx).recovery : null;
+  const ctx = (await hasHealth()) ? await gather() : null;
+  let recovery = ctx ? dailyScores(ctx).recovery : null;
+  // Early signs of illness: treat it as a low-recovery day so the hard session is swapped out.
+  if (ctx && recovery && illnessCheck(ctx).level === 'warning') recovery = { ...recovery, score: Math.min(recovery.score ?? 30, 30), illness: true };
   const done = (await loadDoc('plans', {})).week ?? [];
   const out = adaptPlan(plan, { recovery, done, force });
   if (out.plan !== plan) await saveDoc('weekplan', out.plan);
@@ -167,7 +234,7 @@ async function adaptNow({ force = false } = {}) {
 async function reportFor(current = false) {
   const [plan, plans, workouts, profile] = await Promise.all([loadDoc('weekplan', null), loadDoc('plans', {}), loadWorkouts(), loadDoc('profile', {})]);
   let history = [];
-  if (hassAllowed()) { try { history = dailyScores(await gather()).history; } catch { /* no health data */ } }
+  if (await hasHealth()) { try { history = dailyScores(await gather()).history; } catch { /* no health data */ } }
   return weeklyReport({ plan, done: plans.week ?? [], workouts, profile, history, from: reportWeek(Date.now(), current) });
 }
 async function runPlanJobs() {
@@ -188,7 +255,7 @@ async function runPlanJobs() {
   if (h >= 6 && h < 11) {
     const plan = await loadDoc('weekplan', null);
     const today = dayKey(Date.now());
-    if (plan?.cache && plan.adaptedOn !== today && hassAllowed()) {
+    if (plan?.cache && plan.adaptedOn !== today && (await hasHealth())) {
       const ctx = await gather();
       const rec = dailyScores(ctx).recovery;
       // Wait for sleep data unless it's getting late in the morning.
@@ -208,6 +275,9 @@ async function runPlanJobs() {
 
 setInterval(() => { forEveryone(() => runAlerts()).catch((e) => console.error('Alerts:', e.message)); forEveryone(() => runPlanJobs()).catch((e) => console.error('Plan jobs:', e.message)); }, 15 * 60_000);
 setTimeout(() => { forEveryone(() => runAlerts()).catch(() => {}); forEveryone(() => runPlanJobs()).catch(() => {}); }, 30_000);
+// Each person's own Garmin and Withings: every 2 hours, and shortly after start.
+setInterval(() => forEveryone(() => syncDevices()).catch((e) => console.error('Device sync:', e.message)), 2 * 3600_000);
+setTimeout(() => forEveryone(() => syncDevices()).catch(() => {}), 60_000);
 
 const EXPORTABLE = { workouts: () => loadWorkouts(), body: () => loadJson(BODY()), mood: () => loadDoc('mood', []), food: () => loadDoc('food', []), goals: () => loadDoc('goals', []), habits: () => loadDoc('habit', []) };
 
@@ -304,6 +374,8 @@ const server = http.createServer(async (req, res) => {
   const users = await auth.loadUsers();
   const keyUser = !user && keyOk(req.headers['x-app-key']);
   if (keyUser) user = users.find((u) => u.role === 'admin') ?? null;
+  // A personal phone key (Settings > Your devices) acts as that one person, e.g. from the Pulse app.
+  if (!user && !keyUser) user = await auth.userFromDeviceKey(req.headers['x-app-key']).catch(() => null);
   const store = user ? { uid: user.id, user } : keyUser && !users.length ? { uid: null, user: null, owner: true } : null;
   return als.run(store ?? {}, () => handle(req, res, store));
 });
@@ -425,7 +497,7 @@ async function handle(req, res, who) {
         const b = await jsonBody(req);
         if (b.undo) { const plan = undoAdapt(await loadDoc('weekplan', null)); await saveDoc('weekplan', plan); return send(res, 200, { plan, applied: null }); }
         const { plan, applied, recovery } = await adaptNow({ force: !!b.force });
-        return send(res, 200, { plan, applied, recovery: recovery ? { score: recovery.score, parts: recovery.parts } : null, hass: hassAllowed() });
+        return send(res, 200, { plan, applied, recovery: recovery ? { score: recovery.score, parts: recovery.parts } : null, hass: await hasHealth() });
       }
       if (p === '/api/weekplan/report' && req.method === 'GET') return send(res, 200, { report: await reportFor(url.searchParams.get('current') === '1') });
       if (p === '/api/weekplan/ai' && req.method === 'POST') {
@@ -473,8 +545,12 @@ async function handle(req, res, who) {
         const latestW = ctx.weights.at(-1)?.[1];
         const ai = await loadDoc('insights-ai', {});
         const week = new Date(weekStart(Date.now())).toISOString();
+        const ill = illnessCheck(ctx);
+        const rd = readiness(ctx);
+        // An illness warning outranks a good readiness score: rest beats a hard session when a bug is brewing.
+        if (ill.level === 'warning') rd.suggestion = { level: 'rest', title: 'Rest and recover', text: 'Your body shows early signs of fighting something off. Rest, or at most an easy 20-minute walk.', link: '#/run', workout: 'walk-easy' };
         return send(res, 200, {
-          readiness: readiness(ctx), summary: weekSummary(ctx), goals, scores: dailyScores(ctx),
+          readiness: rd, illness: ill, summary: weekSummary(ctx), goals, scores: dailyScores(ctx),
           calorieTarget: calorieTarget(ctx.profile, latestW, ctx.goals.find((g) => g.type === 'weight')),
           ai: ai.week === week ? ai.review : null, aiAt: ai.week === week ? ai.at : null, aiConfigured: aiConfigured(),
         });
@@ -549,12 +625,15 @@ async function handle(req, res, who) {
     // Health data from Home Assistant (private: needs the app key).
     if (url.pathname.startsWith('/api/hass/')) {
       if (!authed) return send(res, 401, { error: 'Please sign in' });
-      if (!hassAllowed()) return send(res, 200, url.pathname === '/api/hass/states' ? { configured: false, sensors: [] } : {});
+      // Also serves each person's own synced devices (same shape), so the name is kept for the Pulse app.
       try {
-        if (url.pathname === '/api/hass/states') return send(res, 200, { configured: hass.configured, sensors: hass.configured ? await hass.states() : [] });
+        if (url.pathname === '/api/hass/states') {
+          const sensors = await healthSensors();
+          return send(res, 200, { configured: sensors.length > 0 || hassAllowed(), sensors });
+        }
         if (url.pathname === '/api/hass/history') {
-          const ids = (url.searchParams.get('ids') ?? '').split(',').filter(Boolean);
-          return send(res, 200, await hass.history(ids, Number(url.searchParams.get('days') ?? 30)));
+          const ids = (url.searchParams.get('ids') ?? '').split(',').filter(Boolean).slice(0, 40);
+          return send(res, 200, await healthHistory(ids, Number(url.searchParams.get('days') ?? 30)));
         }
       } catch (e) { return send(res, e.status ?? 502, { error: e.message }); }
       return send(res, 404, { error: 'Not found' });
@@ -615,6 +694,8 @@ async function handle(req, res, who) {
         if (!b.email) { await rm(`${udir()}/garmin.json`, { force: true }); return send(res, 200, { ok: true }); }
         await mkdir(udir(), { recursive: true });
         await writeFile(`${udir()}/garmin.json`, JSON.stringify({ email: String(b.email).trim(), password: String(b.password ?? '') }), { mode: 0o600 });
+        // Your own Garmin sign-in also brings your sleep, HRV, steps and so on, unless you turn it off.
+        const m = await loadMetrics(); if (m.sync.garmin?.enabled === undefined) { m.sync.garmin = { enabled: true }; await saveMetrics(m); }
         return send(res, 200, { ok: true });
       }
       if (url.pathname === '/api/garmin/workout' && req.method === 'POST') {
@@ -625,13 +706,163 @@ async function handle(req, res, who) {
         await mkdir(udir(), { recursive: true });
         return send(res, 200, await garmin.sendWorkout(dto, date));
       }
+      if (url.pathname === '/api/garmin/activities') {
+        await mkdir(udir(), { recursive: true });
+        return send(res, 200, { activities: await garmin.activities(Math.max(0, Number(url.searchParams.get('start')) || 0), 30) });
+      }
+      if (url.pathname === '/api/garmin/activity') {
+        const id = url.searchParams.get('id') ?? '';
+        if (!/^\d{1,15}$/.test(id)) return send(res, 400, { error: 'Bad activity id' });
+        const fit = await garmin.activityFit(id);
+        res.writeHead(200, { 'Content-Type': 'application/vnd.ant.fit', 'Cache-Control': 'no-store' });
+        return res.end(fit);
+      }
+      if (url.pathname === '/api/garmin/hr') {
+        const date = url.searchParams.get('date') ?? '';
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return send(res, 400, { error: 'Bad date' });
+        return send(res, 200, { values: await garmin.heartRate(date) });
+      }
       if (url.pathname === '/api/garmin/signout' && req.method === 'POST') { await garmin.signOut(); garmins.delete(cur()?.id ?? 'owner'); return send(res, 200, { ok: true }); }
+    }
+
+    if (url.pathname.startsWith('/api/devices/') || url.pathname.startsWith('/api/withings/')) {
+      const p = url.pathname;
+      if (p === '/api/withings/callback' && req.method === 'GET') {
+        const state = url.searchParams.get('state') ?? '';
+        const pend = pendingStates.get(state);
+        pendingStates.delete(state);
+        if (!pend || pend.exp < Date.now() || pend.kind !== 'withings') return redirect(res, '/?withings=expired#/settings');
+        if (!url.searchParams.get('code')) return redirect(res, '/?withings=denied#/settings');
+        const u = pend.uid ? await auth.findById(pend.uid) : null;
+        try {
+          await als.run(u ? { uid: u.id, user: u } : {}, async () => {
+            await saveWithings(await withingsExchange(fetch, { ...withings, code: url.searchParams.get('code') }));
+            const m = await loadMetrics(); delete m.sync.withings; await saveMetrics(m);
+            await syncDevices({ only: 'withings' });
+          });
+        } catch (e) { console.error('Withings link:', e.message); return redirect(res, '/?withings=failed#/settings'); }
+        return redirect(res, '/?withings=connected#/settings');
+      }
+      if (!authed) return send(res, 401, { error: 'Please sign in' });
+      if (p === '/api/devices/status' && req.method === 'GET') {
+        const [store, wt, ownGarmin, garmin] = await Promise.all([loadMetrics(), loadWithings(), hasOwnGarmin(), garminFor()]);
+        const count = (src) => Object.keys(store.series).filter((id) => CATALOG[id]?.source === src).length;
+        const me = cur() ? await auth.findById(cur().id) : null;
+        const gs = await garmin.status();
+        return send(res, 200, {
+          garmin: { signIn: ownGarmin ? 'own' : gs.configured ? 'server' : null, enabled: !!store.sync.garmin?.enabled, at: store.sync.garmin?.at ?? null, error: store.sync.garmin?.error ?? null, sensors: count('garmin') },
+          withings: { available: Boolean(withings.clientId && withings.clientSecret), connected: !!wt, at: store.sync.withings?.at ?? null, error: store.sync.withings?.error ?? null, sensors: count('withings') },
+          apple: { at: store.sync.apple?.at ?? null, sensors: count('apple') },
+          hass: { allowed: hassAllowed(), configured: hass.configured },
+          phoneKeys: me ? auth.listDeviceKeys(me) : [], accounts: !!me,
+        });
+      }
+      if (p === '/api/devices/garmin' && req.method === 'PUT') {
+        const b = await jsonBody(req);
+        const m = await loadMetrics(); m.sync.garmin = { ...m.sync.garmin, enabled: !!b.enabled }; await saveMetrics(m);
+        return send(res, 200, { ok: true });
+      }
+      if (p === '/api/devices/sync' && req.method === 'POST') {
+        const only = ['garmin', 'withings'].includes(url.searchParams.get('source')) ? url.searchParams.get('source') : undefined;
+        return send(res, 200, await syncDevices({ only }));
+      }
+      if (p === '/api/devices/apple' && req.method === 'POST') {
+        // From the Pulse iPhone app: daily Apple Health values (which include Hume, if the Hume app writes to Health).
+        const b = await jsonBody(req, 2 * 1024 * 1024);
+        const m = await loadMetrics();
+        const n = mergeAll(m, applePoints(b));
+        m.sync.apple = { at: new Date().toISOString(), points: n };
+        await saveMetrics(m);
+        return send(res, 200, { ok: true, points: n });
+      }
+      if (p === '/api/devices/data' && req.method === 'DELETE') {
+        // Forget everything synced from one source (or all of them).
+        const src = url.searchParams.get('source');
+        const m = await loadMetrics();
+        for (const id of Object.keys(m.series)) if (!src || CATALOG[id]?.source === src) delete m.series[id];
+        if (src) delete m.sync[src]?.at; else for (const k of Object.keys(m.sync)) delete m.sync[k].at;
+        await saveMetrics(m);
+        return send(res, 200, { ok: true });
+      }
+      if (p === '/api/withings/connect' && req.method === 'GET') {
+        if (!withings.clientId || !withings.clientSecret) return send(res, 409, { error: 'Withings isn’t set up on the server yet. An admin adds the Withings client ID and secret in Settings > Connections.' });
+        const state = randomBytes(16).toString('hex');
+        pendingStates.set(state, { exp: Date.now() + 10 * 60 * 1000, uid: cur()?.id ?? null, kind: 'withings' });
+        return send(res, 200, { url: withingsAuthorizeUrl({ clientId: withings.clientId, redirectUri: withings.redirectUri, state }) });
+      }
+      if (p === '/api/withings/disconnect' && req.method === 'POST') {
+        await rm(WITHINGS_TOKENS(), { force: true });
+        const m = await loadMetrics(); delete m.sync.withings; await saveMetrics(m);
+        return send(res, 200, { ok: true });
+      }
+      if (p === '/api/devices/phone-key' && req.method === 'POST') {
+        const me = cur();
+        if (!me) return send(res, 409, { error: 'Turn on accounts first (Settings > Accounts). Until then the Pulse app uses the app key.' });
+        const b = await jsonBody(req);
+        return send(res, 200, { key: await auth.addDeviceKey(me.id, b.label) });
+      }
+      if (p === '/api/devices/phone-key' && req.method === 'DELETE') {
+        if (cur()) await auth.removeDeviceKey(cur().id, url.searchParams.get('id') ?? '');
+        return send(res, 200, { ok: true });
+      }
+      return send(res, 404, { error: 'Not found' });
     }
 
     // The Google key is a browser key (Google checks the site it's used from), so signed-in pages may read it.
     if (url.pathname === '/api/maps/config') {
       if (!authed) return send(res, 401, { error: 'Please sign in' });
       return send(res, 200, { googleKey: process.env.GOOGLE_MAPS_KEY || null });
+    }
+
+    // ---------- Challenges between accounts (shared file; only challenge totals are shared) ----------
+    if (url.pathname.startsWith('/api/challenges')) {
+      const me = cur();
+      if (!me) return send(res, 400, { error: 'Challenges need accounts. Set them up in Settings > Accounts, then sign in.' });
+      const FILE = `${DATA_DIR}/challenges.json`;
+      const load = async () => { try { return JSON.parse(await readFile(FILE, 'utf8')); } catch { return []; } };
+      const save = async (list) => { await mkdir(DATA_DIR, { recursive: true }); await writeFile(FILE, JSON.stringify(list)); };
+      const users = await auth.loadUsers();
+      const nameOf = (id) => users.find((u) => u.id === id)?.name ?? 'Former member';
+      const view = async (c) => {
+        const entries = await Promise.all(c.members.map(async (id) => {
+          const u = users.find((x) => x.id === id);
+          const workouts = u ? await als.run({ uid: u.id, user: u }, loadWorkouts) : [];
+          return { id, name: nameOf(id), total: challenges.total(c, workouts), cheers: (c.cheers ?? []).filter((x) => x.to === id).length };
+        }));
+        const today = new Date().toISOString().slice(0, 10);
+        return { ...c, cheers: undefined, ...challenges.METRICS[c.metric] && { label: challenges.METRICS[c.metric].label, unit: challenges.METRICS[c.metric].unit },
+          status: challenges.status(c), joined: c.members.includes(me.id), mine: c.createdBy.id === me.id,
+          cheeredToday: (c.cheers ?? []).filter((x) => x.from === me.id && x.at.slice(0, 10) === today).map((x) => x.to),
+          board: challenges.standings(c, entries) };
+      };
+      const p = url.pathname;
+      if (p === '/api/challenges' && req.method === 'GET') {
+        const list = await load();
+        const cutoff = Date.now() - 60 * 86400_000; // finished more than 60 days ago: drop from the list
+        const shown = list.filter((c) => challenges.span(c)[1] > cutoff);
+        return send(res, 200, { challenges: await Promise.all(shown.map(view)), metrics: Object.fromEntries(Object.entries(challenges.METRICS).map(([k, m]) => [k, { label: m.label, unit: m.unit }])), me: me.id });
+      }
+      if (p === '/api/challenges' && req.method === 'POST') {
+        const c = challenges.cleanChallenge(await jsonBody(req), me);
+        const list = await load(); list.push(c); await save(list);
+        return send(res, 200, { challenge: await view(c) });
+      }
+      const m = p.match(/^\/api\/challenges\/([\w-]+)(?:\/(join|leave|cheer))?$/);
+      if (!m) return send(res, 404, { error: 'Not found' });
+      const list = await load();
+      const i = list.findIndex((c) => c.id === m[1]);
+      if (i < 0) return send(res, 404, { error: 'That challenge has gone' });
+      let c = list[i];
+      if (!m[2] && req.method === 'DELETE') {
+        if (c.createdBy.id !== me.id && me.role !== 'admin') return send(res, 403, { error: 'Only the person who set it up can delete it' });
+        list.splice(i, 1); await save(list); return send(res, 200, { ok: true });
+      }
+      if (m[2] === 'join' && req.method === 'POST') { if (challenges.status(c) === 'finished') return send(res, 400, { error: 'That challenge has finished' }); if (!c.members.includes(me.id)) c = { ...c, members: [...c.members, me.id] }; }
+      else if (m[2] === 'leave' && req.method === 'POST') c = { ...c, members: c.members.filter((x) => x !== me.id) };
+      else if (m[2] === 'cheer' && req.method === 'POST') c = challenges.cheer(c, me.id, String((await jsonBody(req)).to ?? ''));
+      else return send(res, 404, { error: 'Not found' });
+      list[i] = c; await save(list);
+      return send(res, 200, { challenge: await view(c) });
     }
 
     // ---------- PT coaching: plans, set logs and notes (per person), and the coach's view ----------

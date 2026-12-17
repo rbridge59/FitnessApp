@@ -12,7 +12,7 @@ struct PulseApp: App {
                 .tint(Theme.energy)
         }
         .onChange(of: phase) { _, p in
-            if p == .active { Task { await HealthModel.shared.refresh(); await FoodStore.shared.sync(); PhoneLink.shared.push() } }
+            if p == .active { Task { await HealthModel.shared.refresh(); await FoodStore.shared.sync(); PhoneLink.shared.push(); await HealthUpload.runIfDue() } }
         }
     }
 }

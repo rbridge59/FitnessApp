@@ -35,7 +35,7 @@ targets:
         UIUserInterfaceStyle: Dark
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         NSHealthShareUsageDescription: Pulse reads your sleep, heart, activity and body data to work out recovery, strain, sleep and energy scores.
-        NSHealthUpdateUsageDescription: Pulse saves the food you log (calories and macros) to Apple Health.
+        NSHealthUpdateUsageDescription: Pulse saves the food you log (calories and macros) and the walks, runs and rides you record on your watch to Apple Health.
         NSCameraUsageDescription: The camera scans food barcodes and photographs ingredient labels.
         NSPhotoLibraryUsageDescription: Pick a photo of a food label or a meal.
     settings:
@@ -61,8 +61,10 @@ targets:
         WKApplication: true
         WKCompanionAppBundleIdentifier: uk.co.russellbridge.pulse
         WKRunsIndependentlyOfCompanionApp: true
-        NSHealthShareUsageDescription: Pulse reads your heart, sleep and activity data to show recovery, strain and energy on your wrist.
-        NSHealthUpdateUsageDescription: Pulse saves food you log from the watch to Apple Health.
+        NSHealthShareUsageDescription: Pulse reads your heart, sleep and activity data to show recovery, strain and energy on your wrist, and heart rate during your workouts.
+        NSHealthUpdateUsageDescription: Pulse saves food you log and the walks, runs and rides you record (with heart rate and route) to Apple Health.
+        NSLocationWhenInUseUsageDescription: Pulse uses GPS to measure distance and pace and draw the route of your walks, runs and rides.
+        WKBackgroundModes: [workout-processing]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: uk.co.russellbridge.pulse.watchkitapp

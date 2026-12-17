@@ -636,3 +636,75 @@ button.small { padding: 2px 8px; font-size: 12px; }
 .panel.sync .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 6px 0; }
 .builder .build-step label, .panel.sync label, .builder .build-block > div > label { display: inline-flex; flex-direction: row; align-items: center; gap: 4px; margin: 0; }
 .panel > label.check { display: flex; flex-direction: row; align-items: center; gap: 6px; margin: 8px 0; }
+
+/* ---- Outdoor recording and GPS sessions ---- */
+.outdoor { max-width: 900px; margin: 0 auto; }
+.outdoor .sport-pick { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 16px 0; }
+.outdoor .sport-pick button { display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 18px; padding: 16px 8px; }
+.outdoor .sport-pick button span { font-size: 36px; }
+.outdoor .big-go { display: block; width: 100%; font-size: 24px; font-weight: 700; padding: 20px; margin: 16px 0; background: #16a34a; color: #fff; border-radius: 14px; }
+.outdoor .card { background: #181b22; border-radius: 12px; padding: 12px 16px; margin: 16px 0; }
+.outdoor .card ul { padding-left: 18px; margin: 6px 0; } .outdoor .card li { margin: 4px 0; }
+.outdoor.recording .metrics { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); margin: 10px 0; }
+.outdoor .rec-status { font-weight: 600; padding: 8px 12px; border-radius: 8px; background: #3b1414; color: #ff8a8a; }
+.outdoor .rec-status.paused { background: #3b2a12; color: #ffcf8a; }
+.outdoor .rec-buttons { display: flex; flex-wrap: wrap; gap: 10px; margin: 12px 0; }
+.outdoor .rec-buttons button { flex: 1; font-size: 20px; padding: 16px; min-width: 120px; }
+.outdoor .rec-buttons .stop { background: #e02424; color: #fff; font-weight: 700; }
+.route-map { position: relative; width: 100%; border-radius: 12px; overflow: hidden; margin: 10px 0; background: #11141a; }
+.route-map-canvas { position: absolute; inset: 0; }
+.route-map-look { position: absolute; left: 10px; top: 10px; z-index: 2; font-size: 13px; padding: 6px 10px; }
+.map-km { background: #111827; color: #fff; font: 600 11px/1 system-ui, sans-serif; padding: 3px 5px; border-radius: 9px; border: 2px solid #fff; }
+.heat-legend { display: flex; align-items: center; gap: 8px; font-size: 12px; color: #8b93a3; }
+.heat-legend i { flex: 0 0 160px; height: 8px; border-radius: 4px; background: linear-gradient(90deg, rgb(59,130,246), rgb(34,197,94), rgb(250,204,21), rgb(239,68,68)); }
+.table-scroll { overflow-x: auto; }
+.splits-table tr.sel { background: rgba(59, 130, 246, 0.18) !important; }
+.pace-bar { display: inline-block; height: 6px; border-radius: 3px; background: #3b82f6; margin-left: 8px; vertical-align: middle; opacity: .7; }
+.import-panel { background: #181b22; border-radius: 12px; padding: 12px 16px; margin: 12px 0; }
+.import-panel h4 { margin: 14px 0 6px; }
+@media (max-width: 600px) { .outdoor.recording .metric .value { font-size: 24px; } .outdoor.recording .metric.big .value { font-size: 34px; } }
+.outdoor .adjust input[type=checkbox] { width: auto; }
+
+/* Settings > Your devices */
+.your-devices .device-row { border-top: 1px solid rgba(127, 127, 127, 0.25); padding: 10px 0 4px; }
+.your-devices .device-row h4 { margin: 0 0 6px; }
+.your-devices .key-box code { user-select: all; word-break: break-all; background: rgba(127, 127, 127, 0.15); padding: 2px 6px; border-radius: 4px; }
+
+/* Early illness warning */
+.ill-card { border-width: 1px; }
+.ill-warn { border-color: #f59e0b; background: linear-gradient(180deg, color-mix(in srgb, #f59e0b 14%, var(--card2)), var(--card)); }
+.ill-watch { border-color: color-mix(in srgb, #f59e0b 45%, var(--line)); }
+.ill-list { margin: 6px 0 10px; padding-left: 18px; }
+.ill-list li { margin: 2px 0; }
+
+/* Exercise library */
+.xd-floor { stroke: var(--line, #333); stroke-width: 0.8; }
+.xd-limb { fill: none; stroke: var(--text, #e8eaf0); stroke-width: 3.2; stroke-linecap: round; stroke-linejoin: round; }
+.xd-back { opacity: 0.45; }
+.xd-torso { stroke-width: 4; }
+.xd-head { fill: var(--text, #e8eaf0); }
+.xd-db { fill: #f97316; }
+.xd-prop { fill: color-mix(in srgb, var(--text, #e8eaf0) 25%, transparent); }
+.xl-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin-top: 12px; }
+.xl-card { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 10px; text-align: center; }
+.xl-name { font-weight: 600; }
+.xl-head { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
+.xl-head h2 { margin: 0 0 4px; }
+.xl-video { display: inline-block; margin-top: 6px; }
+.xl-detail h4 { margin: 12px 0 4px; }
+.xl-detail.compact { margin-top: 8px; }
+.xl-how { font-size: 12px; margin-left: 6px; }
+
+/* Challenges */
+.ch-card { margin-top: 10px; }
+.ch-name { font-size: 16px; }
+.ch-finished { opacity: 0.8; }
+.ch-board { width: 100%; margin-top: 10px; border-collapse: collapse; }
+.ch-board td { padding: 6px 4px; border-top: 1px solid var(--line, #333); vertical-align: middle; }
+.ch-board tr.me td { font-weight: 600; }
+.ch-place { width: 34px; text-align: center; }
+.ch-total { text-align: right; white-space: nowrap; }
+.ch-bar { width: 35%; }
+.ch-track { height: 8px; border-radius: 4px; background: color-mix(in srgb, var(--text, #e8eaf0) 12%, transparent); overflow: hidden; }
+.ch-track > div { height: 100%; background: #22c55e; }
+.ch-new { margin-top: 12px; display: grid; gap: 10px; }
