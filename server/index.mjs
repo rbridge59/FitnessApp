@@ -8,9 +8,10 @@ import { makeHass } from './hass.mjs';
 import { makeGarmin } from './garmin.mjs';
 import { CATALOG, emptyStore, mergeAll, ownSensors, ownHistory, mergeSensors, applePoints, withingsAuthorizeUrl, withingsExchange, withingsFresh, withingsPull, parseGarminDay, ymd } from './devices.mjs';
 import { als, makeAuth, tooMany, checkPassword } from './auth.mjs';
-import { pickSensors, pickScoreSensors, dailyScores, readiness, goalProgress, adaptGoal, weekSummary, dueAlerts, calorieTarget, toCsv, GOAL_TYPES, ALERTS, weekStart, dayKey } from './wellbeing.mjs';
+import { pickSensors, pickScoreSensors, dailyScores, readiness, goalProgress, adaptGoal, weekSummary, dueAlerts, illnessCheck, calorieTarget, toCsv, GOAL_TYPES, ALERTS, weekStart, dayKey } from './wellbeing.mjs';
 import { aiConfigured, weeklyReview, mealFromPhoto, labelFromPhoto, planEdit } from './ai.mjs';
 import { adaptPlan, undoAdapt, weeklyReport, reportWeek } from './planadapt.mjs';
+import * as challenges from './challenges.mjs';
 
 const ROUTES = JSON.parse(await readFile(new URL('./routes.json', import.meta.url), 'utf8'));
 
@@ -216,7 +217,9 @@ async function adaptNow({ force = false } = {}) {
   const plan = await loadDoc('weekplan', null);
   if (!plan?.cache) return { plan, applied: null, recovery: null };
   const ctx = (await hasHealth()) ? await gather() : null;
-  const recovery = ctx ? dailyScores(ctx).recovery : null;
+  let recovery = ctx ? dailyScores(ctx).recovery : null;
+  // Early signs of illness: treat it as a low-recovery day so the hard session is swapped out.
+  if (ctx && recovery && illnessCheck(ctx).level === 'warning') recovery = { ...recovery, score: Math.min(recovery.score ?? 30, 30), illness: true };
   const done = (await loadDoc('plans', {})).week ?? [];
   const out = adaptPlan(plan, { recovery, done, force });
   if (out.plan !== plan) await saveDoc('weekplan', out.plan);
@@ -531,8 +534,12 @@ async function handle(req, res, who) {
         const latestW = ctx.weights.at(-1)?.[1];
         const ai = await loadDoc('insights-ai', {});
         const week = new Date(weekStart(Date.now())).toISOString();
+        const ill = illnessCheck(ctx);
+        const rd = readiness(ctx);
+        // An illness warning outranks a good readiness score: rest beats a hard session when a bug is brewing.
+        if (ill.level === 'warning') rd.suggestion = { level: 'rest', title: 'Rest and recover', text: 'Your body shows early signs of fighting something off. Rest, or at most an easy 20-minute walk.', link: '#/run', workout: 'walk-easy' };
         return send(res, 200, {
-          readiness: readiness(ctx), summary: weekSummary(ctx), goals, scores: dailyScores(ctx),
+          readiness: rd, illness: ill, summary: weekSummary(ctx), goals, scores: dailyScores(ctx),
           calorieTarget: calorieTarget(ctx.profile, latestW, ctx.goals.find((g) => g.type === 'weight')),
           ai: ai.week === week ? ai.review : null, aiAt: ai.week === week ? ai.at : null, aiConfigured: aiConfigured(),
         });
@@ -778,6 +785,57 @@ async function handle(req, res, who) {
     if (url.pathname === '/api/maps/config') {
       if (!authed) return send(res, 401, { error: 'Please sign in' });
       return send(res, 200, { googleKey: process.env.GOOGLE_MAPS_KEY || null });
+    }
+
+    // ---------- Challenges between accounts (shared file; only challenge totals are shared) ----------
+    if (url.pathname.startsWith('/api/challenges')) {
+      const me = cur();
+      if (!me) return send(res, 400, { error: 'Challenges need accounts. Set them up in Settings > Accounts, then sign in.' });
+      const FILE = `${DATA_DIR}/challenges.json`;
+      const load = async () => { try { return JSON.parse(await readFile(FILE, 'utf8')); } catch { return []; } };
+      const save = async (list) => { await mkdir(DATA_DIR, { recursive: true }); await writeFile(FILE, JSON.stringify(list)); };
+      const users = await auth.loadUsers();
+      const nameOf = (id) => users.find((u) => u.id === id)?.name ?? 'Former member';
+      const view = async (c) => {
+        const entries = await Promise.all(c.members.map(async (id) => {
+          const u = users.find((x) => x.id === id);
+          const workouts = u ? await als.run({ uid: u.id, user: u }, loadWorkouts) : [];
+          return { id, name: nameOf(id), total: challenges.total(c, workouts), cheers: (c.cheers ?? []).filter((x) => x.to === id).length };
+        }));
+        const today = new Date().toISOString().slice(0, 10);
+        return { ...c, cheers: undefined, ...challenges.METRICS[c.metric] && { label: challenges.METRICS[c.metric].label, unit: challenges.METRICS[c.metric].unit },
+          status: challenges.status(c), joined: c.members.includes(me.id), mine: c.createdBy.id === me.id,
+          cheeredToday: (c.cheers ?? []).filter((x) => x.from === me.id && x.at.slice(0, 10) === today).map((x) => x.to),
+          board: challenges.standings(c, entries) };
+      };
+      const p = url.pathname;
+      if (p === '/api/challenges' && req.method === 'GET') {
+        const list = await load();
+        const cutoff = Date.now() - 60 * 86400_000; // finished more than 60 days ago: drop from the list
+        const shown = list.filter((c) => challenges.span(c)[1] > cutoff);
+        return send(res, 200, { challenges: await Promise.all(shown.map(view)), metrics: Object.fromEntries(Object.entries(challenges.METRICS).map(([k, m]) => [k, { label: m.label, unit: m.unit }])), me: me.id });
+      }
+      if (p === '/api/challenges' && req.method === 'POST') {
+        const c = challenges.cleanChallenge(await jsonBody(req), me);
+        const list = await load(); list.push(c); await save(list);
+        return send(res, 200, { challenge: await view(c) });
+      }
+      const m = p.match(/^\/api\/challenges\/([\w-]+)(?:\/(join|leave|cheer))?$/);
+      if (!m) return send(res, 404, { error: 'Not found' });
+      const list = await load();
+      const i = list.findIndex((c) => c.id === m[1]);
+      if (i < 0) return send(res, 404, { error: 'That challenge has gone' });
+      let c = list[i];
+      if (!m[2] && req.method === 'DELETE') {
+        if (c.createdBy.id !== me.id && me.role !== 'admin') return send(res, 403, { error: 'Only the person who set it up can delete it' });
+        list.splice(i, 1); await save(list); return send(res, 200, { ok: true });
+      }
+      if (m[2] === 'join' && req.method === 'POST') { if (challenges.status(c) === 'finished') return send(res, 400, { error: 'That challenge has finished' }); if (!c.members.includes(me.id)) c = { ...c, members: [...c.members, me.id] }; }
+      else if (m[2] === 'leave' && req.method === 'POST') c = { ...c, members: c.members.filter((x) => x !== me.id) };
+      else if (m[2] === 'cheer' && req.method === 'POST') c = challenges.cheer(c, me.id, String((await jsonBody(req)).to ?? ''));
+      else return send(res, 404, { error: 'Not found' });
+      list[i] = c; await save(list);
+      return send(res, 200, { challenge: await view(c) });
     }
 
     // ---------- PT coaching: plans, set logs and notes (per person), and the coach's view ----------

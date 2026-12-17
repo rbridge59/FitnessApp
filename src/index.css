@@ -625,3 +625,42 @@ button.link { background: none; border: none; color: #7aa7ff; padding: 4px 0; bo
 .your-devices .device-row { border-top: 1px solid rgba(127, 127, 127, 0.25); padding: 10px 0 4px; }
 .your-devices .device-row h4 { margin: 0 0 6px; }
 .your-devices .key-box code { user-select: all; word-break: break-all; background: rgba(127, 127, 127, 0.15); padding: 2px 6px; border-radius: 4px; }
+
+/* Early illness warning */
+.ill-card { border-width: 1px; }
+.ill-warn { border-color: #f59e0b; background: linear-gradient(180deg, color-mix(in srgb, #f59e0b 14%, var(--card2)), var(--card)); }
+.ill-watch { border-color: color-mix(in srgb, #f59e0b 45%, var(--line)); }
+.ill-list { margin: 6px 0 10px; padding-left: 18px; }
+.ill-list li { margin: 2px 0; }
+
+/* Exercise library */
+.xd-floor { stroke: var(--line, #333); stroke-width: 0.8; }
+.xd-limb { fill: none; stroke: var(--text, #e8eaf0); stroke-width: 3.2; stroke-linecap: round; stroke-linejoin: round; }
+.xd-back { opacity: 0.45; }
+.xd-torso { stroke-width: 4; }
+.xd-head { fill: var(--text, #e8eaf0); }
+.xd-db { fill: #f97316; }
+.xd-prop { fill: color-mix(in srgb, var(--text, #e8eaf0) 25%, transparent); }
+.xl-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin-top: 12px; }
+.xl-card { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 10px; text-align: center; }
+.xl-name { font-weight: 600; }
+.xl-head { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
+.xl-head h2 { margin: 0 0 4px; }
+.xl-video { display: inline-block; margin-top: 6px; }
+.xl-detail h4 { margin: 12px 0 4px; }
+.xl-detail.compact { margin-top: 8px; }
+.xl-how { font-size: 12px; margin-left: 6px; }
+
+/* Challenges */
+.ch-card { margin-top: 10px; }
+.ch-name { font-size: 16px; }
+.ch-finished { opacity: 0.8; }
+.ch-board { width: 100%; margin-top: 10px; border-collapse: collapse; }
+.ch-board td { padding: 6px 4px; border-top: 1px solid var(--line, #333); vertical-align: middle; }
+.ch-board tr.me td { font-weight: 600; }
+.ch-place { width: 34px; text-align: center; }
+.ch-total { text-align: right; white-space: nowrap; }
+.ch-bar { width: 35%; }
+.ch-track { height: 8px; border-radius: 4px; background: color-mix(in srgb, var(--text, #e8eaf0) 12%, transparent); overflow: hidden; }
+.ch-track > div { height: 100%; background: #22c55e; }
+.ch-new { margin-top: 12px; display: grid; gap: 10px; }

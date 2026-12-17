@@ -173,6 +173,7 @@ export const ALERTS = {
   checkin: 'Daily mood check-in reminder',
   planAdapt: "My week: today's session changed for your recovery (morning)",
   weeklyReport: 'My week: weekly training report (Monday morning)',
+  illness: 'Early warning that you may be getting ill (morning)',
 };
 const hourOf = (t) => new Date(t).getHours();
 const inQuiet = (p, now) => { const h = hourOf(now), a = p.quietStart ?? 22, b = p.quietEnd ?? 7; return a > b ? h >= a || h < b : h >= a && h < b; };
@@ -181,7 +182,7 @@ const inQuiet = (p, now) => { const h = hourOf(now), a = p.quietStart ?? 22, b =
  * Which alerts should go out now. `sent` maps alert id -> last day key sent, so each fires at most once a day
  * (once a week for weekly ones). Returns [{ id, title, message }].
  */
-export function dueAlerts({ profile = {}, rhr, hrv, sleep, sleepUnit, workouts = [], goals = [], goalCtx, mood = [], sent = {}, now = Date.now() }) {
+export function dueAlerts({ profile = {}, rhr, hrv, sleep, sleepUnit, extra = {}, workouts = [], goals = [], goalCtx, mood = [], sent = {}, now = Date.now() }) {
   const on = (id) => profile.alerts?.[id] !== false;
   if (inQuiet(profile, now)) return [];
   const today = dayKey(now), h = hourOf(now), out = [];
@@ -195,6 +196,10 @@ export function dueAlerts({ profile = {}, rhr, hrv, sleep, sleepUnit, workouts =
   const s = sleep && daily(sleep).at(-1);
   if (s && h >= 7 && now - s[0] < 18 * 3600_000 && sleepHours(s[1], sleepUnit) < 6)
     once('shortSleep', 'Short night', `You slept ${sleepHours(s[1], sleepUnit).toFixed(1)} hours. Go easier today and aim for an early night.`);
+  if (h >= 7 && h < 12) {
+    const ill = illnessCheck({ rhr, hrv, extra, mood, now });
+    if (ill.level === 'warning') once('illness', 'You may be coming down with something', `${ill.headline} ${ill.advice}`);
+  }
   const days = profile.inactiveDays ?? 3;
   const lastW = workouts.map((w) => Date.parse(w.start)).sort((a, b) => b - a)[0];
   if (h >= 17 && workouts.length && now - lastW > days * DAY)
@@ -280,6 +285,7 @@ export const SCORE_PATTERNS = {
   resp: [/garmin_connect_.*respiration/, /^sensor\.apple_respiratory_rate$/],
   stress: [/^sensor\.garmin_connect_average_stress_level$/],
   vo2: [/garmin_connect_.*vo2/, /^sensor\.apple_vo2_max$/],
+  temp: [/garmin_connect_.*skin_temp/, /^sensor\.apple_(wrist|sleeping_wrist|body)_temperature/, /withings_.*(skin|body)_temperature/],
 };
 export function pickScoreSensors(sensors) {
   const out = {};
@@ -393,6 +399,7 @@ export function dailyScores(ctx) {
   add('hrv', 'HRV', 'ms', ctx.hrv, 'up');
   add('spo2', 'Blood oxygen', '%', x.spo2);
   add('resp', 'Respiratory rate', 'br/min', x.resp);
+  add('temp', 'Temperature', '°C', x.temp);
   if (ctx.weights?.length) add('weight', 'Weight', 'kg', ctx.weights);
   const workMin = (ctx.workouts ?? []).length ? inRange(ctx.workouts, now - 7 * DAY, now).reduce((a, w) => a + mins(w), 0) : 0;
   return {
@@ -409,4 +416,68 @@ export function strainTarget(recovery) {
   if (recovery >= 75) return { low: 55, high: 80 };
   if (recovery >= 50) return { low: 35, high: 60 };
   return { low: 10, high: 35 };
+}
+
+// ---------- Early illness warning ----------
+/**
+ * Several small changes together often show up a day or two before you feel ill: resting heart rate up,
+ * HRV down, breathing faster in your sleep, temperature up, blood oxygen down, stress up, low energy.
+ * Each is compared with your own usual (median of the 30 days before, excluding the last 2 days so a
+ * cold that has already started doesn't become "normal"). One change on its own is common and means little;
+ * the warning needs at least two, and counts more when they have lasted two days.
+ * Not a medical test: it says "take it easy", never "you are ill".
+ */
+const ILL_CHECKS = [
+  // key, label, where the series is, direction, [small, big] change, unit, how to show the change
+  { key: 'rhr', label: 'Resting heart rate', dir: 1, small: 4, big: 7, unit: 'bpm' },
+  { key: 'hrv', label: 'HRV', dir: -1, small: 0.15, big: 0.25, unit: 'ms', ratio: true },
+  { key: 'resp', label: 'Breathing rate', dir: 1, small: 1, big: 2, unit: 'br/min' },
+  { key: 'temp', label: 'Temperature', dir: 1, small: 0.4, big: 0.8, unit: '°C' },
+  { key: 'spo2', label: 'Blood oxygen', dir: -1, small: 2, big: 4, unit: '%' },
+  { key: 'stress', label: 'Stress', dir: 1, small: 8, big: 15, unit: '' },
+];
+const r1 = (v) => Math.round(v * 10) / 10;
+
+export function illnessCheck({ rhr, hrv, extra = {}, mood = [], now = Date.now() }) {
+  const seriesFor = { rhr, hrv, resp: extra.resp, temp: extra.temp, spo2: extra.spo2, stress: extra.stress };
+  const signals = [];
+  let points = 0;
+  for (const c of ILL_CHECKS) {
+    const d = daily(seriesFor[c.key] ?? []);
+    const last = d.at(-1);
+    if (!last || now - last[0] > 36 * 3600_000) continue;
+    const base = d.filter(([t]) => t < last[0] - 1.5 * DAY && t > last[0] - 32 * DAY).map(([, v]) => v);
+    if (base.length < 7) continue;
+    const med = median(base);
+    // How far off usual, in the check's terms (a fraction for HRV, units for the rest), positive = worse.
+    const off = (v) => (c.ratio ? (med ? (med - v) / med : 0) : (v - med) * c.dir);
+    const today = off(last[1]);
+    if (today < c.small) continue;
+    const prev = d.at(-2);
+    const twoDays = !!prev && last[0] - prev[0] < 1.6 * DAY && off(prev[1]) >= c.small;
+    const big = today >= c.big;
+    const pts = (big ? 2 : 1) + (twoDays ? 1 : 0);
+    points += pts;
+    const shown = c.ratio ? `${Math.round(today * 100)}% below` : `${r1(Math.abs(last[1] - med))}${c.unit ? ` ${c.unit}` : ''} ${c.dir > 0 ? 'above' : 'below'}`;
+    signals.push({ key: c.key, label: c.label, today: r1(last[1]), usual: r1(med), unit: c.unit, big, twoDays,
+      note: `${c.label} ${r1(last[1])}${c.unit ? ` ${c.unit}` : ''}, ${shown} your usual${twoDays ? ', two days running' : ''}` });
+  }
+  // How you say you feel counts too: low energy, or "ill"/"sore throat" in today's or yesterday's note.
+  const recent = mood.filter((m) => now - Date.parse(m.time) < 1.5 * DAY);
+  const lowEnergy = recent.some((m) => m.energy && m.energy <= 2);
+  const saysIll = recent.some((m) => /\b(ill|sick|poorly|unwell|cold|flu|covid|sore throat|temperature|fever|achy|aching|run down)\b/i.test(m.note ?? ''));
+  if (saysIll || lowEnergy) {
+    points += saysIll ? 2 : 1;
+    signals.push({ key: 'feel', label: 'How you feel', note: saysIll ? 'Your check-in mentions feeling unwell' : 'You logged low energy' });
+  }
+  const bodySignals = signals.filter((s) => s.key !== 'feel').length;
+  const level = bodySignals >= 2 && points >= 4 ? 'warning' : signals.length >= 2 && points >= 3 ? 'watch' : 'none';
+  const list = signals.map((s) => s.label.toLowerCase()).join(', ').replace(/, ([^,]*)$/, ' and $1');
+  return {
+    level, points, signals,
+    headline: level === 'warning' ? `Your ${list} are off your usual, a pattern that often comes a day or two before a cold or other bug.`
+      : level === 'watch' ? `A couple of early signs to keep an eye on: ${list}.` : 'Nothing unusual in your overnight numbers.',
+    advice: level === 'warning' ? 'Swap hard training for rest or an easy walk today, drink plenty, and get an early night. If you feel unwell or it lasts more than a few days, check with a GP or pharmacist.'
+      : level === 'watch' ? 'Keep today steady rather than hard, and see how tomorrow looks.' : '',
+  };
 }
