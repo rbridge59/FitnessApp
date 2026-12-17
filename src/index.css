@@ -621,6 +621,22 @@ button.link { background: none; border: none; color: #7aa7ff; padding: 4px 0; bo
 .wk-recovery { border-left: 4px solid #f59e0b; }
 .wk-report ul { margin: 6px 0 0; padding-left: 20px; }
 
+/* Rower extras */
+.panel .tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.builder .build-block { display: flex; gap: 8px; align-items: flex-start; padding: 6px 0; border-bottom: 1px solid #2a2f3a; }
+.builder .build-block.repeat { background: #1b2029; border-radius: 8px; padding: 6px; }
+.builder .build-tools { display: flex; gap: 2px; }
+.builder .build-step { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 2px 0; }
+.builder input[type=number] { padding: 2px 4px; }
+button.small { padding: 2px 8px; font-size: 12px; }
+.metric.ahead .value { color: #4ade80; }
+.metric.behind .value { color: #f87171; }
+.row-progress .boats .hull { width: 22px; height: 10px; border-radius: 6px; margin-top: 6px; border: 1px solid #0006; }
+.panel.news { background: #2b2615; font-weight: 600; }
+.panel.sync .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 6px 0; }
+.builder .build-step label, .panel.sync label, .builder .build-block > div > label { display: inline-flex; flex-direction: row; align-items: center; gap: 4px; margin: 0; }
+.panel > label.check { display: flex; flex-direction: row; align-items: center; gap: 6px; margin: 8px 0; }
+
 /* ---- Outdoor recording and GPS sessions ---- */
 .outdoor { max-width: 900px; margin: 0 auto; }
 .outdoor .sport-pick { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 16px 0; }

@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { buildRider, buildRower, buildRunner } from './models';
+import { GHOST_PAINT, myBoatPaint } from '../sim/rowGame';
 import type { Other } from './Flyover';
 import type { SunPos } from './sun';
 import { skyFor } from './sun';
@@ -41,7 +42,7 @@ export function addLights(scene: THREE.Scene, renderer: THREE.WebGLRenderer, sun
 
 type Model = { root: THREE.Object3D; pose(a: number): void; spin?(a: number): void; setSpeed?(v: number): void };
 export type AthleteKind = 'bike' | 'run' | 'row';
-const makeModel = (kind: AthleteKind): Model => (kind === 'bike' ? buildRider() : kind === 'run' ? buildRunner() : buildRower());
+const makeModel = (kind: AthleteKind, who: 'me' | 'ghost' | 'other' = 'other'): Model => (kind === 'bike' ? buildRider() : kind === 'run' ? buildRunner() : buildRower(undefined, who === 'me' ? myBoatPaint() : who === 'ghost' ? GHOST_PAINT : undefined));
 
 export interface Placement { pos: THREE.Vector3; fwd: THREE.Vector3 }
 
@@ -50,7 +51,7 @@ export interface Placement { pos: THREE.Vector3; fwd: THREE.Vector3 }
  * (on the ground) and a forward direction.
  */
 export function createAthletes(scene: THREE.Scene, kind: AthleteKind, env: THREE.Texture | null) {
-  const me = makeModel(kind); scene.add(me.root);
+  const me = makeModel(kind, 'me'); scene.add(me.root);
   const all = new Map<string, { m: Model; shown: number; yaw: number | null; phase: number; tag: CSS2DObject; wheel: number }>();
   let myShown = 0, myYaw: number | null = null, crank = 0, wheel = 0;
   const applyEnv = (o: THREE.Object3D) => o.traverse((c) => { const mm = (c as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined; if (mm && 'envMap' in mm && env) { mm.envMap = env; mm.envMapIntensity = 0.6; } });
@@ -77,7 +78,7 @@ export function createAthletes(scene: THREE.Scene, kind: AthleteKind, env: THREE
       for (const o of L.others) {
         let x = all.get(o.id);
         if (!x) {
-          const m = makeModel(o.kind); applyEnv(m.root); scene.add(m.root);
+          const m = makeModel(o.kind, o.id === 'ghost' ? 'ghost' : 'other'); applyEnv(m.root); scene.add(m.root);
           const el = document.createElement('div'); el.className = `map-tag ${o.kind}`;
           const tag = new CSS2DObject(el); tag.position.set(0, 2.3, 0); m.root.add(tag);
           x = { m, shown: o.distance, yaw: null, phase: Math.random() * 6, tag, wheel: 0 };

@@ -4,6 +4,7 @@ import * as maplibregl from 'maplibre-gl';
 import type { CustomLayerInterface, CustomRenderMethodInput, Map as MlMap } from 'maplibre-gl';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { buildRider, buildRower, buildRunner } from './models';
+import { GHOST_PAINT, myBoatPaint } from '../sim/rowGame';
 
 export interface RiderState { lng: number; lat: number; headingDeg: number; cadence: number; speedMs: number; elevation: number; scale: number }
 
@@ -13,7 +14,7 @@ export function createRiderLayer(kind: 'bike' | 'run' | 'row' = 'bike', id = 'ri
   const scene = new THREE.Scene(), camera = new THREE.Camera();
   const rider = kind === 'bike' ? buildRider() : null;
   const runner = kind === 'run' ? buildRunner() : null;
-  const rower = kind === 'row' ? buildRower() : null;
+  const rower = kind === 'row' ? buildRower(undefined, id === 'rider-3d' ? myBoatPaint() : id === 'other-ghost' ? GHOST_PAINT : undefined) : null;
   scene.add((rider ?? runner ?? rower)!.root);
   const hemi = new THREE.HemisphereLight(0xdfeeff, 0x4a4038, 1.6); scene.add(hemi);
   const sun = new THREE.DirectionalLight(0xfff4e0, 2.4); sun.position.set(0.6, 1, 0.4); scene.add(sun);
