@@ -73,7 +73,8 @@ export interface Goal { id: string; type: string; target: number; adaptive?: boo
 export interface Readiness { score: number | null; parts: { key: string; label: string; score: number; note: string }[]; suggestion: { level: string; title: string; text: string; link: string; workout?: string } }
 export interface WeekStats { sessions: number; minutes: number; bikeKm: number; runKm: number; strengthKg: number; kcal: number; steps?: number; sleepH?: number; rhr?: number; weightKg?: number; mood?: number; stress?: number; kcalInAvg?: number }
 export interface AiReview { headline: string; summary: string; wins: string[]; watch: string[]; nextWeek: string[] }
-export interface Insights { readiness: Readiness; summary: { weekOf: string; thisWeek: WeekStats; lastWeek: WeekStats; lines: string[] }; goals: Goal[]; calorieTarget?: number; ai: AiReview | null; aiAt: string | null; aiConfigured: boolean; scores?: Scores }
+export interface IllnessCheck { level: 'none' | 'watch' | 'warning'; points: number; headline: string; advice: string; signals: { key: string; label: string; note: string; today?: number; usual?: number; unit?: string; big?: boolean; twoDays?: boolean }[] }
+export interface Insights { readiness: Readiness; illness?: IllnessCheck; summary: { weekOf: string; thisWeek: WeekStats; lastWeek: WeekStats; lines: string[] }; goals: Goal[]; calorieTarget?: number; ai: AiReview | null; aiAt: string | null; aiConfigured: boolean; scores?: Scores }
 export interface MoodEntry { time: string; mood?: number; stress?: number; energy?: number; note?: string }
 export interface FoodEntry { time: string; name: string; kcal: number; protein?: number; carbs?: number; fat?: number; source?: 'barcode' | 'photo' | 'manual'; barcode?: string; grams?: number; meal?: string }
 export interface DayScores { day: string; recovery: number | null; strain: number; sleep: number | null; sleepH?: number }
