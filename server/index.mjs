@@ -727,8 +727,11 @@ async function handle(req, res, who) {
 
     if (url.pathname.startsWith('/api/devices/') || url.pathname.startsWith('/api/withings/')) {
       const p = url.pathname;
-      if (p === '/api/withings/callback' && req.method === 'GET') {
+      if (p === '/api/withings/callback') {
+        // Public on purpose: Withings tests this URL (no sign-in, no code) when you register it, and may
+        // POST data notifications here. Anything without an OAuth state just gets a plain 200.
         const state = url.searchParams.get('state') ?? '';
+        if (req.method !== 'GET' || !state) { req.resume(); res.writeHead(200, { 'Content-Type': 'text/plain' }); return res.end('OK'); }
         const pend = pendingStates.get(state);
         pendingStates.delete(state);
         if (!pend || pend.exp < Date.now() || pend.kind !== 'withings') return redirect(res, '/?withings=expired#/settings');
