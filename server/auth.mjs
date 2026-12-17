@@ -85,6 +85,34 @@ export function makeAuth(dataDir, secureCookies) {
       if (!left.some((u) => u.role === 'admin')) throw Object.assign(new Error('You can’t delete the last admin'), { status: 400 });
       users = left; await saveUsers(); await this.endSessionsFor(id);
     },
+    // Personal phone keys: let the Pulse iPhone app act as one person (sent as X-App-Key). Stored only as a hash.
+    async addDeviceKey(uid, label) {
+      await loadUsers();
+      const u = users.find((x) => x.id === uid); if (!u) throw Object.assign(new Error('No such account'), { status: 404 });
+      const key = `pk_${randomBytes(24).toString('base64url')}`;
+      u.deviceKeys = [...(u.deviceKeys ?? []), { id: randomUUID(), hash: sha(key), label: String(label ?? '').trim().slice(0, 40) || 'iPhone', created: new Date().toISOString() }].slice(-10);
+      await saveUsers();
+      return key;
+    },
+    listDeviceKeys: (u) => (u?.deviceKeys ?? []).map(({ id, label, created, lastUsed }) => ({ id, label, created, lastUsed: lastUsed ?? null })),
+    async removeDeviceKey(uid, keyId) {
+      await loadUsers();
+      const u = users.find((x) => x.id === uid); if (!u) return;
+      u.deviceKeys = (u.deviceKeys ?? []).filter((k) => k.id !== keyId);
+      await saveUsers();
+    },
+    async userFromDeviceKey(key) {
+      if (typeof key !== 'string' || !key.startsWith('pk_')) return null;
+      const h = sha(key);
+      for (const u of await loadUsers()) {
+        const k = (u.deviceKeys ?? []).find((x) => x.hash === h);
+        if (k) {
+          if (!k.lastUsed || Date.now() - Date.parse(k.lastUsed) > 3600_000) { k.lastUsed = new Date().toISOString(); await saveUsers(); }
+          return u;
+        }
+      }
+      return null;
+    },
     async startSession(res, uid) {
       await loadSessions();
       const token = randomBytes(32).toString('base64url');

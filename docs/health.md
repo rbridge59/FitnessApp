@@ -1,6 +1,6 @@
 # Health dashboard
 
-The Health page reads your Garmin Connect, Withings and Apple Health (Hume scales/band via Apple Health) sensors from Home Assistant.
+The Health page reads Garmin Connect, Withings and Apple Health (Hume via Apple Health) from each person's own linked devices (see [devices.md](devices.md)) and, optionally, from Home Assistant as described below.
 The server holds the Home Assistant token and only ever reads `sensor.*garmin_connect*`, `sensor.*withings*` and `sensor.apple_*`; nothing else in Home Assistant can be reached through the app.
 
 Setup (once):

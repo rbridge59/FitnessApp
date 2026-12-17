@@ -1,9 +1,10 @@
-// Settings: profile, phone alerts through Home Assistant, voice commands, data export, app key.
+// Settings: profile, your devices (Garmin, Withings, Apple Health), phone alerts through Home Assistant, voice commands, data export, app key.
 import { useEffect, useState } from 'react';
 import { api, download, outboxSize, flushOutbox, type Profile } from './api';
 import { getAppKey, setAppKey, garminStatus, garminAccount } from './strava';
 import { AccountsSettings } from './ui/Accounts';
 import { currentUser } from './auth';
+import { YourDevices } from './ui/Devices';
 
 interface ProfileResp { profile: Profile; aiConfigured: boolean; hassConfigured: boolean; alertTypes: Record<string, string> }
 
@@ -109,6 +110,7 @@ function SettingsBody() {
         <p className="muted small">Ride and run files (.FIT) can be saved at the end of each session.</p>
       </section>
 
+      <YourDevices onMsg={setMsg} />
       <GarminAccount onMsg={setMsg} />
       {(!currentUser() || currentUser()!.role === 'admin') && <Connections onMsg={setMsg} />}
 
