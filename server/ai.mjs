@@ -124,3 +124,103 @@ Only touch sessions that are not done and dated today or later unless asked. Use
   if (!response.parsed_output) throw new Error('The AI reply could not be read.');
   return response.parsed_output;
 }
+
+// ---------- Virtual doctor: blood test reading, health report and chat ----------
+// The AI is a health assistant, not a doctor: it explains, flags and suggests what to ask a GP.
+
+const SAFETY = `You are not a doctor and must never claim to be one or give a diagnosis. You can explain results, say what they commonly mean, and suggest sensible lifestyle steps and questions to take to a GP.
+Rules:
+- Anything that could be an emergency (chest pain, trouble breathing, stroke signs, heavy bleeding, collapse, severe allergic reaction, thoughts of self-harm): tell them to call 999 or go to A&E first, and say little else.
+- Results well outside the range, new or worsening symptoms, or anything that needs a prescription, a change to medication or a referral: tell them to book a GP appointment (or call NHS 111 if it is out of hours) and say how soon (today, this week, routine).
+- Never tell anyone to start, stop or change a prescribed medicine. Supplements: only "worth discussing with your GP or pharmacist", with the reason, and mention interactions with their listed medicines.
+- Use only the data given. If something needed is missing, say what test or detail would help rather than guessing.
+- UK context: NHS services, UK units (mmol/L, µmol/L, g/L), British English, plain words a non-medic understands.`;
+
+const LabRead = z.object({
+  lab: z.string().describe('Lab or clinic name if printed, otherwise empty'),
+  takenOn: z.string().nullable().describe('Date the sample was taken, YYYY-MM-DD, or null if not shown'),
+  markers: z.array(z.object({
+    name: z.string().describe('Marker name as printed'),
+    key: z.string().describe('Short standard name, e.g. haemoglobin, hba1c, ldl-cholesterol, ferritin, vitamin-d, tsh, egfr, alt, crp, testosterone'),
+    category: z.enum(['Blood count', 'Heart & cholesterol', 'Metabolism & diabetes', 'Liver', 'Kidney', 'Thyroid', 'Hormones', 'Iron', 'Vitamins & minerals', 'Inflammation', 'Muscle', 'Cancer markers', 'Urine', 'Other']),
+    value: z.number().nullable().describe('Numeric result; null if the result is text only'),
+    text: z.string().nullable().describe('Text result such as "Negative" or "<0.5" when not a plain number'),
+    unit: z.string(),
+    low: z.number().nullable().describe('Lower end of the reference range, null if none'),
+    high: z.number().nullable().describe('Upper end of the reference range, null if none'),
+    refText: z.string().nullable().describe('The reference range exactly as printed'),
+    flag: z.enum(['low', 'normal', 'high', 'borderline', 'unknown']),
+  })),
+  note: z.string().describe('Anything unclear, unreadable or missing'),
+});
+
+/** Read a blood test report (PDF pages or photos) into markers with units and reference ranges. */
+export async function readLabReport(files) {
+  const blocks = files.map((f) => (f.mediaType === 'application/pdf'
+    ? { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: f.data } }
+    : { type: 'image', source: { type: 'base64', media_type: f.mediaType, data: f.data } }));
+  const response = await getClient().messages.parse({
+    model: MODEL,
+    max_tokens: 16000,
+    output_config: { effort: 'low', format: zodOutputFormat(LabRead) },
+    system: 'You transcribe UK blood, urine and body test reports into structured data. Copy every result exactly: the number, its unit and the reference range printed beside it. Do not convert units. For "<5" style results set text to "<5" and value to 5. Use the flag the lab printed (H/L, high/low, asterisks); if none, compare to the range. Ignore pages with no results. If it is not a test report, return no markers and say so in the note.',
+    messages: [{ role: 'user', content: [...blocks, { type: 'text', text: 'Read every test result in this report.' }] }],
+  });
+  check(response);
+  if (!response.parsed_output) throw new Error('The AI reply could not be read.');
+  return response.parsed_output;
+}
+
+const Area = z.object({
+  area: z.string().describe('e.g. Heart & circulation, Blood sugar, Liver, Kidneys, Iron & energy, Hormones, Vitamins, Inflammation, Sleep & recovery, Fitness, Weight & body'),
+  status: z.enum(['good', 'watch', 'act']),
+  summary: z.string().describe('One or two sentences on what the numbers show'),
+  evidence: z.array(z.string()).describe('The specific results behind it, e.g. "LDL 3.4 mmol/L (target under 3.0)"'),
+  actions: z.array(z.string()),
+});
+const Report = z.object({
+  headline: z.string(),
+  summary: z.string().describe('3-4 sentences, overall picture'),
+  urgent: z.string().nullable().describe('Only if something needs a GP within days or urgent care; otherwise null'),
+  areas: z.array(Area),
+  plan: z.object({
+    exercise: z.array(z.string()), nutrition: z.array(z.string()), sleep: z.array(z.string()),
+    supplementsToDiscuss: z.array(z.string()), lifestyle: z.array(z.string()),
+  }),
+  askYourGp: z.array(z.string()).describe('Questions or follow-ups to raise with a GP'),
+  retest: z.array(z.string()).describe('What to re-test and when, e.g. "Vitamin D in 3 months after the winter"'),
+  missing: z.array(z.string()).describe('Useful data that is missing, e.g. no blood pressure readings'),
+});
+
+/** A full health report from blood tests, wearables, training, food and history (like a doctor's review letter). */
+export async function healthReport(context) {
+  const stream = getClient().messages.stream({
+    model: MODEL,
+    max_tokens: 32000,
+    output_config: { effort: 'high', format: zodOutputFormat(Report) },
+    system: `You write a personal health review for one person from their blood tests, wearable data, training, food log and medical history, in the style of a preventive-health clinic's results letter: clear, warm, specific and practical.\n${SAFETY}\nOrder areas with "act" first, then "watch", then "good". Tie every point to a number from the data. Make the plan concrete (e.g. "2 x 30 min zone 2 rides a week" not "exercise more"), fitting the training they already do. Keep it to what matters: at most 8 areas and 4 items per plan list.`,
+    messages: [{ role: 'user', content: `Today is ${new Date().toISOString().slice(0, 10)}. Here is everything I have:\n\n${JSON.stringify(context)}` }],
+  });
+  const response = await stream.finalMessage();
+  check(response);
+  const text = response.content.find((b) => b.type === 'text')?.text;
+  if (!text) throw new Error('The AI reply could not be read.');
+  return Report.parse(JSON.parse(text));
+}
+
+/** Chat with the health assistant. history: [{ role: 'user'|'assistant', text }]. Returns the reply text. */
+export async function doctorChat({ history, context }) {
+  const messages = history.map((m) => ({ role: m.role, content: m.text }));
+  const response = await getClient().messages.create({
+    model: MODEL,
+    max_tokens: 8000,
+    output_config: { effort: 'medium' },
+    system: [
+      { type: 'text', text: `You are the health assistant inside a personal fitness app in the UK. You help one person understand their blood tests, wearable data, symptoms and training, like a knowledgeable friend who works in a GP surgery.\n${SAFETY}\nStyle: answer in a few short paragraphs or a short list, under 250 words unless they ask for detail. Mention their own numbers when they help. When symptoms are mentioned, ask one or two useful follow-up questions (how long, how bad, anything else) before suggesting causes, and always say when to see a GP. End with a one-line reminder to check with a GP only when the topic is medical, not for general fitness questions.` },
+      { type: 'text', text: `This person's data (refreshed each conversation):\n${JSON.stringify(context)}`, cache_control: { type: 'ephemeral' } },
+    ],
+    messages,
+  });
+  check(response);
+  return response.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim();
+}

@@ -10,7 +10,8 @@ import * as c2 from './concept2.mjs';
 import { CATALOG, emptyStore, mergeAll, ownSensors, ownHistory, mergeSensors, applePoints, withingsAuthorizeUrl, withingsExchange, withingsFresh, withingsPull, parseGarminDay, ymd } from './devices.mjs';
 import { als, makeAuth, tooMany, checkPassword } from './auth.mjs';
 import { pickSensors, pickScoreSensors, dailyScores, readiness, goalProgress, adaptGoal, weekSummary, dueAlerts, illnessCheck, calorieTarget, toCsv, GOAL_TYPES, ALERTS, weekStart, dayKey } from './wellbeing.mjs';
-import { aiConfigured, weeklyReview, mealFromPhoto, labelFromPhoto, planEdit } from './ai.mjs';
+import { aiConfigured, weeklyReview, mealFromPhoto, labelFromPhoto, planEdit, readLabReport, healthReport, doctorChat } from './ai.mjs';
+import { cleanReport, markerTrends, healthContext, redFlag } from './labs.mjs';
 import { adaptPlan, undoAdapt, weeklyReport, reportWeek } from './planadapt.mjs';
 import * as challenges from './challenges.mjs';
 
@@ -442,6 +443,87 @@ async function handle(req, res, who) {
       return send(res, 404, { error: 'Not found' });
     }
 
+
+    // ---------- Virtual doctor: blood tests, medical history, health report, chat (private, per person) ----------
+    if (url.pathname.startsWith('/api/doctor')) {
+      if (!authed) return send(res, 401, { error: 'Please sign in' });
+      const p = url.pathname;
+      const needAi = () => (aiConfigured() ? null : send(res, 409, { error: 'The virtual doctor needs ANTHROPIC_API_KEY (Settings > Connections). You can still type results in and keep your history.' }));
+      const ctxFor = async () => {
+        let ctx = {};
+        try { ctx = await gather(); } catch (e) { console.error('Doctor context:', e.message); }
+        return healthContext({ ctx, medical: await loadDoc('medical', {}), reports: await loadDoc('labs', []) });
+      };
+      if (p === '/api/doctor' && req.method === 'GET') {
+        const [reports, medical, report, chat] = await Promise.all([loadDoc('labs', []), loadDoc('medical', {}), loadDoc('doctor-report', null), loadDoc('doctor-chat', [])]);
+        reports.sort((a, b) => b.takenOn.localeCompare(a.takenOn));
+        return send(res, 200, { reports, trends: markerTrends(reports), medical, report, chat: chat.slice(-60), aiConfigured: aiConfigured() });
+      }
+      if (p === '/api/doctor/labs/read' && req.method === 'POST') {
+        if (needAi()) return;
+        const b = await jsonBody(req, 40 * 1024 * 1024);
+        const files = (Array.isArray(b.files) ? b.files : []).slice(0, 10);
+        if (!files.length || files.some((f) => typeof f.data !== 'string' || !['application/pdf', 'image/jpeg', 'image/png', 'image/webp'].includes(f.mediaType))) return send(res, 400, { error: 'Send a PDF or photos (JPEG, PNG or WebP) of your results' });
+        const read = await readLabReport(files);
+        return send(res, 200, { ...read, markers: cleanReport(read, 'preview').markers });
+      }
+      if (p === '/api/doctor/labs' && req.method === 'POST') {
+        const b = await jsonBody(req, 2 * 1024 * 1024);
+        const report = cleanReport(b, randomUUID());
+        if (!report.markers.length) return send(res, 400, { error: 'Add at least one result' });
+        const reports = await loadDoc('labs', []);
+        reports.push(report);
+        await saveDoc('labs', reports);
+        return send(res, 200, { report });
+      }
+      const lm = p.match(/^\/api\/doctor\/labs\/([\w-]+)$/);
+      if (lm && (req.method === 'PUT' || req.method === 'DELETE')) {
+        const reports = await loadDoc('labs', []);
+        const i = reports.findIndex((r) => r.id === lm[1]);
+        if (i < 0) return send(res, 404, { error: 'Not found' });
+        if (req.method === 'DELETE') reports.splice(i, 1);
+        else reports[i] = cleanReport({ ...(await jsonBody(req, 2 * 1024 * 1024)), addedAt: reports[i].addedAt }, reports[i].id);
+        await saveDoc('labs', reports);
+        return send(res, 200, { ok: true });
+      }
+      if (p === '/api/doctor/medical' && req.method === 'PUT') {
+        const b = await jsonBody(req);
+        const keep = Object.fromEntries(['conditions', 'medications', 'supplements', 'allergies', 'family', 'lifestyle', 'goals'].map((k) => [k, String(b[k] ?? '').slice(0, 3000)]));
+        await saveDoc('medical', { ...keep, updatedAt: new Date().toISOString() });
+        return send(res, 200, { ok: true });
+      }
+      if (p === '/api/doctor/report' && req.method === 'POST') {
+        if (needAi()) return;
+        const context = await ctxFor();
+        const report = await healthReport(context);
+        const saved = { at: new Date().toISOString(), basedOn: { bloodTests: context.bloodTests.length, wearables: Object.values(context.wearables14d).some((v) => v !== undefined) }, report };
+        await saveDoc('doctor-report', saved);
+        return send(res, 200, saved);
+      }
+      if (p === '/api/doctor/chat' && req.method === 'POST') {
+        const b = await jsonBody(req);
+        const text = String(b.text ?? '').trim().slice(0, 4000);
+        if (!text) return send(res, 400, { error: 'Type a question' });
+        const chat = await loadDoc('doctor-chat', []);
+        const now = new Date().toISOString();
+        chat.push({ role: 'user', text, at: now });
+        const flag = redFlag(text);
+        let reply;
+        if (flag) reply = { role: 'assistant', text: flag.text, at: now, urgent: true };
+        else {
+          if (needAi()) return;
+          // The last 20 turns are plenty for a conversation; older ones are kept on file but not sent.
+          const history = chat.slice(-20).filter((m) => !m.urgent || m.role === 'user').map(({ role, text: t }) => ({ role, text: t }));
+          while (history.length && history[0].role !== 'user') history.shift();
+          reply = { role: 'assistant', text: await doctorChat({ history, context: await ctxFor() }), at: new Date().toISOString() };
+        }
+        chat.push(reply);
+        await saveDoc('doctor-chat', chat.slice(-400));
+        return send(res, 200, { reply });
+      }
+      if (p === '/api/doctor/chat' && req.method === 'DELETE') { await saveDoc('doctor-chat', []); return send(res, 200, { ok: true }); }
+      return send(res, 404, { error: 'Not found' });
+    }
 
     // ---------- Profile, goals, logs, insights, alerts, export (all private) ----------
     const COACH = /^\/api\/(profile|goals|log\/(mood|food|habit)|insights(\/ai)?|food\/(photo|label)|alerts\/(services|test|log)|export|plans|config|weekplan(\/(adapt|report|ai))?|rowing)$/;

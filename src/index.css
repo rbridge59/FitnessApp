@@ -708,3 +708,32 @@ button.small { padding: 2px 8px; font-size: 12px; }
 .ch-track { height: 8px; border-radius: 4px; background: color-mix(in srgb, var(--text, #e8eaf0) 12%, transparent); overflow: hidden; }
 .ch-track > div { height: 100%; background: #22c55e; }
 .ch-new { margin-top: 12px; display: grid; gap: 10px; }
+
+/* Virtual doctor */
+.doc-disclaimer { margin-top: 18px; }
+.doc-urgent { background: #3b1717; color: #ffb3b3; }
+.doc-area-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+.doc-area-head h3 { margin: 0; }
+.doc-area { border-left: 4px solid #2a2f3a; }
+.doc-area.act { border-left-color: #ff6b6b; }
+.doc-area.watch { border-left-color: #ffd166; }
+.doc-area.good { border-left-color: #6ee7a1; }
+.pill.doc-act, .pill.doc-flag.high, .pill.doc-flag.low { background: #3b1717; color: #ff9b9b; }
+.pill.doc-watch, .pill.doc-flag.borderline { background: #3b2a12; color: #ffcf8a; }
+.pill.doc-good, .pill.doc-flag.normal { background: #173d2a; color: #6ee7a1; }
+.doc-val { font-weight: 600; white-space: nowrap; }
+.doc-val.high, .doc-val.low { color: #ff9b9b; }
+.doc-val.borderline { color: #ffcf8a; }
+.doc-markers td { vertical-align: middle; }
+.doc-edit input { width: 100%; min-width: 60px; }
+.doc-plan h4 { margin: 10px 0 4px; }
+.doc-msgs { display: flex; flex-direction: column; gap: 8px; margin: 10px 0; }
+.doc-msg { max-width: 85%; padding: 8px 12px; border-radius: 12px; background: #232733; }
+.doc-msg p { margin: 0 0 6px; } .doc-msg p:last-child { margin-bottom: 0; }
+.doc-msg.user { align-self: flex-end; background: #2b6fff; color: #fff; }
+.doc-msg.assistant { align-self: flex-start; }
+.doc-msg.urgent { background: #3b1717; color: #ffb3b3; }
+.doc-input { display: flex; gap: 8px; align-items: flex-end; }
+.doc-input textarea { flex: 1; }
+.doc-history label.block { display: block; margin-bottom: 10px; }
+.doc-history textarea { width: 100%; display: block; margin-top: 4px; }
