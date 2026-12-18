@@ -14,6 +14,7 @@ import { aiConfigured, weeklyReview, mealFromPhoto, labelFromPhoto, planEdit, re
 import { cleanReport, markerTrends, healthContext, redFlag } from './labs.mjs';
 import { adaptPlan, undoAdapt, weeklyReport, reportWeek } from './planadapt.mjs';
 import * as challenges from './challenges.mjs';
+import { buildDashboard, cleanPrefs, pickDashSensors, DASH_HISTORY, GARMIN_ACTIVITIES, OWNER_DEFAULTS, GENERIC_DEFAULTS } from './dashboard.mjs';
 
 const ROUTES = JSON.parse(await readFile(new URL('./routes.json', import.meta.url), 'utf8'));
 
@@ -702,6 +703,28 @@ async function handle(req, res, who) {
         return send(res, 200, { ok: true });
       }
       return send(res, 200, { weighIns: list });
+    }
+
+    // The 2027 dashboard: one DATA object from this person's own data (see server/dashboard.mjs).
+    if (url.pathname === '/api/dashboard' || url.pathname === '/api/dashboard/prefs') {
+      if (!authed) return send(res, 401, { error: 'Please sign in' });
+      const defaults = isAdmin ? OWNER_DEFAULTS : GENERIC_DEFAULTS;
+      const stored = await loadDoc('dashboard', null);
+      const prefs = stored ? cleanPrefs(stored, defaults) : defaults;
+      if (url.pathname === '/api/dashboard/prefs') {
+        if (req.method === 'PUT') { const next = cleanPrefs(await jsonBody(req), prefs); await saveDoc('dashboard', next); return send(res, 200, { prefs: next }); }
+        return send(res, 200, { prefs });
+      }
+      const ctx = await gather();
+      let sensors = [], hist = {}, activities = [];
+      try {
+        sensors = await healthSensors();
+        const picked = pickDashSensors(sensors);
+        hist = await healthHistory(DASH_HISTORY.map((k) => picked[k]?.id).filter(Boolean), 90);
+        if (hassAllowed() && sensors.some((s) => s.id === GARMIN_ACTIVITIES)) activities = (await hass.attributes(GARMIN_ACTIVITIES)).last_activities ?? [];
+      } catch (e) { console.error('Dashboard health data:', e.message); }
+      const goals = await goalsWithProgress(ctx);
+      return send(res, 200, buildDashboard({ sensors, hist, activities, workouts: ctx.workouts, food: ctx.food, goals, profile: ctx.profile, prefs, readiness: readiness(ctx) }));
     }
 
     // Health data from Home Assistant (private: needs the app key).

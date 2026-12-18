@@ -88,6 +88,12 @@ export function makeHass({ url, token, fetchImpl = fetch }) {
       cache = { at: Date.now(), data };
       return data;
     },
+    /** One health sensor's attributes (e.g. the Garmin activity list). */
+    async attributes(id) {
+      if (!HEALTH_ENTITY.test(id)) throw Object.assign(new Error('Not a health sensor'), { status: 400 });
+      const s = await call(`/api/states/${id}`);
+      return s?.attributes ?? {};
+    },
     /** Numeric history for up to 12 health sensors over the last `days` days. */
     async history(ids, days) {
       const ok = ids.filter((id) => HEALTH_ENTITY.test(id)).slice(0, 12);

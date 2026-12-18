@@ -1,6 +1,7 @@
-export type Page = 'home' | 'outdoor' | 'ride' | 'run' | 'row' | 'week' | 'stamina' | 'history' | 'duel' | 'darts' | 'health' | 'trainer' | 'pt' | 'coach' | 'food' | 'scan' | 'settings' | 'exercises' | 'challenges' | 'doctor';
+export type Page = 'home' | 'outdoor' | 'ride' | 'run' | 'row' | 'week' | 'stamina' | 'history' | 'duel' | 'darts' | 'health' | 'trainer' | 'pt' | 'coach' | 'food' | 'scan' | 'settings' | 'exercises' | 'challenges' | 'doctor' | 'dashboard';
 
 const TILES: { page: Page; title: string; text: string; icon: string; soon?: boolean; before?: () => void }[] = [
+  { page: 'dashboard', title: 'My 2027 dashboard', text: 'Readiness, health, workouts, food and your 5K plan in one place, from your own Garmin, Withings and Apple Health data.', icon: '📊' },
   { page: 'ride', title: 'Bike', text: 'Ride real-world routes in 3D on the KICKR, with the Climb, virtual gears and Zwift controllers.', icon: '🚴' },
   { page: 'run', title: 'Treadmill', text: 'Walking and running workouts that set the speed and incline for you.', icon: '🏃' },
   { page: 'outdoor', title: 'Outdoor', text: 'Record a walk, run or ride with your phone’s GPS: km by km pace, steps and heart rate, plotted on a map.', icon: '📍' },
