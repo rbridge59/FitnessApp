@@ -1,5 +1,12 @@
 // PT programmes: built-in ones, a coach's tailored plans, the paste-in parser and progression.
-export interface PtExercise { name: string; sets: number; reps: string; kg?: number; restSec: number; note?: string }
+export type Progression = 'double' | 'linear' | 'reps';
+export type Equip = 'barbell' | 'dumbbell' | 'ez' | 'trap' | 'smith' | 'machine' | 'body' | 'other';
+/**
+ * One exercise in a plan. `alt` is a planned backup (machine taken? swap with one tap, same sets and reps),
+ * `prog` the progression rule (default: double progression for a rep range, linear for a fixed number),
+ * `equip` what it's loaded with (guessed from the name when missing; used for plate maths).
+ */
+export interface PtExercise { name: string; sets: number; reps: string; kg?: number; restSec: number; note?: string; alt?: string; prog?: Progression; equip?: Equip }
 export interface PtDay { name: string; exercises: PtExercise[] }
 export interface PtPlan { id: string; name: string; text?: string; days: PtDay[]; by?: string; at?: string }
 
@@ -82,9 +89,9 @@ export function parseExercise(line: string): PtExercise | null {
 export function topReps(reps: string): number | null { const m = reps.match(/^(\d+)(?:-(\d+))?$/); return m ? Number(m[2] ?? m[1]) : null; }
 export function bottomReps(reps: string): number | null { const m = reps.match(/^(\d+)/); return m && !/s$|m$/.test(reps) ? Number(m[1]) : null; }
 
-export interface SetLog { reps: number | null; kg: number | null; done: boolean; missed?: boolean }
-export interface ExerciseLog { name: string; target: string; sets: SetLog[] }
-export interface SessionLog { at: string; planId: string; planName: string; day: string; exercises: ExerciseLog[]; note?: string; minutes: number }
+export interface SetLog { reps: number | null; kg: number | null; done: boolean; missed?: boolean; warmup?: boolean; rpe?: number; hr?: number }
+export interface ExerciseLog { name: string; target: string; sets: SetLog[]; swappedFrom?: string }
+export interface SessionLog { at: string; planId: string; planName: string; day: string; exercises: ExerciseLog[]; note?: string; minutes: number; source?: 'web' | 'watch' | 'phone' | 'strong' | 'hevy'; gym?: string; avgHr?: number }
 
 /** Next weight: every set hit the top of the range → add 2.5 kg (1 kg for light lifts); a missed set → keep it. */
 export function nextKg(target: string, log: ExerciseLog | undefined): number | null {
@@ -101,7 +108,7 @@ export function nextKg(target: string, log: ExerciseLog | undefined): number | n
 export const restAfter = (restSec: number, missed: boolean) => (missed ? Math.round(restSec * 1.5 + 30) : restSec);
 
 export function sessionStats(s: SessionLog) {
-  const sets = s.exercises.flatMap((e) => e.sets);
+  const sets = s.exercises.flatMap((e) => e.sets).filter((x) => !x.warmup);
   const done = sets.filter((x) => x.done && !x.missed).length, missed = sets.filter((x) => x.missed).length;
   const volumeKg = Math.round(sets.reduce((a, x) => a + (x.done && !x.missed ? (x.kg ?? 0) * (x.reps ?? 0) : 0), 0));
   return { done, missed, total: sets.length, volumeKg };
