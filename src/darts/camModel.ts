@@ -1,11 +1,14 @@
 // Side-on camera model. Each camera sits roughly in the plane of the board face and looks across it,
 // so a dart tip shows up at one horizontal pixel position u. That u fixes a line on the board;
 // two or more cameras' lines cross at the dart.
-export interface CamParams { cx: number; cy: number; phi: number; f: number; u0: number; k?: number } // k: lens barrel/pincushion term
+// k: lens barrel/pincushion term. h: when set, a general camera at any angle (e.g. in front of the board
+// looking at it), where u = (h0 x + h1 y + h2) / (h3 x + h4 y + 1); the side-on numbers are then unused.
+export interface CamParams { cx: number; cy: number; phi: number; f: number; u0: number; k?: number; h?: number[] }
 export interface CalPoint { x: number; y: number; u: number }
 
 /** Pixel column where a board point (mm) appears. */
 export function project(c: CamParams, x: number, y: number): number {
+  if (c.h) { const h = c.h; return (h[0] * x + h[1] * y + h[2]) / (h[3] * x + h[4] * y + 1); }
   const a = Math.atan2(y - c.cy, x - c.cx) - c.phi;
   const w = Math.atan2(Math.sin(a), Math.cos(a));
   const t = Math.tan(w);
@@ -14,6 +17,11 @@ export function project(c: CamParams, x: number, y: number): number {
 
 /** The ray on the board for pixel column u: origin and unit direction. */
 export function ray(c: CamParams, u: number) {
+  if (c.h) {
+    // The board points that show up at column u lie on the line a x + b y + d = 0.
+    const h = c.h, a = h[0] - u * h[3], b = h[1] - u * h[4], d = h[2] - u, n = Math.hypot(a, b) || 1e-9;
+    return { ox: (-d * a) / (n * n), oy: (-d * b) / (n * n), dx: -b / n, dy: a / n };
+  }
   // Undo the lens term: solve t (1 + k t^2) = (u - u0) / f by Newton's method.
   const m = (u - c.u0) / c.f, k = c.k ?? 0;
   let t = m;
@@ -109,6 +117,44 @@ function fitAll(pts: CalPoint[], imageWidth: number, keep?: { c: CamParams; err:
   return best!;
 }
 
+/** Fit a general (any angle) camera: a linear solve, then refined on pixel error. */
+export function fitGeneral(pts: CalPoint[]): { c: CamParams; err: number } | null {
+  if (pts.length < 5) return null;
+  const S = 170; // work in board radii so the numbers stay well scaled
+  const rows = pts.map((p) => { const x = p.x / S, y = p.y / S; return [x, y, 1, -p.u * x, -p.u * y]; });
+  const AtA = Array.from({ length: 5 }, (_, a) => Array.from({ length: 5 }, (_, b) => rows.reduce((t, r) => t + r[a] * r[b], 0) + (a === b ? 1e-9 : 0)));
+  const Atb = Array.from({ length: 5 }, (_, a) => rows.reduce((t, r, i) => t + r[a] * pts[i].u, 0));
+  let g = solve(AtA, Atb); if (!g) return null;
+  const res = (v: number[]) => pts.map((p) => { const x = p.x / S, y = p.y / S; return (v[0] * x + v[1] * y + v[2]) / (v[3] * x + v[4] * y + 1) - p.u; });
+  let r = res(g), cost = sse(r), lambda = 1e-3;
+  for (let it = 0; it < 100; it++) {
+    const J = pts.map(() => new Array(5).fill(0));
+    for (let k = 0; k < 5; k++) { const v2 = [...g]; const st = 1e-6 * Math.max(1, Math.abs(g[k])); v2[k] += st; const r2 = res(v2); for (let i = 0; i < pts.length; i++) J[i][k] = (r2[i] - r[i]) / st; }
+    const JtJ = Array.from({ length: 5 }, (_, a) => Array.from({ length: 5 }, (_, b) => J.reduce((t, row) => t + row[a] * row[b], 0)));
+    const Jtr = Array.from({ length: 5 }, (_, a) => J.reduce((t, row, i) => t + row[a] * r[i], 0));
+    let ok = false;
+    for (let tries = 0; tries < 8 && !ok; tries++) {
+      const d = solve(JtJ.map((row, a) => row.map((x, b) => (a === b ? x * (1 + lambda) + 1e-12 : x))), Jtr.map((x) => -x));
+      if (!d) { lambda *= 10; continue; }
+      const v2 = g.map((x, k) => x + d[k]), r2 = res(v2), c2 = sse(r2);
+      if (Number.isFinite(c2) && c2 < cost) { const gain = cost - c2; g = v2; r = r2; cost = c2; lambda = Math.max(1e-9, lambda / 3); ok = true; if (gain < 1e-12) it = 1e9; }
+      else lambda *= 10;
+    }
+    if (!ok) break;
+  }
+  // Every dart must be on the camera's side of its horizon (same sign of the denominator).
+  const den = pts.map((p) => g![3] * p.x / S + g![4] * p.y / S + 1);
+  if (!den.every((d) => d > 0.05)) return null;
+  return { c: { cx: 0, cy: 0, phi: 0, f: 1, u0: 0, h: [g[0] / S, g[1] / S, g[2], g[3] / S, g[4] / S] }, err: Math.sqrt(cost / pts.length) };
+}
+
+/** Best of the side-on model and the any-angle model. */
+function fitBest(pts: CalPoint[], imageWidth: number, keep?: { c: CamParams; err: number }[]): { c: CamParams; err: number } {
+  const side = fitAll(pts, imageWidth, keep);
+  const gen = fitGeneral(pts);
+  return gen && gen.err < side.err ? gen : side;
+}
+
 /**
  * Fit a camera from calibration darts. One badly placed or badly seen dart can wreck the fit,
  * so the worst dart is dropped (and reported) when it is far worse than the rest.
@@ -118,7 +164,7 @@ export function calibrateCamera(pts: CalPoint[], imageWidth: number): { params: 
   let use = pts.map((p, i) => ({ ...p, i }));
   const dropped: number[] = [];
   const starts: { c: CamParams; err: number }[] = [];
-  let best = fitAll(use, imageWidth, starts);
+  let best = fitBest(use, imageWidth, starts);
   for (let round = 0; round < 2 && use.length > 6 && best.err > 1.5; round++) {
     // Leave-one-out: how far is each dart from the best fit made without it? A bad dart can pull the
     // full fit into the wrong place, so refit from several of the best starting points.
@@ -126,8 +172,9 @@ export function calibrateCamera(pts: CalPoint[], imageWidth: number): { params: 
     const seeds = [best, ...starts.sort((a, b) => a.err - b.err).filter((_, i) => i % 3 === 0).slice(0, 12)];
     const loo = use.map((p, j) => {
       const rest = use.filter((_, q) => q !== j);
-      let f: { c: CamParams; err: number } | null = null;
-      for (const sd of seeds) { const g = lm(lm(sd.c, rest, 5).c, rest, n); if (!f || g.err < f.err) f = g; }
+      let f: { c: CamParams; err: number } | null = best.c.h ? fitGeneral(rest) : null;
+      if (best.c.h && !f) return 0;
+      if (!best.c.h) for (const sd of seeds) { const g = lm(lm(sd.c, rest, 5).c, rest, n); if (!f || g.err < f.err) f = g; }
       return Math.abs(project(f!.c, p.x, p.y) - p.u) / Math.max(0.3, f!.err);
     });
     const worst = loo.indexOf(Math.max(...loo));
@@ -135,7 +182,7 @@ export function calibrateCamera(pts: CalPoint[], imageWidth: number): { params: 
     if (loo[worst] < Math.max(8, med * 5)) break;
     dropped.push(use[worst].i);
     use = use.filter((_, j) => j !== worst);
-    best = fitAll(use, imageWidth);
+    best = fitBest(use, imageWidth);
   }
   return { params: best.c, rmsPx: best.err, dropped };
 }

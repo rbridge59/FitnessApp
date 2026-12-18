@@ -11,7 +11,11 @@ import {
 
 interface SavedCam { deviceId: string; setup: CamSetup; params?: CamParams; rms?: number; width?: number } // width: picture width the calibration was made at
 /** A calibration made at one picture width, used at another (pixel positions scale with the width). */
-const scaleParams = (p: CamParams | undefined, from: number, to: number): CamParams | undefined => (p && from !== to ? { ...p, f: (p.f * to) / from, u0: (p.u0 * to) / from } : p);
+const scaleParams = (p: CamParams | undefined, from: number, to: number): CamParams | undefined => {
+  if (!p || from === to) return p;
+  const s = to / from;
+  return { ...p, f: p.f * s, u0: p.u0 * s, h: p.h ? [p.h[0] * s, p.h[1] * s, p.h[2] * s, p.h[3], p.h[4]] : undefined };
+};
 const DEFAULT_SETUP: CamSetup = { surfaceY: 0.62, band: 0.4, up: true };
 const SLOTS = 3;
 const load = (): (SavedCam | null)[] => { try { const v = JSON.parse(localStorage.getItem('darts.cams') ?? '[]'); return Array.from({ length: SLOTS }, (_, i) => v[i] ?? null); } catch { return [null, null, null]; } };

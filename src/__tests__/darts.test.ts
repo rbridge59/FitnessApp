@@ -52,6 +52,35 @@ describe('camera calibration and triangulation', () => {
   });
 });
 
+describe('cameras in front of the board at an angle', () => {
+  // Pinhole cameras out in front of the board, looking at it, a little rolled: only the pixel column is used.
+  const pinhole = (pos: [number, number, number], roll: number, f = 500, u0 = 320) => {
+    const [px, py, pz] = pos, n = Math.hypot(px, py, pz);
+    const fwd = [-px / n, -py / n, -pz / n];
+    let right = [fwd[1] * 1 - fwd[2] * 0, fwd[2] * 0 - fwd[0] * 1, 0]; // fwd x z-up-ish
+    const rn = Math.hypot(...right) || 1; right = right.map((v) => v / rn);
+    const up = [right[1] * fwd[2] - right[2] * fwd[1], right[2] * fwd[0] - right[0] * fwd[2], right[0] * fwd[1] - right[1] * fwd[0]];
+    const r2 = right.map((v, i) => Math.cos(roll) * v + Math.sin(roll) * up[i]);
+    return (x: number, y: number) => {
+      const d = [x - px, y - py, -pz];
+      const zc = d[0] * fwd[0] + d[1] * fwd[1] + d[2] * fwd[2];
+      return u0 + (f * (d[0] * r2[0] + d[1] * r2[1] + d[2] * r2[2])) / zc;
+    };
+  };
+  it('calibrates and scores within a few mm', () => {
+    const cams = [pinhole([-250, 150, 450], 0.1), pinhole([250, 150, 450], -0.08), pinhole([0, -300, 400], 0.05)];
+    const fitted = cams.map((c) => calibrateCamera(CAL_MARKS.map((m) => { const p = positionOf(m.segment, m.ring); return { ...p, u: c(p.x, p.y) + (Math.random() - 0.5) * 0.6 }; }), 640));
+    for (const f of fitted) expect(f.rmsPx).toBeLessThan(1);
+    let wrong = 0;
+    for (let k = 0; k < 60; k++) {
+      const a = Math.random() * 6.28, rr = Math.sqrt(Math.random()) * 170, x = Math.cos(a) * rr, y = Math.sin(a) * rr;
+      const p = intersect(cams.map((c, i) => ray(fitted[i].params, c(x, y))))!;
+      if (Math.hypot(p.x - x, p.y - y) > 3) wrong++;
+    }
+    expect(wrong).toBeLessThan(3);
+  });
+});
+
 describe('tip detection', () => {
   it('finds a slanted dart where it meets the surface line', () => {
     const w = 160, h = 90, ref: Gray = { w, h, data: new Uint8Array(w * h).fill(100) };
