@@ -121,7 +121,7 @@ function CamerasTab({ devices, feeds, saved, onFind, onPick, onSetup, engine }: 
 }) {
   return (
     <div className="panel">
-      <p>Connect the three USB cameras to this PC, then click <strong>Find cameras</strong> and choose one for each slot. On each preview, <strong>click on the board's surface line</strong> (where the darts go into the board). Then tick whether the darts stick up or down from that line in the picture.</p>
+      <p>Connect the three USB cameras to this PC, then click <strong>Find cameras</strong> and choose one for each slot. The blue area is where the app looks for darts. If the camera looks across the board from the side, <strong>click on the board's surface line</strong> (where the darts go into it). If it looks down at the board face, click just below the bottom of the board and slide <strong>Search height</strong> until the blue area covers the whole board. The app works out which end of a dart is the point by itself; "Darts point up" only settles it when it can't tell. Avoid a lamp that throws sharp dart shadows onto the board.</p>
       <button onClick={onFind}>Find cameras</button>{' '}
       <button className="secondary" onClick={() => engine.current?.resetReference()}>Board is empty: reset</button>
       <div className="cam-grid">
@@ -135,7 +135,7 @@ function CamerasTab({ devices, feeds, saved, onFind, onPick, onSetup, engine }: 
             {saved[i] && (
               <div className="adjust">
                 <label><input type="checkbox" checked={saved[i]!.setup.up} onChange={(e) => onSetup(i, { up: e.target.checked })} /> Darts point up</label>
-                <label>Search height <input type="range" min={0.1} max={0.8} step={0.05} value={saved[i]!.setup.band} onChange={(e) => onSetup(i, { band: +e.target.value })} /></label>
+                <label>Search height <input type="range" min={0.1} max={0.98} step={0.02} value={saved[i]!.setup.band} onChange={(e) => onSetup(i, { band: +e.target.value })} /></label>
                 {saved[i]!.rms !== undefined && <span className="muted">calibrated, {saved[i]!.rms!.toFixed(1)} px fit</span>}
               </div>
             )}

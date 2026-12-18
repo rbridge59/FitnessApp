@@ -121,7 +121,7 @@ describe('tip detection', () => {
     for (let y = 60; y <= 130; y++) { const x = Math.round(150 + (20 * (130 - y)) / 70); for (const o of [-1, 0, 1]) cur.data[y * w + x + o] = 30; }
     for (let y = 40; y <= 62; y++) for (let x = 170; x <= 200; x++) cur.data[y * w + x] = 220;
     const tip = findTip(ref, cur, { surfaceY: 140 / h, band: 0.7, up: true })!;
-    expect(Math.abs(tip.u - 147)).toBeLessThan(2.5); // extended a little past the visible tip towards the line
+    expect(Math.abs(tip.u - 150)).toBeLessThan(1.5); // the visible tip: the line is too far below it to stretch to
     const tip2 = findTip(ref, cur, { surfaceY: 120 / h, band: 0.7, up: true })!; // line set too high
     expect(Math.abs(tip2.u - 150)).toBeLessThan(2);
   });
