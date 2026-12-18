@@ -4,7 +4,7 @@
 
 export type Pattern = 'squat' | 'hinge' | 'lunge' | 'pushup' | 'bench' | 'press' | 'row' | 'curl' | 'raise' | 'plank' | 'bridge' | 'calf' | 'jacks' | 'deadbug' | 'dip' | 'shrug' | 'stepup';
 export type Equipment = 'none' | 'dumbbells' | 'bench' | 'mat';
-export type Muscle = 'Quads' | 'Glutes' | 'Hamstrings' | 'Calves' | 'Chest' | 'Back' | 'Shoulders' | 'Biceps' | 'Triceps' | 'Core' | 'Traps' | 'Whole body';
+export type Muscle = 'Quads' | 'Glutes' | 'Hamstrings' | 'Calves' | 'Chest' | 'Back' | 'Shoulders' | 'Biceps' | 'Triceps' | 'Core' | 'Traps' | 'Whole body' | 'Forearms' | 'Lower back' | 'Adductors';
 
 export interface Exercise {
   id: string; name: string; aliases?: string[];

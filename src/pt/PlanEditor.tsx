@@ -1,6 +1,6 @@
 // Build or paste a plan. Used by people for themselves and by coaches for their clients.
 import { useState } from 'react';
-import { BUILT_IN, parsePlanText, type PtExercise, type PtPlan } from './programme';
+import { BUILT_IN, parsePlanText, type Progression, type PtExercise, type PtPlan } from './programme';
 
 const blankEx = (): PtExercise => ({ name: '', sets: 3, reps: '10', restSec: 90 });
 const clone = (p: PtPlan): PtPlan => JSON.parse(JSON.stringify(p));
@@ -37,7 +37,7 @@ export function PlanEditor({ start, onSave, onCancel, saveLabel = 'Save plan' }:
             <button type="button" className="link danger" onClick={() => edit((p) => { p.days.splice(di, 1); })}>Remove day</button>
           </div>
           <table className="plan-table">
-            <thead><tr><th>Exercise</th><th>Sets</th><th>Reps</th><th>kg</th><th>Rest (s)</th><th>Note</th><th></th></tr></thead>
+            <thead><tr><th>Exercise</th><th>Sets</th><th>Reps</th><th>kg</th><th>Rest (s)</th><th>Note</th><th title="Planned backup if the machine is taken">Backup</th><th title="How the weight goes up">Progression</th><th></th></tr></thead>
             <tbody>
               {d.exercises.map((x, xi) => (
                 <tr key={xi}>
@@ -47,6 +47,10 @@ export function PlanEditor({ start, onSave, onCancel, saveLabel = 'Save plan' }:
                   <td><input type="number" step={0.5} min={0} value={x.kg ?? ''} onChange={(e) => edit((p) => { const v = e.target.value; if (v === '') delete p.days[di].exercises[xi].kg; else p.days[di].exercises[xi].kg = Number(v); })} /></td>
                   <td><input type="number" step={15} min={0} value={x.restSec} onChange={(e) => edit((p) => { p.days[di].exercises[xi].restSec = Number(e.target.value) || 0; })} /></td>
                   <td><input value={x.note ?? ''} onChange={(e) => edit((p) => { p.days[di].exercises[xi].note = e.target.value || undefined; })} /></td>
+                  <td><input value={x.alt ?? ''} placeholder="e.g. Dumbbell press" onChange={(e) => edit((p) => { p.days[di].exercises[xi].alt = e.target.value || undefined; })} /></td>
+                  <td><select value={x.prog ?? ''} onChange={(e) => edit((p) => { const v = e.target.value as Progression | ''; if (v) p.days[di].exercises[xi].prog = v; else delete p.days[di].exercises[xi].prog; })}>
+                    <option value="">Auto</option><option value="double">Reps, then weight</option><option value="linear">Weight each time</option><option value="reps">Reps only</option>
+                  </select></td>
                   <td className="row-actions">
                     <button type="button" className="link" title="Move up" disabled={xi === 0} onClick={() => edit((p) => { const a = p.days[di].exercises; [a[xi - 1], a[xi]] = [a[xi], a[xi - 1]]; })}>↑</button>
                     <button type="button" className="link danger" title="Remove" onClick={() => edit((p) => { p.days[di].exercises.splice(xi, 1); })}>✕</button>
@@ -72,7 +76,7 @@ export function PlanSummary({ plan }: { plan: PtPlan }) {
   return (
     <div className="plan-summary">
       {plan.days.map((d) => (
-        <div key={d.name}><b>{d.name}</b>: {d.exercises.map((x) => `${x.name} ${x.sets}×${x.reps}${x.kg ? ` @ ${x.kg} kg` : ''}`).join(' · ')}</div>
+        <div key={d.name}><b>{d.name}</b>: {d.exercises.map((x) => `${x.name} ${x.sets}×${x.reps}${x.kg ? ` @ ${x.kg} kg` : ''}${x.alt ? ` (backup: ${x.alt})` : ''}`).join(' · ')}</div>
       ))}
     </div>
   );

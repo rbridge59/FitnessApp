@@ -14,9 +14,12 @@ struct PulseWatchApp: App {
 struct WatchRoot: View {
     @State private var model = HealthModel.shared
     @State private var outdoor = OutdoorRecorder.shared
+    @State private var strength = StrengthSession.shared
     var body: some View {
         if outdoor.state != .idle && outdoor.state != .starting {
             OutdoorLiveView()
+        } else if strength.running {
+            StrengthLiveView()
         } else if !model.authorised {
             VStack(spacing: 8) {
                 Text("Pulse").font(.title3.bold())
@@ -28,6 +31,7 @@ struct WatchRoot: View {
                 TabView {
                     ScoresPage()
                     OutdoorStartPage()
+                    StrengthStartPage()
                     EnergyPage()
                     FoodPage()
                     CheckPage()

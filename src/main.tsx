@@ -23,8 +23,9 @@ import { ZoneToast } from './ui/ZonesPanel.tsx';
 import { ExercisesPage } from './library/ExercisesPage.tsx';
 import { ChallengesPage } from './social/ChallengesPage.tsx';
 import { DoctorPage } from './DoctorPage.tsx';
+import { BodyPage } from './BodyPage.tsx';
 
-const PAGES: Page[] = ['home', 'outdoor', 'ride', 'run', 'row', 'week', 'stamina', 'history', 'duel', 'darts', 'health', 'trainer', 'pt', 'coach', 'food', 'scan', 'settings', 'exercises', 'challenges', 'doctor'];
+const PAGES: Page[] = ['home', 'outdoor', 'ride', 'run', 'row', 'week', 'stamina', 'history', 'duel', 'darts', 'health', 'trainer', 'pt', 'coach', 'food', 'scan', 'settings', 'exercises', 'challenges', 'doctor', 'body'];
 const fromHash = (): Page => { const p = location.hash.replace('#/', '') as Page; return PAGES.includes(p) ? p : 'home'; };
 
 function Root() {
@@ -76,6 +77,7 @@ function Root() {
       {page === 'coach' && <div className="app"><CoachPage /></div>}
       {page === 'health' && <div className="app"><HealthPage /></div>}
       {page === 'doctor' && <div className="app"><DoctorPage /></div>}
+      {page === 'body' && <div className="app"><BodyPage /></div>}
     </>
   );
 }
