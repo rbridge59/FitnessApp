@@ -3,7 +3,7 @@ import SwiftUI
 @main
 struct PulseApp: App {
     @Environment(\.scenePhase) private var phase
-    init() { PhoneLink.shared.start() }
+    init() { PhoneLink.shared.start(); StrengthLive.setUp() }
 
     var body: some Scene {
         WindowGroup {
@@ -12,7 +12,7 @@ struct PulseApp: App {
                 .tint(Theme.energy)
         }
         .onChange(of: phase) { _, p in
-            if p == .active { Task { await HealthModel.shared.refresh(); await FoodStore.shared.sync(); PhoneLink.shared.push(); await HealthUpload.runIfDue() } }
+            if p == .active { Task { await HealthModel.shared.refresh(); await FoodStore.shared.sync(); PhoneLink.shared.push(); await HealthUpload.runIfDue(); await StrengthSession.shared.load(); await StrengthSession.shared.flushPending() } }
         }
     }
 }
@@ -32,6 +32,7 @@ struct RootView: View {
                 NavigationStack { CheckView() }.tabItem { Label("Check", systemImage: "barcode.viewfinder") }.tag(3)
                 NavigationStack { MoreView() }.tabItem { Label("More", systemImage: "square.grid.2x2") }.tag(4)
             }
+            .onOpenURL { url in if url.host == "strength" { tab = 4 } }
         }
     }
 }
