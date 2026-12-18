@@ -48,18 +48,19 @@ describe('darts on synthetic camera pictures', () => {
       }
       const fitted = params.map((pts) => calibrateCamera(pts, 640, 480));
       // Scoring new darts.
-      let right = 0, total = 0, mm = 0;
+      let right = 0, total = 0, mm = 0; const each: number[] = [];
       for (let n = 0; n < 25; n++) {
         const a = rnd() * 6.28, r = Math.sqrt(rnd()) * 165, d = dartAt(Math.sin(a) * r, Math.cos(a) * r);
         const seen = cams.flatMap((_, k) => { const t = tipOf(k, d); return t ? [{ params: fitted[k].params, u: t.u, v: t.v }] : []; });
         const p = locate(seen); if (!p) continue;
         if (process.env.DBG_DARTS) process.stderr.write(`  d ${d.x.toFixed(0)},${d.y.toFixed(0)} err ${Math.hypot(p.x - d.x, p.y - d.y).toFixed(1)} n ${seen.length} P ${p.x.toFixed(1)},${p.y.toFixed(1)} kinds ${fitted.map((f) => (f.params.h ? 'g' + (f.params.dk ?? '') : 's')).join(',')}\n`);
-        total++; mm += Math.hypot(p.x - d.x, p.y - d.y);
+        total++; mm += Math.hypot(p.x - d.x, p.y - d.y); each.push(Math.hypot(p.x - d.x, p.y - d.y));
         if (scoreAt(p.x, p.y).label === scoreAt(d.x, d.y).label) right++;
       }
       process.stderr.write(`${name}: tip median ${errs[errs.length >> 1].toFixed(2)} px, fits ${fitted.map((f) => f.rmsPx.toFixed(1)).join('/')} px, ${right}/${total} right, ${(mm / total).toFixed(1)} mm\n`);
       expect(total).toBeGreaterThanOrEqual(23);
-      expect(mm / total).toBeLessThan(name.includes('close') ? 8 : 3);
+      each.sort((a, b) => a - b);
+      expect(each[each.length >> 1]).toBeLessThan(name.includes('close') ? 5 : 2.5);
       expect(right / total).toBeGreaterThan(name.includes('close') ? 0.75 : 0.85);
     }, 60000);
   }
