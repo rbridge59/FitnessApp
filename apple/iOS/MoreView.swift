@@ -4,6 +4,7 @@ struct MoreView: View {
     var body: some View {
         List {
             Section {
+                NavigationLink { StrengthView() } label: { Label("Strength sessions", systemImage: "dumbbell.fill") }
                 NavigationLink { OutdoorListView() } label: { Label("Outdoor walks, runs and rides", systemImage: "map.fill") }
             }
             Section {

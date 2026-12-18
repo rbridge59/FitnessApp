@@ -20,13 +20,16 @@ targets:
     sources:
       - path: iOS
       - path: Shared
+      - path: Strength
     dependencies:
       - target: PulseWatch
+      - target: PulseWidgets
     entitlements:
       path: iOS/Pulse.entitlements
       properties:
         com.apple.developer.healthkit: true
         com.apple.developer.healthkit.access: []
+        com.apple.security.application-groups: [group.uk.co.russellbridge.pulse]
     info:
       path: iOS/Info.plist
       properties:
@@ -38,11 +41,36 @@ targets:
         NSHealthUpdateUsageDescription: Pulse saves the food you log (calories and macros) and the walks, runs and rides you record on your watch to Apple Health.
         NSCameraUsageDescription: The camera scans food barcodes and photographs ingredient labels.
         NSPhotoLibraryUsageDescription: Pick a photo of a food label or a meal.
+        NSSupportsLiveActivities: true
+        CFBundleURLTypes:
+          - CFBundleURLName: uk.co.russellbridge.pulse
+            CFBundleURLSchemes: [pulse]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: uk.co.russellbridge.pulse
         TARGETED_DEVICE_FAMILY: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+  PulseWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Widgets
+      - path: Strength
+    entitlements:
+      path: Widgets/PulseWidgets.entitlements
+      properties:
+        com.apple.security.application-groups: [group.uk.co.russellbridge.pulse]
+    info:
+      path: Widgets/Info.plist
+      properties:
+        CFBundleDisplayName: Pulse
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: uk.co.russellbridge.pulse.widgets
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) WIDGET_EXTENSION"
   PulseWatch:
     type: application
     platform: watchOS

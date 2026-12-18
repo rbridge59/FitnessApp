@@ -1,4 +1,4 @@
-export type Page = 'home' | 'outdoor' | 'ride' | 'run' | 'row' | 'week' | 'stamina' | 'history' | 'duel' | 'darts' | 'health' | 'trainer' | 'pt' | 'coach' | 'food' | 'scan' | 'settings' | 'exercises' | 'challenges' | 'doctor' | 'dashboard';
+export type Page = 'home' | 'outdoor' | 'ride' | 'run' | 'row' | 'week' | 'stamina' | 'history' | 'duel' | 'darts' | 'health' | 'trainer' | 'pt' | 'coach' | 'food' | 'scan' | 'settings' | 'exercises' | 'challenges' | 'doctor' | 'body' | 'dashboard';
 
 const TILES: { page: Page; title: string; text: string; icon: string; soon?: boolean; before?: () => void }[] = [
   { page: 'dashboard', title: 'My 2027 dashboard', text: 'Readiness, health, workouts, food and your 5K plan in one place, from your own Garmin, Withings and Apple Health data.', icon: '📊' },
@@ -11,8 +11,9 @@ const TILES: { page: Page; title: string; text: string; icon: string; soon?: boo
   { page: 'run', title: 'Walk to 5K', text: 'A 9-week treadmill plan from walk/jog intervals to running 5 km. Picks up your next session.', icon: '👟', before: () => localStorage.setItem('run.workout', 'p5k-next') },
   { page: 'history', title: 'History', text: 'Every saved ride, run and outdoor walk, with maps, km stages, charts, and the option to download the .FIT file or upload it to Strava later.', icon: '🗂️' },
   { page: 'duel', title: 'Bike vs Treadmill', text: 'Race each other on one screen: one on the KICKR, one on the treadmill, side by side on the same route.', icon: '⚔️' },
-  { page: 'pt', title: 'PT sessions', text: 'Follow a programme or your coach’s plan, log every set, rest timers and notes with your coach.', icon: '🏋️' },
-  { page: 'exercises', title: 'Exercise library', text: 'How to do every move in your plans, with a moving demo, the muscles it works and mistakes to avoid.', icon: '📖' },
+  { page: 'pt', title: 'PT sessions', text: 'Follow a programme or your coach’s plan, log every set with targets that explain themselves, plate maths, records, a muscle map and imports from Strong or Hevy.', icon: '🏋️' },
+  { page: 'exercises', title: 'Exercise library', text: 'Pulse’s own how-to guides plus about 870 more exercises with photos, searchable by muscle and equipment.', icon: '📖' },
+  { page: 'body', title: 'Body', text: 'Your weight against a goal line with your weekly rate, and progress photos with a before/after slider.', icon: '⚖️' },
   { page: 'challenges', title: 'Challenges', text: 'Set a distance or time challenge with friends and family on the app and race up the leaderboard.', icon: '🏆' },
   { page: 'trainer', title: 'Trainer', text: 'A camera coach that counts your reps, checks your form and talks you through guided workouts.', icon: '💪' },
   { page: 'doctor', title: 'Doctor', text: 'Upload your blood tests for a plain-English review, get a health report and plan built from your results and wearables, and ask health questions.', icon: '🩺' },

@@ -33,6 +33,20 @@ https://fitness.russellbridge.co.uk.
   paired sensors), calories, height. Swipe for controls / numbers / map / km stages; a tap on the wrist at each km.
   Saved to Apple Health with the route, and sent to the web app's History when the server is set up.
 
+**Apple Watch: Strength** (third page): start the next session from your PT plan. Tick off sets with the
+Digital Crown (tap reps or kg, turn the crown), Done or Missed, an optional RPE straight after each set, a
+full-screen rest countdown with a tap on the wrist when it's over, heart rate saved with every set, Lock (water
+lock) against stray crown presses, Next exercise, and "Machine taken" to swap in the planned backup. Saved to
+Apple Health as a strength workout and to the PT log and History on the server (kept on the watch and sent
+later if it's offline). Targets use the same rules as the web app (`Shared/Strength.swift`).
+
+**iPhone: More › Strength sessions**: the same session on the phone, with a **Live Activity** on the Lock
+Screen and Dynamic Island: exercise, set, target, rest countdown, and buttons to **Log set**, **Skip rest** or go
+to the **Next** exercise without opening Pulse (`Strength/StrengthIntents.swift`). A "Rest over" notification
+when the phone is in your pocket. **Widgets**: "Next PT session" for the Home Screen (small, medium) and Lock Screen.
+The widget extension shares data through the app group `group.uk.co.russellbridge.pulse` (Xcode adds it when you
+pick your team; if it complains, tick App Groups under Signing & Capabilities for both Pulse and PulseWidgets).
+
 **iPhone: More › Outdoor** lists outdoor walks, runs and rides in Apple Health (Pulse or any app that saves a
 route), with the route coloured by heart rate, pace or height, stages per km / 500 m / mile / 1,000 steps
 (pace, heart rate, steps, cadence, climb), charts you can drag to move a marker on the map, and "Send to my web History".
@@ -60,3 +74,5 @@ limit and allows TestFlight.
 - `project.yml`: XcodeGen spec (iOS 17+, watchOS 10+, HealthKit entitlements, camera / Health usage text)
 - `Shared/`: scores, HealthKit, processed rules, Open Food Facts, server API, stores, phone-watch link
 - `iOS/`: iPhone screens. `Watch/`: watch screens.
+- `Strength/`: Live Activity attributes and its Lock Screen buttons (in the app and the widget extension).
+- `Widgets/`: the widget extension (Live Activity UI, Next PT session widget).

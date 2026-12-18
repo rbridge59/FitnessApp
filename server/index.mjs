@@ -412,7 +412,7 @@ async function handle(req, res, who) {
         if (req.method === 'POST') {
           const w = JSON.parse((await readBody(req, 32768)).toString());
           if (!w?.start || !['bike', 'run', 'row', 'strength'].includes(w.kind)) return send(res, 400, { error: 'Bad workout' });
-          const next = [w, ...list.filter((x) => x.start !== w.start)].slice(0, 1000);
+          const next = [w, ...list.filter((x) => x.start !== w.start)].slice(0, 5000);
           await mkdir(udir(), { recursive: true });
           await writeFile(WORKOUTS(), JSON.stringify(next)); invalidate();
           return send(res, 200, { ok: true });
@@ -681,6 +681,63 @@ async function handle(req, res, who) {
         if (!EXPORTABLE[type]) return send(res, 400, { error: 'Unknown export' });
         res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="fitness-${type}.csv"`, 'Cache-Control': 'no-store' });
         return res.end(toCsv(await EXPORTABLE[type]()));
+      }
+      return send(res, 404, { error: 'Not found' });
+    }
+
+    // Exercise library photos (public-domain Free Exercise DB), fetched once from GitHub and kept.
+    const exm = url.pathname.match(/^\/api\/exdb\/img\/([\w\-%]+)\/(\d{1,2}\.jpg)$/);
+    if (exm && req.method === 'GET') {
+      const id = decodeURIComponent(exm[1]);
+      if (!/^[\w-]+$/.test(id)) return send(res, 400, { error: 'Bad name' });
+      const file = `${DATA_DIR}/exdb-img/${id}/${exm[2]}`;
+      let img = await readFile(file).catch(() => null);
+      if (!img) {
+        const r = await fetch(`https://raw.githubusercontent.com/yuhonas/free-exercise-db/main/exercises/${id}/${exm[2]}`).catch(() => null);
+        if (!r?.ok) return send(res, 404, { error: 'No photo' });
+        img = Buffer.from(await r.arrayBuffer());
+        await mkdir(`${DATA_DIR}/exdb-img/${id}`, { recursive: true }).then(() => writeFile(file, img)).catch(() => {});
+      }
+      res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'public, max-age=2592000, immutable' });
+      return res.end(img);
+    }
+
+    // Body goal (lose / gain / hold) and progress photos (private).
+    if (url.pathname === '/api/bodygoal') {
+      if (!authed) return send(res, 401, { error: 'Please sign in' });
+      if (req.method === 'PUT') {
+        const b = await jsonBody(req);
+        const g = { mode: ['lose', 'gain', 'hold'].includes(b.mode) ? b.mode : 'hold', targetKg: Number(b.targetKg) > 20 && Number(b.targetKg) < 400 ? Math.round(Number(b.targetKg) * 10) / 10 : null,
+          rangeKg: Math.min(5, Math.max(0.5, Number(b.rangeKg) || 1.5)), ratePerWeek: Math.min(1.5, Math.max(0.1, Number(b.ratePerWeek) || 0.5)), at: new Date().toISOString() };
+        await saveDoc('bodygoal', g); return send(res, 200, { goal: g });
+      }
+      return send(res, 200, { goal: await loadDoc('bodygoal', null) });
+    }
+    if (url.pathname.startsWith('/api/photos')) {
+      if (!authed) return send(res, 401, { error: 'Please sign in' });
+      const dir = `${udir()}/photos`;
+      const list = await loadDoc('photos', []);
+      const one = url.pathname.match(/^\/api\/photos\/([\w-]+)$/);
+      if (url.pathname === '/api/photos' && req.method === 'GET') return send(res, 200, { photos: list });
+      if (url.pathname === '/api/photos' && req.method === 'POST') {
+        const b = await jsonBody(req, 12 * 1024 * 1024);
+        if (b.mediaType !== 'image/jpeg' || typeof b.image !== 'string') return send(res, 400, { error: 'Send a JPEG photo' });
+        const id = randomUUID();
+        await mkdir(dir, { recursive: true }); await writeFile(`${dir}/${id}.jpg`, Buffer.from(b.image, 'base64'));
+        const at = Number.isFinite(Date.parse(b.at)) ? new Date(b.at).toISOString() : new Date().toISOString();
+        const entry = { id, at, pose: ['front', 'side', 'back'].includes(b.pose) ? b.pose : 'front', ...(b.note ? { note: String(b.note).slice(0, 200) } : {}), ...(Number(b.weightKg) > 0 ? { weightKg: Number(b.weightKg) } : {}) };
+        const next = [...list, entry].sort((a, c) => a.at.localeCompare(c.at));
+        await saveDoc('photos', next); return send(res, 200, { photo: entry, photos: next });
+      }
+      if (one && req.method === 'GET') {
+        if (!list.some((x) => x.id === one[1])) return send(res, 404, { error: 'Not found' });
+        const img = await readFile(`${dir}/${one[1]}.jpg`).catch(() => null);
+        if (!img) return send(res, 404, { error: 'Not found' });
+        res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, max-age=86400' }); return res.end(img);
+      }
+      if (one && req.method === 'DELETE') {
+        await rm(`${dir}/${one[1]}.jpg`, { force: true });
+        const next = list.filter((x) => x.id !== one[1]); await saveDoc('photos', next); return send(res, 200, { photos: next });
       }
       return send(res, 404, { error: 'Not found' });
     }
@@ -978,12 +1035,27 @@ async function handle(req, res, who) {
       if (!authed) return send(res, 401, { error: 'Please sign in' });
       const me = cur();
       const meTag = me ? { id: me.id, name: me.name, role: me.role } : { id: 'owner', name: 'You', role: 'admin' };
-      const loadPt = async () => ({ plan: null, planFrom: null, logs: [], notes: [], ...(await loadDoc('pt', {})) });
+      const loadPt = async () => ({ plan: null, planFrom: null, logs: [], notes: [], gyms: [], ...(await loadDoc('pt', {})) });
+      const EQUIPS = ['barbell', 'dumbbell', 'ez', 'trap', 'smith', 'machine', 'body', 'other'];
       const cleanPlan = (pl) => {
         if (!pl || !Array.isArray(pl.days)) throw Object.assign(new Error('Bad plan'), { status: 400 });
         const str = (v, n) => String(v ?? '').slice(0, n);
         return { id: str(pl.id, 40) || `plan-${Date.now()}`, name: str(pl.name, 60) || 'Plan', text: str(pl.text, 300), at: new Date().toISOString(), by: meTag.name,
-          days: pl.days.slice(0, 7).map((d) => ({ name: str(d.name, 40) || 'Day', exercises: (d.exercises ?? []).slice(0, 15).map((e) => ({ name: str(e.name, 60), sets: Math.min(10, Math.max(1, Number(e.sets) || 3)), reps: str(e.reps, 12) || '10', restSec: Math.min(600, Math.max(0, Number(e.restSec) || 90)), ...(Number(e.kg) > 0 ? { kg: Math.round(Number(e.kg) * 2) / 2 } : {}), ...(e.note ? { note: str(e.note, 80) } : {}) })).filter((e) => e.name) })).filter((d) => d.exercises.length) };
+          days: pl.days.slice(0, 7).map((d) => ({ name: str(d.name, 40) || 'Day', exercises: (d.exercises ?? []).slice(0, 15).map((e) => ({ name: str(e.name, 60), sets: Math.min(10, Math.max(1, Number(e.sets) || 3)), reps: str(e.reps, 12) || '10', restSec: Math.min(600, Math.max(0, Number(e.restSec) || 90)), ...(Number(e.kg) > 0 ? { kg: Math.round(Number(e.kg) * 2) / 2 } : {}), ...(e.note ? { note: str(e.note, 80) } : {}), ...(e.alt ? { alt: str(e.alt, 60) } : {}), ...(['double', 'linear', 'reps'].includes(e.prog) ? { prog: e.prog } : {}), ...(EQUIPS.includes(e.equip) ? { equip: e.equip } : {}) })).filter((e) => e.name) })).filter((d) => d.exercises.length) };
+      };
+      const n0 = (v) => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
+      const cleanLog = (l) => ({ at: String(l.at ?? new Date().toISOString()).slice(0, 40), planId: String(l.planId ?? '').slice(0, 40), planName: String(l.planName ?? '').slice(0, 60), day: String(l.day ?? '').slice(0, 40), minutes: Number(l.minutes) || 0, note: l.note ? String(l.note).slice(0, 1000) : undefined,
+        ...(['web', 'watch', 'phone', 'strong', 'hevy'].includes(l.source) ? { source: l.source } : {}), ...(l.gym ? { gym: String(l.gym).slice(0, 60) } : {}), ...(n0(l.avgHr) ? { avgHr: Math.round(n0(l.avgHr)) } : {}),
+        exercises: (l.exercises ?? []).slice(0, 30).map((e) => ({ name: String(e.name ?? '').slice(0, 60), target: String(e.target ?? '').slice(0, 12), ...(e.swappedFrom ? { swappedFrom: String(e.swappedFrom).slice(0, 60) } : {}),
+          sets: (e.sets ?? []).slice(0, 30).map((x) => ({ reps: n0(x.reps), kg: n0(x.kg), done: !!x.done, ...(x.missed ? { missed: true } : {}), ...(x.warmup ? { warmup: true } : {}), ...(n0(x.rpe) ? { rpe: Math.min(10, Math.max(1, n0(x.rpe))) } : {}), ...(n0(x.hr) ? { hr: Math.round(n0(x.hr)) } : {}) })) })) });
+      const cleanGym = (g) => {
+        const nums = (a, n) => (Array.isArray(a) ? a : []).map(Number).filter((v) => Number.isFinite(v) && v > 0 && v < 1000).slice(0, n);
+        return { id: String(g.id ?? '').slice(0, 40) || `gym-${Date.now().toString(36)}`, name: String(g.name ?? 'Gym').slice(0, 40),
+          plates: (Array.isArray(g.plates) ? g.plates : []).slice(0, 15).map((p) => ({ kg: Number(p.kg), pairs: Math.min(20, Math.max(0, Math.round(Number(p.pairs) || 0))) })).filter((p) => p.kg > 0 && p.kg < 100),
+          bars: Object.fromEntries(['barbell', 'ez', 'trap', 'smith'].filter((k) => Number(g.bars?.[k]) >= 0 && g.bars?.[k] != null && g.bars[k] !== '').map((k) => [k, Number(g.bars[k])])),
+          dumbbells: [...new Set(nums(g.dumbbells, 60))].sort((a, b) => a - b),
+          machines: (Array.isArray(g.machines) ? g.machines : []).slice(0, 30).map((m) => ({ name: String(m.name ?? '').slice(0, 40), stack: [...new Set(nums(m.stack, 60))].sort((a, b) => a - b) })).filter((m) => m.name),
+          ...(Number.isFinite(Number(g.lat)) && Number.isFinite(Number(g.lon)) && g.lat != null && g.lon != null ? { lat: Number(g.lat), lon: Number(g.lon) } : {}) };
       };
       const addNote = (pt, text) => { const t = String(text ?? '').trim().slice(0, 2000); if (!t) throw Object.assign(new Error('Empty note'), { status: 400 }); pt.notes = [...pt.notes, { id: randomUUID(), at: new Date().toISOString(), by: meTag, text: t }].slice(-200); };
       const p = url.pathname;
@@ -999,10 +1071,31 @@ async function handle(req, res, who) {
       if (p === '/api/pt/log' && req.method === 'POST') {
         const pt = await loadPt(); const b = await jsonBody(req, 256 * 1024);
         const l = b.log ?? {};
-        pt.logs = [...pt.logs, { at: String(l.at ?? new Date().toISOString()), planId: String(l.planId ?? ''), planName: String(l.planName ?? '').slice(0, 60), day: String(l.day ?? '').slice(0, 40), minutes: Number(l.minutes) || 0, note: l.note ? String(l.note).slice(0, 1000) : undefined,
-          exercises: (l.exercises ?? []).slice(0, 20).map((e) => ({ name: String(e.name ?? '').slice(0, 60), target: String(e.target ?? '').slice(0, 12), sets: (e.sets ?? []).slice(0, 12).map((x) => ({ reps: x.reps == null ? null : Number(x.reps), kg: x.kg == null ? null : Number(x.kg), done: !!x.done, ...(x.missed ? { missed: true } : {}) })) })) }].slice(-300);
+        pt.logs = [...pt.logs.filter((x) => x.at !== String(l.at)), cleanLog(l)].sort((a, c) => a.at.localeCompare(c.at)).slice(-3000);
         if (l.note) addNote(pt, `Session note (${String(l.day ?? '').slice(0, 40)}): ${l.note}`);
         await saveDoc('pt', pt); invalidate(); return send(res, 200, { ok: true });
+      }
+      if (p === '/api/pt/gyms' && req.method === 'PUT') {
+        const pt = await loadPt(); const b = await jsonBody(req, 128 * 1024);
+        pt.gyms = (Array.isArray(b.gyms) ? b.gyms : []).slice(0, 10).map(cleanGym);
+        await saveDoc('pt', pt); return send(res, 200, { pt });
+      }
+      // Strong / Hevy history: merge the sessions in (same start time = same session) and add them to History.
+      if (p === '/api/pt/import' && req.method === 'POST') {
+        const pt = await loadPt(); const b = await jsonBody(req, 16 * 1024 * 1024);
+        const incoming = (Array.isArray(b.logs) ? b.logs : []).slice(0, 5000).map(cleanLog).filter((l) => Number.isFinite(Date.parse(l.at)) && l.exercises.length);
+        const have = new Set(pt.logs.map((l) => l.at));
+        const fresh = incoming.filter((l) => !have.has(l.at));
+        pt.logs = [...pt.logs, ...fresh].sort((a, c) => a.at.localeCompare(c.at)).slice(-3000);
+        await saveDoc('pt', pt);
+        const list = await loadWorkouts(); const starts = new Set(list.map((w) => w.start));
+        const add = fresh.filter((l) => !starts.has(l.at)).map((l) => {
+          const sets = l.exercises.flatMap((e) => e.sets).filter((x) => !x.warmup && !x.missed);
+          return { kind: 'strength', name: `${l.day} (${l.source === 'hevy' ? 'Hevy' : 'Strong'})`, start: l.at, durationS: (l.minutes || 0) * 60, distanceM: 0, avgSpeedKmh: 0, source: 'file',
+            reps: sets.reduce((a, x) => a + (x.reps ?? 0), 0), volumeKg: Math.round(sets.reduce((a, x) => a + (x.kg ?? 0) * (x.reps ?? 0), 0)) || undefined };
+        });
+        if (add.length) { await mkdir(udir(), { recursive: true }); await writeFile(WORKOUTS(), JSON.stringify([...add, ...list].sort((a, c) => String(c.start).localeCompare(String(a.start))).slice(0, 5000))); }
+        invalidate(); return send(res, 200, { added: fresh.length, pt });
       }
       if (p === '/api/pt/note' && req.method === 'POST') {
         const pt = await loadPt(); addNote(pt, (await jsonBody(req)).text);
