@@ -2,10 +2,15 @@
 // are kept in an outbox in this browser and sent when it's back (offline mode).
 import { getAppKey } from './strava';
 
+/** Family sharing: whose data the pages show. Empty = your own. Kept for this tab only. */
+export const viewingAs = (): { id: string; name: string } | null => { try { return JSON.parse(sessionStorage.getItem('viewAs') ?? 'null'); } catch { return null; } };
+export function setViewingAs(v: { id: string; name: string } | null) { if (v) sessionStorage.setItem('viewAs', JSON.stringify(v)); else sessionStorage.removeItem('viewAs'); }
+const viewHeader = (): Record<string, string> => { const v = viewingAs(); return v ? { 'X-View-As': v.id } : {}; };
+
 export async function api<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
   const res = await fetch(path, {
     method: init.method ?? 'GET',
-    headers: { 'X-App-Key': getAppKey(), ...(init.body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
+    headers: { 'X-App-Key': getAppKey(), ...viewHeader(), ...(init.body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
     body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
   });
   const body = await res.json().catch(() => ({ error: `Server error ${res.status}` }));
@@ -22,10 +27,13 @@ export const outboxSize = () => readOutbox().length;
 /** POST that survives being offline: queued and retried later if the network fails. */
 export async function postOrQueue(path: string, body: unknown): Promise<'sent' | 'queued' | 'nokey'> {
   if (!getAppKey()) return 'nokey';
+  if (viewingAs()) { await api(path, { method: 'POST', body }); return 'sent'; }
   try {
     const json = JSON.stringify(body);
     // keepalive (survives closing the tab) only allows small bodies.
-    const res = await fetch(path, { method: 'POST', headers: { 'X-App-Key': getAppKey(), 'Content-Type': 'application/json' }, body: json, keepalive: json.length < 60000 });
+    // Logging for someone who shared with you goes straight to them (never queued under your name).
+    const res = await fetch(path, { method: 'POST', headers: { 'X-App-Key': getAppKey(), ...viewHeader(), 'Content-Type': 'application/json' }, body: json, keepalive: json.length < 60000 });
+    if (viewingAs() && !res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? 'Not allowed');
     if (res.status >= 500 && res.status !== 501) throw new Error('server');
     return 'sent';
   } catch {
@@ -76,7 +84,8 @@ export interface AiReview { headline: string; summary: string; wins: string[]; w
 export interface IllnessCheck { level: 'none' | 'watch' | 'warning'; points: number; headline: string; advice: string; signals: { key: string; label: string; note: string; today?: number; usual?: number; unit?: string; big?: boolean; twoDays?: boolean }[] }
 export interface Insights { readiness: Readiness; illness?: IllnessCheck; summary: { weekOf: string; thisWeek: WeekStats; lastWeek: WeekStats; lines: string[] }; goals: Goal[]; calorieTarget?: number; ai: AiReview | null; aiAt: string | null; aiConfigured: boolean; scores?: Scores }
 export interface MoodEntry { time: string; mood?: number; stress?: number; energy?: number; note?: string }
-export interface FoodEntry { time: string; name: string; kcal: number; protein?: number; carbs?: number; fat?: number; source?: 'barcode' | 'photo' | 'manual'; barcode?: string; grams?: number; meal?: string }
+export interface Nutrients { kcal?: number; protein?: number; carbs?: number; fat?: number; fibre?: number; sugars?: number; satFat?: number; salt?: number; potassium?: number; calcium?: number; iron?: number; magnesium?: number; zinc?: number; vitA?: number; vitC?: number; vitD?: number; b12?: number; folate?: number }
+export interface FoodEntry extends Nutrients { time: string; name: string; kcal: number; source?: 'barcode' | 'photo' | 'manual' | 'search' | 'meal' | 'recipe' | 'claude'; barcode?: string; grams?: number; meal?: string; mealId?: string; servings?: number }
 export interface DayScores { day: string; recovery: number | null; strain: number; sleep: number | null; sleepH?: number }
 export interface Vital { key: string; label: string; unit: string; better?: 'up' | 'down'; today: number; baseline?: number; low?: number; high?: number; status: 'low' | 'normal' | 'high' | 'learning' }
 export interface Scores {

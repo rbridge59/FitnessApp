@@ -43,7 +43,16 @@ export function makeAuth(dataDir, secureCookies) {
 
   return {
     loadUsers,
-    publicUser: (u) => u && ({ id: u.id, email: u.email, name: u.name, role: u.role, useHass: !!u.useHass, coachId: u.coachId ?? null, created: u.created }),
+    publicUser: (u) => u && ({ id: u.id, email: u.email, name: u.name, role: u.role, useHass: !!u.useHass, coachId: u.coachId ?? null, created: u.created, twoFactor: !!u.totp?.enabled, passkeys: (u.passkeys ?? []).length }),
+    /** Security fields (two-step codes, recovery codes, passkeys) that the normal update doesn't touch. */
+    async setSecurity(id, patch) {
+      await loadUsers();
+      const u = users.find((x) => x.id === id); if (!u) throw Object.assign(new Error('No such account'), { status: 404 });
+      for (const k of ['totp', 'totpPending', 'recovery', 'passkeys']) if (k in patch) { if (patch[k] === undefined || patch[k] === null) delete u[k]; else u[k] = patch[k]; }
+      await saveUsers();
+      return u;
+    },
+    async findByPasskey(credId) { return (await loadUsers()).find((u) => (u.passkeys ?? []).some((p) => p.id === credId)) ?? null; },
     async findById(id) { return (await loadUsers()).find((u) => u.id === id) ?? null; },
     async findByEmail(email) { const e = cleanEmail(email); return (await loadUsers()).find((u) => u.email === e) ?? null; },
     async create({ email, name, password, role = 'member', useHass = false, coachId = null }) {

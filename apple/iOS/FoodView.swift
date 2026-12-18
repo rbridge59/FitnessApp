@@ -7,6 +7,9 @@ struct FoodView: View {
     @State private var scanning = false
     @State private var photo = false
     @State private var manual = false
+    @State private var searching = false
+    @State private var savedMeals = false
+    @State private var features = Features.shared
     @State private var product: ProductInfo?
     @State private var estimate: EstimateBox?
     @State private var busy = false
@@ -34,6 +37,11 @@ struct FoodView: View {
                     action("Scan", "barcode.viewfinder") { scanning = true }
                     action("Photo", "camera.fill") { photo = true }
                     action("Type", "square.and.pencil") { manual = true }
+                }
+                .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+                HStack(spacing: 8) {
+                    action("Search", "magnifyingglass") { searching = true }
+                    if features.isOn("recipes") { action("Meals", "book.fill") { savedMeals = true } }
                 }
                 .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
                 if busy { ProgressView("Reading your photo…") }
@@ -72,6 +80,8 @@ struct FoodView: View {
         .sheet(isPresented: $scanning) { ScanSheet { code in Task { await lookup(code) } } }
         .sheet(isPresented: $photo) { CameraPicker { img in Task { await estimateMeal(img) } }.ignoresSafeArea() }
         .sheet(isPresented: $manual) { ManualFood { e in Task { await store.add(e) } } }
+        .sheet(isPresented: $searching) { FoodSearchSheet { e in Task { await store.add(copySearch(e)) } } }
+        .sheet(isPresented: $savedMeals, onDismiss: { Task { await store.sync() } }) { SavedMealsSheet() }
         .sheet(item: $estimate) { box in
             MealReview(estimate: box.estimate) { items in Task { for i in items { await store.add(entry(i)) } } }
         }
@@ -129,6 +139,9 @@ struct FoodView: View {
     private func copy(_ e: FoodEntry) -> FoodEntry {
         var c = e; let w = when(); c.time = ISO8601.string(w); c.meal = FoodStore.meal(for: w); return c
     }
+
+    /// Search results are logged on the day you're looking at.
+    private func copySearch(_ e: FoodEntry) -> FoodEntry { var c = e; let w = when(); c.time = ISO8601.string(w); c.meal = FoodStore.meal(for: w); return c }
 
     private func entry(_ i: MealEstimate.Item) -> FoodEntry {
         let w = when()

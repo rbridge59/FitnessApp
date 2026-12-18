@@ -10,7 +10,9 @@ import * as c2 from './concept2.mjs';
 import { CATALOG, emptyStore, mergeAll, ownSensors, ownHistory, mergeSensors, applePoints, withingsAuthorizeUrl, withingsExchange, withingsFresh, withingsPull, parseGarminDay, ymd } from './devices.mjs';
 import { als, makeAuth, tooMany, checkPassword } from './auth.mjs';
 import { pickSensors, pickScoreSensors, dailyScores, readiness, goalProgress, adaptGoal, weekSummary, dueAlerts, illnessCheck, calorieTarget, toCsv, GOAL_TYPES, ALERTS, weekStart, dayKey } from './wellbeing.mjs';
-import { aiConfigured, weeklyReview, mealFromPhoto, labelFromPhoto, planEdit, readLabReport, healthReport, doctorChat } from './ai.mjs';
+import { aiConfigured, weeklyReview, mealFromPhoto, labelFromPhoto, planEdit, readLabReport, healthReport, doctorChat, recipeEstimate, translateStrings } from './ai.mjs';
+import { makeExtras } from './extras.mjs';
+import { medsSummary } from './meds.mjs';
 import { cleanReport, markerTrends, healthContext, redFlag } from './labs.mjs';
 import { adaptPlan, undoAdapt, weeklyReport, reportWeek } from './planadapt.mjs';
 import * as challenges from './challenges.mjs';
@@ -34,6 +36,13 @@ const CONFIG = [
   { key: 'C2_SERVER', label: 'Concept2 Logbook server (https://log-dev.concept2.com until Concept2 approves your app)', secret: false },
   { key: 'ANTHROPIC_API_KEY', label: 'Anthropic API key (weekly review, food photos)', secret: true },
   { key: 'GOOGLE_MAPS_KEY', label: 'Google Maps key (Photoreal 3D view; restrict it to your site)', secret: false },
+  { key: 'USDA_API_KEY', label: 'USDA FoodData Central API key (food search; free from api.data.gov, works without one at a low rate)', secret: true },
+  { key: 'OURA_CLIENT_ID', label: 'Oura client ID (lets each person link their Oura ring)', secret: false },
+  { key: 'OURA_CLIENT_SECRET', label: 'Oura client secret', secret: true },
+  { key: 'FITBIT_CLIENT_ID', label: 'Fitbit client ID (lets each person link Fitbit)', secret: false },
+  { key: 'FITBIT_CLIENT_SECRET', label: 'Fitbit client secret', secret: true },
+  { key: 'POLAR_CLIENT_ID', label: 'Polar AccessLink client ID (lets each person link Polar)', secret: false },
+  { key: 'POLAR_CLIENT_SECRET', label: 'Polar AccessLink client secret', secret: true },
 ];
 const CONFIG_FILE = `${process.env.DATA_DIR ?? '/data'}/config.json`;
 const ENV_AT_START = Object.fromEntries(CONFIG.map(({ key }) => [key, process.env[key] ?? '']));
@@ -281,7 +290,33 @@ setTimeout(() => { forEveryone(() => runAlerts()).catch(() => {}); forEveryone((
 setInterval(() => forEveryone(() => syncDevices()).catch((e) => console.error('Device sync:', e.message)), 2 * 3600_000);
 setTimeout(() => forEveryone(() => syncDevices()).catch(() => {}), 60_000);
 
-const EXPORTABLE = { workouts: () => loadWorkouts(), body: () => loadJson(BODY()), mood: () => loadDoc('mood', []), food: () => loadDoc('food', []), goals: () => loadDoc('goals', []), habits: () => loadDoc('habit', []) };
+const n0 = (v) => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
+const cleanLog = (l) => ({ at: String(l.at ?? new Date().toISOString()).slice(0, 40), planId: String(l.planId ?? '').slice(0, 40), planName: String(l.planName ?? '').slice(0, 60), day: String(l.day ?? '').slice(0, 40), minutes: Number(l.minutes) || 0, note: l.note ? String(l.note).slice(0, 1000) : undefined,
+  ...(['web', 'watch', 'phone', 'strong', 'hevy'].includes(l.source) ? { source: l.source } : {}), ...(l.gym ? { gym: String(l.gym).slice(0, 60) } : {}), ...(n0(l.avgHr) ? { avgHr: Math.round(n0(l.avgHr)) } : {}),
+  exercises: (l.exercises ?? []).slice(0, 30).map((e) => ({ name: String(e.name ?? '').slice(0, 60), target: String(e.target ?? '').slice(0, 12), ...(e.swappedFrom ? { swappedFrom: String(e.swappedFrom).slice(0, 60) } : {}),
+    sets: (e.sets ?? []).slice(0, 30).map((x) => ({ reps: n0(x.reps), kg: n0(x.kg), done: !!x.done, ...(x.missed ? { missed: true } : {}), ...(x.warmup ? { warmup: true } : {}), ...(n0(x.rpe) ? { rpe: Math.min(10, Math.max(1, n0(x.rpe))) } : {}), ...(n0(x.hr) ? { hr: Math.round(n0(x.hr)) } : {}) })) })) });
+/** Merge strength sessions (Strong/Hevy CSV, Hevy sync) into PT logs and History; same start time = same session. */
+async function importStrength(logs) {
+  const pt = { plan: null, planFrom: null, logs: [], notes: [], gyms: [], ...(await loadDoc('pt', {})) };
+  const incoming = logs.slice(0, 5000).map(cleanLog).filter((l) => Number.isFinite(Date.parse(l.at)) && l.exercises.length);
+  const have = new Set(pt.logs.map((l) => l.at));
+  const fresh = incoming.filter((l) => !have.has(l.at));
+  pt.logs = [...pt.logs, ...fresh].sort((a, c) => a.at.localeCompare(c.at)).slice(-3000);
+  await saveDoc('pt', pt);
+  const list = await loadWorkouts(); const starts = new Set(list.map((w) => w.start));
+  const add = fresh.filter((l) => !starts.has(l.at)).map((l) => {
+    const sets = l.exercises.flatMap((e) => e.sets).filter((x) => !x.warmup && !x.missed);
+    return { kind: 'strength', name: `${l.day} (${l.source === 'hevy' ? 'Hevy' : 'Strong'})`, start: l.at, durationS: (l.minutes || 0) * 60, distanceM: 0, avgSpeedKmh: 0, source: 'file',
+      reps: sets.reduce((a, x) => a + (x.reps ?? 0), 0), volumeKg: Math.round(sets.reduce((a, x) => a + (x.kg ?? 0) * (x.reps ?? 0), 0)) || undefined };
+  });
+  if (add.length) { await mkdir(udir(), { recursive: true }); await writeFile(WORKOUTS(), JSON.stringify([...add, ...list].sort((a, c) => String(c.start).localeCompare(String(a.start))).slice(0, 5000))); }
+  invalidate();
+  return { added: fresh.length, pt };
+}
+
+const EXPORTABLE = { workouts: () => loadWorkouts(), body: () => loadJson(BODY()), mood: () => loadDoc('mood', []), food: () => loadDoc('food', []), goals: () => loadDoc('goals', []), habits: () => loadDoc('habit', []),
+  medicines: async () => (await loadDoc('meds', { log: [] })).log ?? [], fasts: async () => (await loadDoc('fasting', { history: [] })).history ?? [], meals: () => loadDoc('meals', []),
+  cycle: async () => Object.entries((await loadDoc('cycle', { days: {} })).days ?? {}).map(([day, v]) => ({ day, flow: v.flow ?? '', symptoms: (v.symptoms ?? []).join('; '), note: v.note ?? '' })) };
 
 const send = (res, status, body) => { res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(body)); };
 const redirect = (res, to) => { res.writeHead(302, { Location: to }); res.end(); };
@@ -326,6 +361,8 @@ async function authRoutes(req, res, url, who, isAdmin) {
     const b = await jsonBody(req);
     const u = await auth.findByEmail(b.email);
     if (!u || !(await checkPassword(String(b.password ?? ''), u.pw))) return send(res, 401, { error: 'Wrong email or password' });
+    // Two-step sign-in: the password was right, now ask for the code (see extras.mjs /api/auth/login/2fa).
+    if (u.totp?.enabled) return send(res, 200, { need2fa: true, ticket: extras.tickets.put(u.id) });
     await auth.startSession(res, u.id);
     return send(res, 200, { user: auth.publicUser(u) });
   }
@@ -358,6 +395,8 @@ async function authRoutes(req, res, url, who, isAdmin) {
     const b = await jsonBody(req);
     const patch = {};
     for (const k of ['name', 'email', 'role', 'useHass', 'coachId', 'password']) if (b[k] !== undefined) patch[k] = b[k];
+    // Someone lost their phone: an admin can turn off their two-step sign-in and passkeys.
+    if (b.resetSecurity) await auth.setSecurity(m[1], { totp: null, totpPending: null, recovery: null, passkeys: null });
     return send(res, 200, { user: auth.publicUser(await auth.update(m[1], patch)) });
   }
   if (m && req.method === 'DELETE') {
@@ -370,23 +409,50 @@ async function authRoutes(req, res, url, who, isAdmin) {
   return send(res, 404, { error: 'Not found' });
 }
 
+const addWeighIn = async (w) => {
+  const list = await loadJson(BODY());
+  await mkdir(udir(), { recursive: true });
+  await writeFile(BODY(), JSON.stringify([w, ...list.filter((x) => x.time !== w.time)].slice(0, 5000))); invalidate();
+};
+const extras = makeExtras({
+  loadDoc, saveDoc, udir, cur, auth, als, send, redirect, jsonBody, DATA_DIR, PUBLIC_URL, invalidate, pendingStates,
+  loadMetrics, saveMetrics, mergeAll, importStrength, gather, loadWorkouts, healthSensors, healthHistory, addWeighIn,
+  canNotify: (profile) => hassAllowed() && !!profile.notifyService && profile.alertsOn !== false,
+  notify: (service, title, message) => hass.notify(service, title, message),
+  aiConfigured, recipeEstimate, translateStrings, tooMany, clientIp, checkPassword,
+});
+// Medicine reminders and "fast complete" every 5 minutes; other wearables with the Garmin/Withings sync.
+setInterval(() => forEveryone(() => extras.runReminders()).catch((e) => console.error('Reminders:', e.message)), 5 * 60_000);
+setInterval(() => forEveryone(() => extras.syncWearables()).catch((e) => console.error('Wearable sync:', e.message)), 2 * 3600_000);
+setTimeout(() => forEveryone(() => extras.syncWearables()).catch(() => {}), 90_000);
+
 const server = http.createServer(async (req, res) => {
   // Who is asking: a signed-in person (cookie), or the app key (counts as the first admin).
   let user = await auth.userFrom(req).catch(() => null);
   const users = await auth.loadUsers();
-  const keyUser = !user && keyOk(req.headers['x-app-key']);
+  // Keys arrive as X-App-Key (web app, Pulse), "Authorization: Bearer" or in the Claude connection's URL (/api/mcp/<key>).
+  const bearer = String(req.headers.authorization ?? '').match(/^Bearer\s+(\S+)$/i)?.[1];
+  const inPath = String(req.url ?? '').match(/^\/api\/mcp\/([\w-]+)/)?.[1];
+  const key = req.headers['x-app-key'] || bearer || inPath;
+  const keyUser = !user && keyOk(key);
   if (keyUser) user = users.find((u) => u.role === 'admin') ?? null;
   // A personal phone key (Settings > Your devices) acts as that one person, e.g. from the Pulse app.
-  if (!user && !keyUser) user = await auth.userFromDeviceKey(req.headers['x-app-key']).catch(() => null);
-  const store = user ? { uid: user.id, user } : keyUser && !users.length ? { uid: null, user: null, owner: true } : null;
+  if (!user && !keyUser) user = await auth.userFromDeviceKey(key).catch(() => null);
+  let store = user ? { uid: user.id, user } : keyUser && !users.length ? { uid: null, user: null, owner: true } : null;
+  // Family sharing: look at (or log to) someone else's data that they shared with you.
+  if (store?.user && req.headers['x-view-as'] && req.headers['x-view-as'] !== store.user.id) {
+    try { store = await als.run(store, () => extras.viewAs(req, new URL(req.url, PUBLIC_URL), store)); }
+    catch (e) { return send(res, e.status ?? 403, { error: e.message }); }
+  }
   return als.run(store ?? {}, () => handle(req, res, store));
 });
 
 async function handle(req, res, who) {
   const url = new URL(req.url, PUBLIC_URL);
   const authed = !!who; // signed in, or the app key
-  const isAdmin = !!who && (who.owner || who.user?.role === 'admin');
+  const isAdmin = !!who && !who.viewer && (who.owner || who.user?.role === 'admin');
   try {
+    if (await extras.handle(req, res, url, who, isAdmin)) return;
     if (url.pathname.startsWith('/api/auth/') || url.pathname.startsWith('/api/users')) return await authRoutes(req, res, url, who, isAdmin);
     if (url.pathname === '/api/health') return send(res, 200, { ok: true });
 
@@ -453,7 +519,10 @@ async function handle(req, res, who) {
       const ctxFor = async () => {
         let ctx = {};
         try { ctx = await gather(); } catch (e) { console.error('Doctor context:', e.message); }
-        return healthContext({ ctx, medical: await loadDoc('medical', {}), reports: await loadDoc('labs', []) });
+        // Medicines tracked on the Medicines page are added to what the person typed on the Doctor page.
+        const medical = await loadDoc('medical', {}), tracked = medsSummary((await loadDoc('meds', { items: [] })).items ?? []);
+        if (tracked) medical.medications = [medical.medications, `Tracked in the app: ${tracked}`].filter(Boolean).join('\n');
+        return healthContext({ ctx, medical, reports: await loadDoc('labs', []) });
       };
       if (p === '/api/doctor' && req.method === 'GET') {
         const [reports, medical, report, chat] = await Promise.all([loadDoc('labs', []), loadDoc('medical', {}), loadDoc('doctor-report', null), loadDoc('doctor-chat', [])]);
@@ -1043,11 +1112,6 @@ async function handle(req, res, who) {
         return { id: str(pl.id, 40) || `plan-${Date.now()}`, name: str(pl.name, 60) || 'Plan', text: str(pl.text, 300), at: new Date().toISOString(), by: meTag.name,
           days: pl.days.slice(0, 7).map((d) => ({ name: str(d.name, 40) || 'Day', exercises: (d.exercises ?? []).slice(0, 15).map((e) => ({ name: str(e.name, 60), sets: Math.min(10, Math.max(1, Number(e.sets) || 3)), reps: str(e.reps, 12) || '10', restSec: Math.min(600, Math.max(0, Number(e.restSec) || 90)), ...(Number(e.kg) > 0 ? { kg: Math.round(Number(e.kg) * 2) / 2 } : {}), ...(e.note ? { note: str(e.note, 80) } : {}), ...(e.alt ? { alt: str(e.alt, 60) } : {}), ...(['double', 'linear', 'reps'].includes(e.prog) ? { prog: e.prog } : {}), ...(EQUIPS.includes(e.equip) ? { equip: e.equip } : {}) })).filter((e) => e.name) })).filter((d) => d.exercises.length) };
       };
-      const n0 = (v) => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
-      const cleanLog = (l) => ({ at: String(l.at ?? new Date().toISOString()).slice(0, 40), planId: String(l.planId ?? '').slice(0, 40), planName: String(l.planName ?? '').slice(0, 60), day: String(l.day ?? '').slice(0, 40), minutes: Number(l.minutes) || 0, note: l.note ? String(l.note).slice(0, 1000) : undefined,
-        ...(['web', 'watch', 'phone', 'strong', 'hevy'].includes(l.source) ? { source: l.source } : {}), ...(l.gym ? { gym: String(l.gym).slice(0, 60) } : {}), ...(n0(l.avgHr) ? { avgHr: Math.round(n0(l.avgHr)) } : {}),
-        exercises: (l.exercises ?? []).slice(0, 30).map((e) => ({ name: String(e.name ?? '').slice(0, 60), target: String(e.target ?? '').slice(0, 12), ...(e.swappedFrom ? { swappedFrom: String(e.swappedFrom).slice(0, 60) } : {}),
-          sets: (e.sets ?? []).slice(0, 30).map((x) => ({ reps: n0(x.reps), kg: n0(x.kg), done: !!x.done, ...(x.missed ? { missed: true } : {}), ...(x.warmup ? { warmup: true } : {}), ...(n0(x.rpe) ? { rpe: Math.min(10, Math.max(1, n0(x.rpe))) } : {}), ...(n0(x.hr) ? { hr: Math.round(n0(x.hr)) } : {}) })) })) });
       const cleanGym = (g) => {
         const nums = (a, n) => (Array.isArray(a) ? a : []).map(Number).filter((v) => Number.isFinite(v) && v > 0 && v < 1000).slice(0, n);
         return { id: String(g.id ?? '').slice(0, 40) || `gym-${Date.now().toString(36)}`, name: String(g.name ?? 'Gym').slice(0, 40),
@@ -1082,20 +1146,8 @@ async function handle(req, res, who) {
       }
       // Strong / Hevy history: merge the sessions in (same start time = same session) and add them to History.
       if (p === '/api/pt/import' && req.method === 'POST') {
-        const pt = await loadPt(); const b = await jsonBody(req, 16 * 1024 * 1024);
-        const incoming = (Array.isArray(b.logs) ? b.logs : []).slice(0, 5000).map(cleanLog).filter((l) => Number.isFinite(Date.parse(l.at)) && l.exercises.length);
-        const have = new Set(pt.logs.map((l) => l.at));
-        const fresh = incoming.filter((l) => !have.has(l.at));
-        pt.logs = [...pt.logs, ...fresh].sort((a, c) => a.at.localeCompare(c.at)).slice(-3000);
-        await saveDoc('pt', pt);
-        const list = await loadWorkouts(); const starts = new Set(list.map((w) => w.start));
-        const add = fresh.filter((l) => !starts.has(l.at)).map((l) => {
-          const sets = l.exercises.flatMap((e) => e.sets).filter((x) => !x.warmup && !x.missed);
-          return { kind: 'strength', name: `${l.day} (${l.source === 'hevy' ? 'Hevy' : 'Strong'})`, start: l.at, durationS: (l.minutes || 0) * 60, distanceM: 0, avgSpeedKmh: 0, source: 'file',
-            reps: sets.reduce((a, x) => a + (x.reps ?? 0), 0), volumeKg: Math.round(sets.reduce((a, x) => a + (x.kg ?? 0) * (x.reps ?? 0), 0)) || undefined };
-        });
-        if (add.length) { await mkdir(udir(), { recursive: true }); await writeFile(WORKOUTS(), JSON.stringify([...add, ...list].sort((a, c) => String(c.start).localeCompare(String(a.start))).slice(0, 5000))); }
-        invalidate(); return send(res, 200, { added: fresh.length, pt });
+        const b = await jsonBody(req, 16 * 1024 * 1024);
+        return send(res, 200, await importStrength(Array.isArray(b.logs) ? b.logs : []));
       }
       if (p === '/api/pt/note' && req.method === 'POST') {
         const pt = await loadPt(); addNote(pt, (await jsonBody(req)).text);

@@ -23,6 +23,7 @@ final class PhoneLink: NSObject, WCSessionDelegate {
         try? s.updateApplicationContext([
             "server": Settings.server, "appKey": Settings.appKey, "kcalTarget": Settings.calorieTarget,
             "proteinTarget": Settings.proteinTarget, "birthYear": Settings.birthYear ?? 0, "scans": scans, "recents": recents,
+            "features": Features.shared.on, "fastStart": SharedState.fast()?.start.timeIntervalSince1970 ?? 0, "fastTarget": SharedState.fast()?.targetH ?? 0,
         ])
         #endif
     }
@@ -44,6 +45,10 @@ final class PhoneLink: NSObject, WCSessionDelegate {
             if let d = ctx["scans"] as? Data, let list = try? JSONDecoder().decode([ScanHistory.Item].self, from: d) {
                 let mine = ScanHistory.shared.items.filter { i in !list.contains { $0.id == i.id } }
                 ScanHistory.shared.replace((list + mine).sorted { $0.at > $1.at })
+            }
+            if let f = ctx["features"] as? [String: Bool] { Features.shared.replace(f) }
+            if let s = ctx["fastStart"] as? Double {
+                SharedState.saveFast(s > 0 ? FastCurrent(start: ISO8601.string(Date(timeIntervalSince1970: s)), targetH: ctx["fastTarget"] as? Double ?? 16, hours: 0, pct: 0, endsAt: "", stage: fastStages[0]) : nil)
             }
             if let d = ctx["recents"] as? Data, let list = try? JSONDecoder().decode([FoodEntry].self, from: d) {
                 FoodStore.shared.mergeRecents(list)

@@ -1,1 +1,1 @@
-{"name":"fitness-api","private":true,"type":"module","scripts":{"start":"node index.mjs"},"dependencies":{"@anthropic-ai/sdk":"^1.20.0","garmin-connect":"^1.6.2","zod":"^4.6.7"}}
+{"name":"fitness-api","private":true,"type":"module","scripts":{"start":"node index.mjs"},"dependencies":{"@anthropic-ai/sdk":"^1.20.0","@simplewebauthn/server":"^14.2.1","garmin-connect":"^1.6.2","zod":"^4.6.7"}}

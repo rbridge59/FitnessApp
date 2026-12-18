@@ -5,6 +5,8 @@ import { getAppKey, setAppKey, garminStatus, garminAccount } from './strava';
 import { AccountsSettings } from './ui/Accounts';
 import { currentUser } from './auth';
 import { YourDevices } from './ui/Devices';
+import { FeatureSwitches, SecuritySettings, ClaudeConnection, MoreWearables, LanguagePicker } from './ui/SettingsExtras';
+import { featureOn } from './features';
 
 interface ProfileResp { profile: Profile; aiConfigured: boolean; hassConfigured: boolean; alertTypes: Record<string, string> }
 
@@ -46,6 +48,9 @@ function SettingsBody() {
 
   return (
     <div className="settings-page">
+      <SecuritySettings onMsg={setMsg} />
+      <FeatureSwitches onMsg={setMsg} />
+      <LanguagePicker />
       <section className="panel">
         <h3>About you</h3>
         <p className="muted small">Used for calories, heart-rate zones, readiness and your calorie target.</p>
@@ -62,6 +67,7 @@ function SettingsBody() {
         <button className="primary" onClick={() => save()}>Save</button>
       </section>
 
+      {featureOn('alerts') && <>
       <section className="panel">
         <h3>Alerts on your phone</h3>
         {!data.hassConfigured ? <p className="warn">Alerts are sent through Home Assistant, which isn't connected to the server yet.</p> : <>
@@ -89,17 +95,22 @@ function SettingsBody() {
           {log.length > 0 && <details><summary>Recent alerts</summary><ul>{log.slice(0, 10).map((l) => <li key={l.at}><span className="muted">{new Date(l.at).toLocaleString('en-GB')}</span> {l.title}: {l.message}</li>)}</ul></details>}
         </>}
       </section>
+      </>}
 
+      {featureOn('voice') && <>
       <section className="panel">
         <h3>Voice commands</h3>
         <label className="check"><input type="checkbox" checked={!!p.voiceCommands || localStorage.getItem('voiceCommands') === '1'} onChange={(e) => { const n = { ...p, voiceCommands: e.target.checked }; setP(n); void save(n); }} /> Listen for commands in Trainer and Treadmill</label>
         <p className="muted small">Say "next", "skip rest", "heavier", "lighter", "how many" or "finish" in the trainer; "faster", "slower", "steeper", "flatter", "pause" or "stop" on the treadmill. Uses Chrome's speech recognition (audio is processed by Google). Only listens while a workout is running.</p>
       </section>
+      </>}
 
+      {featureOn('ai') && <>
       <section className="panel">
         <h3>AI features</h3>
         <p>{data.aiConfigured ? '✅ On: weekly AI review and meal-photo estimates.' : 'Off. Add ANTHROPIC_API_KEY to the server .env to turn on the weekly AI review and meal-photo estimates. Everything else works without it.'}</p>
       </section>
+      </>}
 
       <section className="panel">
         <h3>Export your data</h3>
@@ -111,6 +122,9 @@ function SettingsBody() {
       </section>
 
       <YourDevices onMsg={setMsg} />
+      <MoreWearables onMsg={setMsg} />
+      <ClaudeConnection onMsg={setMsg} />
+      {featureOn('sharing') && currentUser() && <section className="panel"><h3>Family sharing</h3><p className="muted small">Choose what each person on the app can see or log for you, and open what they’ve shared with you.</p><a className="button secondary" href="#/family">Open Family</a></section>}
       <GarminAccount onMsg={setMsg} />
       {(!currentUser() || currentUser()!.role === 'admin') && <Connections onMsg={setMsg} />}
 

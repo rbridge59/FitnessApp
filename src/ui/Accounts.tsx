@@ -1,6 +1,6 @@
 // Sign-in screen, first-account setup, account menu and the admin's Users list.
 import { useEffect, useState } from 'react';
-import { addUser, changePassword, currentUser, deleteUser, listUsers, loadMe, login, logout, setupAccounts, updateUser, type Me, type Role, type User } from '../auth';
+import { addUser, changePassword, currentUser, deleteUser, listUsers, loadMe, login, loginCode, loginPasskey, logout, setupAccounts, updateUser, type Me, type Role, type User } from '../auth';
 import { getAppKey } from '../strava';
 
 /** Shows the sign-in screen once accounts exist and nobody is signed in on this device. */
@@ -17,19 +17,35 @@ export function LoginGate({ children }: { children: React.ReactNode }) {
 function SignIn({ onDone }: { onDone: (u: User) => void }) {
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
+  const [ticket, setTicket] = useState<string | null>(null);
+  const passkeys = typeof window !== 'undefined' && typeof window.PublicKeyCredential !== 'undefined';
+  const run = async (fn: () => Promise<void>) => { setBusy(true); setErr(''); try { await fn(); } catch (x) { setErr((x as Error).name === 'NotAllowedError' ? 'Cancelled.' : (x as Error).message); } finally { setBusy(false); } };
+  if (ticket) return (
+    <div className="app auth-page">
+      <form className="panel auth-card" onSubmit={(e) => { e.preventDefault(); const code = String(new FormData(e.currentTarget).get('code')); void run(async () => onDone(await loginCode(ticket, code))); }}>
+        <h1>Two-step sign-in</h1>
+        <p className="muted">Type the 6-digit code from your authenticator app, or one of your recovery codes.</p>
+        <label>Code <input name="code" autoComplete="one-time-code" inputMode="text" required autoFocus /></label>
+        <button className="primary" disabled={busy}>{busy ? 'Checking…' : 'Sign in'}</button>
+        <button type="button" className="link" onClick={() => setTicket(null)}>Back</button>
+        {err && <p className="error">{err}</p>}
+      </form>
+    </div>
+  );
   return (
     <div className="app auth-page">
-      <form className="panel auth-card" onSubmit={async (e) => {
-        e.preventDefault(); setBusy(true); setErr('');
+      <form className="panel auth-card" onSubmit={(e) => {
+        e.preventDefault();
         const f = new FormData(e.currentTarget);
-        try { onDone(await login(String(f.get('email')), String(f.get('password')))); } catch (x) { setErr((x as Error).message); } finally { setBusy(false); }
+        void run(async () => { const r = await login(String(f.get('email')), String(f.get('password'))); if ('ticket' in r) setTicket(r.ticket); else onDone(r); });
       }}>
         <h1>Sign in</h1>
-        <label>Email <input name="email" type="email" autoComplete="username" required autoFocus /></label>
+        <label>Email <input name="email" type="email" autoComplete="username webauthn" required autoFocus /></label>
         <label>Password <input name="password" type="password" autoComplete="current-password" required /></label>
         <button className="primary" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
+        {passkeys && <button type="button" className="secondary" disabled={busy} onClick={() => void run(async () => onDone(await loginPasskey()))}>🔑 Sign in with a passkey</button>}
         {err && <p className="error">{err}</p>}
-        <p className="muted small">No account? Ask whoever runs this app to add you. Forgotten your password? They can reset it.</p>
+        <p className="muted small">No account? Ask whoever runs this app to add you. Forgotten your password or lost your phone? They can reset it.</p>
       </form>
     </div>
   );
@@ -146,6 +162,7 @@ function UsersAdmin({ me }: { me: User }) {
               <td><input type="checkbox" checked={u.useHass} onChange={(e) => act(() => updateUser(u.id, { useHass: e.target.checked }), 'Saved.')} /></td>
               <td className="row-actions">
                 <button className="link" onClick={() => { const pw = prompt(`New password for ${u.name} (at least 8 characters):`); if (pw) act(() => updateUser(u.id, { password: pw }), `Password reset for ${u.name}. Tell them the new one.`); }}>Reset password</button>
+                {(u.twoFactor || !!u.passkeys) && <button className="link" onClick={() => { if (confirm(`Turn off two-step sign-in and remove the passkeys for ${u.name}? Use this if they lost their phone.`)) act(() => updateUser(u.id, { resetSecurity: true } as Partial<User>), `${u.name} can now sign in with just their password.`); }}>Reset 2-step</button>}
                 {u.id !== me.id && <button className="link danger" onClick={() => { if (confirm(`Delete ${u.name}'s account? Their data is kept on the server in a "deleted" folder.`)) act(() => deleteUser(u.id), 'Account deleted.'); }}>Delete</button>}
               </td>
             </tr>

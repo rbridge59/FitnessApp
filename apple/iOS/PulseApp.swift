@@ -1,9 +1,10 @@
 import SwiftUI
+import WidgetKit
 
 @main
 struct PulseApp: App {
     @Environment(\.scenePhase) private var phase
-    init() { PhoneLink.shared.start(); StrengthLive.setUp() }
+    init() { PhoneLink.shared.start(); StrengthLive.setUp(); SharedState.reloadWidgets = { WidgetCenter.shared.reloadAllTimelines() } }
 
     var body: some Scene {
         WindowGroup {
@@ -12,7 +13,7 @@ struct PulseApp: App {
                 .tint(Theme.energy)
         }
         .onChange(of: phase) { _, p in
-            if p == .active { Task { await HealthModel.shared.refresh(); await FoodStore.shared.sync(); PhoneLink.shared.push(); await HealthUpload.runIfDue(); await StrengthSession.shared.load(); await StrengthSession.shared.flushPending() } }
+            if p == .active { Task { await Features.shared.load(); await HealthModel.shared.refresh(); await FoodStore.shared.sync(); PhoneLink.shared.push(); await HealthUpload.runIfDue(); await StrengthSession.shared.load(); await StrengthSession.shared.flushPending() } }
         }
     }
 }
@@ -20,6 +21,7 @@ struct PulseApp: App {
 struct RootView: View {
     @State private var model = HealthModel.shared
     @AppStorage("tab") private var tab = 0
+    @State private var features = Features.shared
 
     var body: some View {
         if !model.authorised {
@@ -28,11 +30,11 @@ struct RootView: View {
             TabView(selection: $tab) {
                 NavigationStack { TodayView() }.tabItem { Label("Today", systemImage: "circle.circle") }.tag(0)
                 NavigationStack { BiologyView() }.tabItem { Label("Biology", systemImage: "heart.text.square") }.tag(1)
-                NavigationStack { FoodView() }.tabItem { Label("Food", systemImage: "fork.knife") }.tag(2)
-                NavigationStack { CheckView() }.tabItem { Label("Check", systemImage: "barcode.viewfinder") }.tag(3)
+                if features.isOn("food") { NavigationStack { FoodView() }.tabItem { Label("Food", systemImage: "fork.knife") }.tag(2) }
+                if features.isOn("scan") { NavigationStack { CheckView() }.tabItem { Label("Check", systemImage: "barcode.viewfinder") }.tag(3) }
                 NavigationStack { MoreView() }.tabItem { Label("More", systemImage: "square.grid.2x2") }.tag(4)
             }
-            .onOpenURL { url in if url.host == "strength" { tab = 4 } }
+            .onOpenURL { url in if url.host == "strength" || url.host == "fasting" { tab = 4 } }
         }
     }
 }

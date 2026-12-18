@@ -25,62 +25,66 @@ import { ChallengesPage } from './social/ChallengesPage.tsx';
 import { DoctorPage } from './DoctorPage.tsx';
 import { BodyPage } from './BodyPage.tsx';
 import { DashboardPage } from './dashboard/DashboardPage.tsx';
+import { loadFeatures, pageOn, useFeatures } from './features.ts';
+import { MedsPage } from './MedsPage.tsx';
+import { FastingPage } from './FastingPage.tsx';
+import { CyclePage } from './CyclePage.tsx';
+import { FamilyPage, ViewingBanner } from './FamilyPage.tsx';
+import { startTranslation } from './i18n.ts';
 
-const PAGES: Page[] = ['home', 'outdoor', 'ride', 'run', 'row', 'week', 'stamina', 'history', 'duel', 'darts', 'health', 'trainer', 'pt', 'coach', 'food', 'scan', 'settings', 'exercises', 'challenges', 'doctor', 'body', 'dashboard'];
+function FeatureOff({ page, go }: { page: Page; go: (p: Page) => void }) {
+  return <div className="panel"><h3>This part of the app is turned off</h3><p className="muted">“{NAV.find(([p]) => p === page)?.[1] ?? page}” is switched off in Settings › Features. Turning it back on brings everything back as it was.</p><button className="primary" onClick={() => go('settings')}>Open Settings</button></div>;
+}
+
+const PAGES: Page[] = ['home', 'outdoor', 'ride', 'run', 'row', 'week', 'stamina', 'history', 'duel', 'darts', 'health', 'trainer', 'pt', 'coach', 'food', 'scan', 'settings', 'exercises', 'challenges', 'doctor', 'body', 'dashboard', 'meds', 'fasting', 'cycle', 'family'];
+const NAV: [Page, string][] = [['home', 'Home'], ['dashboard', 'Dashboard'], ['outdoor', 'Outdoor'], ['ride', 'Bike'], ['run', 'Treadmill'], ['row', 'Rower'], ['week', 'My week'], ['stamina', 'Plans'], ['history', 'History'], ['duel', 'Duel'],
+  ['trainer', 'Trainer'], ['pt', 'PT'], ['coach', 'Coach'], ['challenges', 'Challenges'], ['darts', 'Darts'], ['health', 'Health'], ['doctor', 'Doctor'], ['meds', 'Medicines'], ['cycle', 'Cycle'], ['food', 'Food'], ['fasting', 'Fasting'], ['scan', 'Scan'], ['family', 'Family']];
 const fromHash = (): Page => { const p = location.hash.replace('#/', '') as Page; return PAGES.includes(p) ? p : 'home'; };
 
 function Root() {
+  useFeatures();
+  useEffect(() => { loadFeatures().catch(() => {}); void startTranslation(); }, []);
   const [page, setPage] = useState<Page>(fromHash);
   useEffect(() => { const f = () => setPage(fromHash()); window.addEventListener('hashchange', f); return () => window.removeEventListener('hashchange', f); }, []);
   const go = (p: Page) => { location.hash = `/${p}`; };
   return (
     <>
       {page !== 'dashboard' && <nav className="modes">
-        <button className={page === 'home' ? 'on' : ''} onClick={() => go('home')}>Home</button>
-        <button onClick={() => go('dashboard')}>Dashboard</button>
-        <button className={page === 'outdoor' ? 'on' : ''} onClick={() => go('outdoor')}>Outdoor</button>
-        <button className={page === 'ride' ? 'on' : ''} onClick={() => go('ride')}>Bike</button>
-        <button className={page === 'run' ? 'on' : ''} onClick={() => go('run')}>Treadmill</button>
-        <button className={page === 'row' ? 'on' : ''} onClick={() => go('row')}>Rower</button>
-        <button className={page === 'week' ? 'on' : ''} onClick={() => go('week')}>My week</button>
-        <button className={page === 'stamina' ? 'on' : ''} onClick={() => go('stamina')}>Plans</button>
-        <button className={page === 'history' ? 'on' : ''} onClick={() => go('history')}>History</button>
-        <button className={page === 'duel' ? 'on' : ''} onClick={() => go('duel')}>Duel</button>
-        <button className={page === 'trainer' ? 'on' : ''} onClick={() => go('trainer')}>Trainer</button>
-        <button className={page === 'pt' ? 'on' : ''} onClick={() => go('pt')}>PT</button>
-        {(currentUser()?.role === 'coach' || currentUser()?.role === 'admin') && <button className={page === 'coach' ? 'on' : ''} onClick={() => go('coach')}>Coach</button>}
-        <button className={page === 'challenges' ? 'on' : ''} onClick={() => go('challenges')}>Challenges</button>
-        <button className={page === 'darts' ? 'on' : ''} onClick={() => go('darts')}>Darts</button>
-        <button className={page === 'health' ? 'on' : ''} onClick={() => go('health')}>Health</button>
-        <button className={page === 'doctor' ? 'on' : ''} onClick={() => go('doctor')}>Doctor</button>
-        <button className={page === 'food' ? 'on' : ''} onClick={() => go('food')}>Food</button>
-        <button className={page === 'scan' ? 'on' : ''} onClick={() => go('scan')}>Scan</button>
+        {NAV.filter(([p]) => pageOn(p) && (p !== 'coach' || currentUser()?.role === 'coach' || currentUser()?.role === 'admin') && (p !== 'family' || !!currentUser())).map(([p, label]) => (
+          <button key={p} className={page === p ? 'on' : ''} onClick={() => go(p)}>{label}</button>
+        ))}
         <button className={page === 'settings' ? 'on' : ''} onClick={() => go('settings')} title="Settings">⚙️</button>
         <AccountChip />
       </nav>}
+      <ViewingBanner />
       <ZoneToast />
+      {page !== 'home' && page !== 'settings' && !pageOn(page) && <div className="app"><FeatureOff page={page} go={go} /></div>}
       {page === 'home' && <Home go={go} />}
-      {page === 'ride' && <App />}
-      {page === 'run' && <div className="app"><RunPage /></div>}
-      {page === 'outdoor' && <div className="app"><OutdoorPage /></div>}
-      {page === 'row' && <div className="app"><RowPage /></div>}
-      {page === 'week' && <div className="app"><WeekPage go={go} /></div>}
-      {page === 'stamina' && <div className="app"><StaminaPage go={go} /></div>}
-      {page === 'history' && <div className="app"><HistoryPage /></div>}
-      {page === 'duel' && <DuelPage />}
-      {page === 'scan' && <div className="app"><ScanPage /></div>}
-      {page === 'darts' && <div className="app"><DartsPage /></div>}
-      {page === 'food' && <div className="app"><header><h1>Food</h1></header><KeyGate><FoodView /></KeyGate></div>}
+      {page === 'ride' && pageOn(page) && <App />}
+      {page === 'run' && pageOn(page) && <div className="app"><RunPage /></div>}
+      {page === 'outdoor' && pageOn(page) && <div className="app"><OutdoorPage /></div>}
+      {page === 'row' && pageOn(page) && <div className="app"><RowPage /></div>}
+      {page === 'week' && pageOn(page) && <div className="app"><WeekPage go={go} /></div>}
+      {page === 'stamina' && pageOn(page) && <div className="app"><StaminaPage go={go} /></div>}
+      {page === 'history' && pageOn(page) && <div className="app"><HistoryPage /></div>}
+      {page === 'duel' && pageOn(page) && <DuelPage />}
+      {page === 'scan' && pageOn(page) && <div className="app"><ScanPage /></div>}
+      {page === 'darts' && pageOn(page) && <div className="app"><DartsPage /></div>}
+      {page === 'food' && pageOn(page) && <div className="app"><header><h1>Food</h1></header><KeyGate><FoodView /></KeyGate></div>}
       {page === 'settings' && <div className="app"><SettingsPage /></div>}
-      {page === 'trainer' && <div className="app"><TrainerPage /></div>}
-      {page === 'pt' && <div className="app"><PtPage /></div>}
-      {page === 'exercises' && <div className="app"><ExercisesPage /></div>}
-      {page === 'challenges' && <div className="app"><ChallengesPage /></div>}
-      {page === 'coach' && <div className="app"><CoachPage /></div>}
-      {page === 'health' && <div className="app"><HealthPage /></div>}
-      {page === 'dashboard' && <KeyGate><DashboardPage /></KeyGate>}
-      {page === 'doctor' && <div className="app"><DoctorPage /></div>}
-      {page === 'body' && <div className="app"><BodyPage /></div>}
+      {page === 'trainer' && pageOn(page) && <div className="app"><TrainerPage /></div>}
+      {page === 'pt' && pageOn(page) && <div className="app"><PtPage /></div>}
+      {page === 'exercises' && pageOn(page) && <div className="app"><ExercisesPage /></div>}
+      {page === 'challenges' && pageOn(page) && <div className="app"><ChallengesPage /></div>}
+      {page === 'coach' && pageOn(page) && <div className="app"><CoachPage /></div>}
+      {page === 'health' && pageOn(page) && <div className="app"><HealthPage /></div>}
+      {page === 'dashboard' && pageOn(page) && <KeyGate><DashboardPage /></KeyGate>}
+      {page === 'doctor' && pageOn(page) && <div className="app"><DoctorPage /></div>}
+      {page === 'body' && pageOn(page) && <div className="app"><BodyPage /></div>}
+      {page === 'meds' && pageOn(page) && <div className="app"><KeyGate><MedsPage /></KeyGate></div>}
+      {page === 'fasting' && pageOn(page) && <div className="app"><KeyGate><FastingPage /></KeyGate></div>}
+      {page === 'cycle' && pageOn(page) && <div className="app"><KeyGate><CyclePage /></KeyGate></div>}
+      {page === 'family' && pageOn(page) && <div className="app"><FamilyPage go={go} /></div>}
     </>
   );
 }
