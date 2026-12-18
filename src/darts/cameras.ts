@@ -26,10 +26,10 @@ export class CamFeed {
   private stream?: MediaStream;
   deviceId: string;
   width: number;
-  constructor(deviceId: string, width = 320) { this.deviceId = deviceId; this.width = width; }
+  constructor(deviceId: string, width = 640) { this.deviceId = deviceId; this.width = width; }
 
   async start() {
-    // Several USB cameras share the USB bandwidth, so ask for small, slow streams (we only analyse 320 px wide).
+    // Several USB cameras share the USB bandwidth, so ask for small, slow streams (we analyse 640 px wide).
     // If a camera still can't start, try again even smaller.
     const tries = [{ w: 640, h: 480, fps: 15 }, { w: 320, h: 240, fps: 10 }];
     let lastErr: unknown;

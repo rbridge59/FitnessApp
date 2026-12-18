@@ -5,7 +5,7 @@ import type { CamFeed } from './cameras';
 
 export interface EngineCam { feed: CamFeed; setup: CamSetup; params?: CamParams }
 export type EngineEvent =
-  | { type: 'dart'; x?: number; y?: number; spread?: number; tips: (number | null)[] }
+  | { type: 'dart'; x?: number; y?: number; spread?: number; tips: (number | null)[]; rows?: (number | null)[] }
   | { type: 'takeout' }
   | { type: 'removed' }
   | { type: 'motion'; moving: boolean };
@@ -20,6 +20,12 @@ export class DartEngine {
   onEvent: (e: EngineEvent) => void = () => {};
   /** Live diagnostics for the setup screen. */
   lastTips: (number | null)[] = [];
+  lastRows: (number | null)[] = [];
+  /**
+   * Calibration mode: one dart at a time, always measured against the empty board, and measured again
+   * every time things go still (so a hand that was still holding the dart is replaced by a clean view).
+   */
+  calibrating = false;
   cams: EngineCam[];
   constructor(cams: EngineCam[]) { this.cams = cams; }
 
@@ -51,6 +57,7 @@ export class DartEngine {
     this.settled = true;
     this.onEvent({ type: 'motion', moving: false });
 
+    if (this.calibrating) { this.calibrationTick(cur); return; }
     // Things have stopped moving: compare with the reference (the board before this dart).
     const frac = cur.map((g, i) => {
       const r = this.ref[i]; if (!g || !r || r.w !== g.w) return 0;
@@ -74,8 +81,9 @@ export class DartEngine {
       else this.onEvent({ type: 'removed' });
       return;
     }
-    const tips = cur.map((g, i) => { const r = this.ref[i]; return g && r && r.w === g.w ? findTip(r, g, this.cams[i].setup)?.u ?? null : null; });
-    this.lastTips = tips;
+    const found = cur.map((g, i) => { const r = this.ref[i]; return g && r && r.w === g.w ? findTip(r, g, this.cams[i].setup) : null; });
+    const tips = found.map((t) => t?.u ?? null);
+    this.lastTips = tips; this.lastRows = found.map((t) => t?.v ?? null);
     const seen = tips.filter((t) => t !== null).length;
     if (seen === 0) { this.ref = cur; return; } // tiny change (light flicker): adapt
     const rays = tips.flatMap((u, i) => (u !== null && this.cams[i].params ? [ray(this.cams[i].params!, u)] : []));
@@ -88,5 +96,21 @@ export class DartEngine {
     }
     this.ref = cur;
     this.onEvent({ type: 'dart', tips, x: p?.x, y: p?.y, spread: p?.spread });
+  }
+
+  private calibrationTick(cur: (Gray | null)[]) {
+    this.ref = cur;
+    const frac = cur.map((g, i) => {
+      const e = this.empty[i]; if (!g || !e || e.w !== g.w) return 0;
+      const [y0, y1] = this.band(this.cams[i], g);
+      return changed(e, g, 30, y0, y1) / (g.w * Math.max(1, y1 - y0));
+    });
+    if (frac.every((f) => f < 0.0015)) { this.onEvent({ type: 'takeout' }); return; } // board empty again
+    if (frac.some((f) => f > 0.12)) return; // someone is still in front of a camera: wait
+    const found = cur.map((g, i) => { const e = this.empty[i]; return g && e && e.w === g.w ? findTip(e, g, this.cams[i].setup) : null; });
+    const tips = found.map((t) => t?.u ?? null), rows = found.map((t) => t?.v ?? null);
+    this.lastTips = tips; this.lastRows = rows;
+    if (tips.every((t) => t === null)) return;
+    this.onEvent({ type: 'dart', tips, rows });
   }
 }

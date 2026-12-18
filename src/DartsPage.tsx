@@ -9,7 +9,9 @@ import {
   CRICKET_TARGETS, checkout, endTurn, newAtc, newCricket, newX01, throwDart, x01Average, x01Live, type GameState,
 } from './darts/games';
 
-interface SavedCam { deviceId: string; setup: CamSetup; params?: CamParams; rms?: number }
+interface SavedCam { deviceId: string; setup: CamSetup; params?: CamParams; rms?: number; width?: number } // width: picture width the calibration was made at
+/** A calibration made at one picture width, used at another (pixel positions scale with the width). */
+const scaleParams = (p: CamParams | undefined, from: number, to: number): CamParams | undefined => (p && from !== to ? { ...p, f: (p.f * to) / from, u0: (p.u0 * to) / from } : p);
 const DEFAULT_SETUP: CamSetup = { surfaceY: 0.62, band: 0.4, up: true };
 const SLOTS = 3;
 const load = (): (SavedCam | null)[] => { try { const v = JSON.parse(localStorage.getItem('darts.cams') ?? '[]'); return Array.from({ length: SLOTS }, (_, i) => v[i] ?? null); } catch { return [null, null, null]; } };
@@ -71,7 +73,7 @@ export function DartsPage() {
 
   // (Re)build the detection engine whenever cameras or their settings change.
   useEffect(() => {
-    const cams = feeds.flatMap((f, i) => (f && saved[i] ? [{ feed: f, setup: saved[i]!.setup, params: saved[i]!.params, slot: i }] : []));
+    const cams = feeds.flatMap((f, i) => (f && saved[i] ? [{ feed: f, setup: saved[i]!.setup, params: scaleParams(saved[i]!.params, saved[i]!.width ?? 320, f.width), slot: i }] : []));
     if (!cams.length) { engine.current?.stop(); engine.current = null; return; }
     const e = new DartEngine(cams);
     e.onEvent = (ev) => { if (ev.type === 'motion') setMoving(ev.moving); handler.current(ev); };
@@ -79,6 +81,10 @@ export function DartsPage() {
     engine.current = e;
     return () => { clearTimeout(t); e.stop(); };
   }, [feeds, saved]);
+
+  // Calibration measures one dart at a time against the empty board.
+  useEffect(() => { if (engine.current) engine.current.calibrating = tab === 'calibrate'; });
+  useEffect(() => { if (tab === 'calibrate') engine.current?.resetReference(); }, [tab]);
 
   const slotsInEngine = feeds.flatMap((f, i) => (f && saved[i] ? [i] : []));
   const calibrated = slotsInEngine.filter((i) => saved[i]?.params).length >= 2;
@@ -98,7 +104,7 @@ export function DartsPage() {
       {error && <p className="warn" onClick={() => setError('')}>{error}</p>}
       {tab === 'cameras' && <CamerasTab devices={devices} feeds={feeds} saved={saved} onFind={findCameras} onPick={pickCamera} onSetup={setSetup} engine={engine} />}
       {tab === 'calibrate' && <CalibrateTab handler={handler} engine={engine} slots={slotsInEngine} feeds={feeds} saved={saved}
-        onSolved={(params) => setSaved((s) => s.map((x, i) => (x && params[i] ? { ...x, params: params[i]!.params, rms: params[i]!.rms } : x)))} />}
+        onSolved={(params) => setSaved((s) => s.map((x, i) => (x && params[i] ? { ...x, params: params[i]!.params, rms: params[i]!.rms, width: feeds[i]?.width } : x)))} />}
       {tab === 'play' && <PlayTab handler={handler} auto={calibrated} engine={engine} />}
     </>
   );
@@ -151,7 +157,11 @@ function Preview({ feed, setup, slot, engine, onSetup }: { feed: CamFeed; setup:
       g.strokeStyle = '#ffd166'; g.lineWidth = 2; g.beginPath(); g.moveTo(0, sy); g.lineTo(w, sy); g.stroke();
       const e = engine.current; const k = e?.cams.findIndex((c) => c.feed === feed) ?? -1;
       const u = k >= 0 ? e!.lastTips[k] : null;
-      if (u !== null && u !== undefined) { const x = (u / feed.width) * w; g.strokeStyle = '#ff4d4d'; g.beginPath(); g.moveTo(x, sy - 30); g.lineTo(x, sy + 10); g.stroke(); }
+      if (u !== null && u !== undefined) {
+        const x = (u / feed.width) * w, v = e!.lastRows[k], vy = v !== null && v !== undefined ? (v / feed.height) * h : sy;
+        g.strokeStyle = '#ff4d4d'; g.beginPath(); g.moveTo(x, vy - 30); g.lineTo(x, vy + 10); g.stroke();
+        g.fillStyle = '#ff4d4d'; g.beginPath(); g.arc(x, vy, 4, 0, 7); g.fill();
+      }
     };
     draw();
     return () => cancelAnimationFrame(raf);
@@ -160,6 +170,20 @@ function Preview({ feed, setup, slot, engine, onSetup }: { feed: CamFeed; setup:
 }
 
 // ---------------- Calibrate ----------------
+/** A picture of what one camera saw for a calibration dart, cropped to the search band. vy: tip height (0-1). */
+interface Shot { src: string; vy: number }
+function snap(feed: CamFeed | null, setup: CamSetup | undefined, u: number | null, v: number | null): Shot | null {
+  if (!feed?.ready || !setup || u === null) return null;
+  const W = 480, H = Math.round((W * feed.video.videoHeight) / feed.video.videoWidth);
+  const sy = setup.surfaceY * H, bh = setup.band * H;
+  const top = Math.max(0, Math.round(setup.up ? sy - bh : sy - 20)), bottom = Math.min(H, Math.round(setup.up ? sy + 20 : sy + bh));
+  const c = document.createElement('canvas'); c.width = W; c.height = Math.max(10, bottom - top);
+  c.getContext('2d')!.drawImage(feed.video, 0, -top, W, H);
+  const vy = ((v !== null ? (v / feed.height) * H : sy) - top) / c.height;
+  return { src: c.toDataURL('image/jpeg', 0.85), vy };
+}
+
+// ---------------- Calibrate (screen) ----------------
 function CalibrateTab({ handler, engine, slots, feeds, saved, onSolved }: {
   handler: React.RefObject<(e: EngineEvent) => void>; engine: React.RefObject<DartEngine | null>; slots: number[];
   feeds: (CamFeed | null)[]; saved: (SavedCam | null)[]; onSolved: (p: ({ params: CamParams; rms: number } | null)[]) => void;
@@ -170,15 +194,31 @@ function CalibrateTab({ handler, engine, slots, feeds, saved, onSolved }: {
   const [result, setResult] = useState('');
   const [redo, setRedo] = useState<number | null>(null);
   const [perPoint, setPerPoint] = useState<(number | null)[]>([]);
+  const [shots, setShots] = useState<((Shot | null)[] | null)[]>(() => CAL_MARKS.map(() => null));
+  const [open, setOpen] = useState<number | null>(null);
   const done = step >= CAL_MARKS.length;
 
   useEffect(() => {
     handler.current = (e) => {
-      if (e.type === 'dart' && !waitPull && !done) { setTips((t) => t.map((x, i) => (i === step ? e.tips : x))); setWaitPull(true); }
-      if ((e.type === 'takeout' || e.type === 'removed') && waitPull) { setWaitPull(false); setStep((s) => (redo !== null ? CAL_MARKS.length : s + 1)); setRedo(null); if (redo !== null) setResult(''); }
+      // Every time things go still the dart is measured again, so the last view (hand gone) wins.
+      if (e.type === 'dart' && !done) {
+        setTips((t) => t.map((x, i) => (i === step ? e.tips : x)));
+        setShots((sh) => sh.map((x, i) => (i === step ? slots.map((slot, k) => snap(feeds[slot], saved[slot]?.setup, e.tips[k], e.rows?.[k] ?? null)) : x)));
+        setWaitPull(true);
+      }
+      if (e.type === 'takeout' && waitPull) { setWaitPull(false); setStep((s) => (redo !== null ? CAL_MARKS.length : s + 1)); setRedo(null); if (redo !== null) setResult(''); }
     };
     return () => { handler.current = () => {}; };
-  }, [handler, step, waitPull, done, redo]);
+  }, [handler, step, waitPull, done, redo, slots, feeds, saved]);
+
+  /** Move a camera's tip mark by hand (click on its picture), then solve again. */
+  const fixTip = (i: number, k: number, ev: React.MouseEvent<HTMLImageElement>) => {
+    const f = feeds[slots[k]]; if (!f) return;
+    const r = ev.currentTarget.getBoundingClientRect();
+    const u = ((ev.clientX - r.left) / r.width) * f.width;
+    setTips((t) => t.map((x, j) => (j === i ? slots.map((_, q) => (q === k ? u : x?.[q] ?? null)) : x)));
+    setResult('');
+  };
 
   const solve = () => {
     const out: ({ params: CamParams; rms: number } | null)[] = [null, null, null];
@@ -216,11 +256,11 @@ function CalibrateTab({ handler, engine, slots, feeds, saved, onSolved }: {
         {slots.length < 2 ? <p className="warn">Set up at least two cameras on the Cameras tab first.</p> : !done ? (
           <>
             <h2>{redo !== null ? 'Redo' : `Dart ${step + 1} of ${CAL_MARKS.length}`}: <span className="target">{mark.label}</span></h2>
-            <p>{waitPull ? 'Got it. Now pull the dart out and step back.' : `Push a dart into the middle of ${mark.label} (shown on the board), then step away so the cameras can see it.`}</p>
+            <p>{waitPull ? 'Got it. Make sure your hand is out of view for a second, then pull the dart out and step back.' : `Push a dart into the middle of ${mark.label} (shown on the board), then step away so the cameras can see it.`}</p>
             <div className="adjust">
               <button className="secondary" onClick={() => { setWaitPull(false); engine.current?.resetReference(); }}>Redo this dart</button>
               <button className="secondary" onClick={() => { setWaitPull(false); setStep((s) => (redo !== null ? CAL_MARKS.length : s + 1)); if (redo !== null) { setRedo(null); setResult(''); } if (!waitPull) engine.current?.resetReference(); }}>{waitPull ? "It's out: next" : 'Skip'}</button>
-              <button className="secondary" onClick={() => { setStep(0); setTips(CAL_MARKS.map(() => null)); setResult(''); setWaitPull(false); engine.current?.resetReference(); }}>Start over</button>
+              <button className="secondary" onClick={() => { setStep(0); setTips(CAL_MARKS.map(() => null)); setShots(CAL_MARKS.map(() => null)); setResult(''); setWaitPull(false); engine.current?.resetReference(); }}>Start over</button>
             </div>
             <p className="muted">Seen by: {tips[step] ? tips[step]!.map((u, k) => `Cam ${slots[k] + 1} ${u === null ? '✗' : '✓'}`).join(', ') : 'waiting…'}</p>
             {already && <p className="muted">These cameras are already calibrated. Only redo this if you moved a camera or the board.</p>}
@@ -238,12 +278,27 @@ function CalibrateTab({ handler, engine, slots, feeds, saved, onSolved }: {
                 <tr key={m.label}>
                   <td>{m.label}</td>
                   <td className={perPoint[i] !== null && perPoint[i]! > 6 ? 'warn-text' : ''}>{perPoint[i] === null || perPoint[i] === undefined ? 'not seen' : `${perPoint[i]!.toFixed(1)} mm off`}</td>
+                  <td>{shots[i] && <button className="secondary" onClick={() => setOpen(open === i ? null : i)}>{open === i ? 'Hide' : 'Show'}</button>}</td>
                   <td><button className="secondary" onClick={() => { setRedo(i); setStep(i); setWaitPull(false); engine.current?.resetReference(); }}>Redo</button></td>
                 </tr>
-              ))}
+              )).flatMap((row, i) => (open === i && shots[i] ? [row, (
+                <tr key={`${i}-shots`}><td colSpan={4}><div className="cal-shots">
+                  {shots[i]!.map((img, k) => (
+                    <figure key={k}>
+                      {img ? (
+                        <div className="shot">
+                          <img src={img.src} alt={`Camera ${slots[k] + 1}`} onClick={(ev) => fixTip(i, k, ev)} />
+                          {tips[i]?.[k] != null && feeds[slots[k]] && <span className="tip-mark" style={{ left: `${(tips[i]![k]! / feeds[slots[k]]!.width) * 100}%`, ['--vy' as string]: `${img.vy * 100}%` }} />}
+                        </div>
+                      ) : <div className="muted">not seen</div>}
+                      <figcaption>Cam {slots[k] + 1}{tips[i]?.[k] != null ? `: ${tips[i]![k]!.toFixed(0)} px` : ''}</figcaption>
+                    </figure>
+                  ))}
+                </div></td></tr>
+              )] : [row]))}
             </tbody></table>
-            <p className="muted">Anything more than about 6 mm off is worth redoing: put the dart right in the middle of the target and keep your hand out of view until it's recorded.</p>
-            <button onClick={() => { setStep(0); setTips(CAL_MARKS.map(() => null)); setResult(''); }}>Calibrate again</button>
+            <p className="muted">Anything more than about 6 mm off is worth a look: tap Show to see what each camera saw. The red line should sit exactly where the dart goes into the board. If it doesn't, click the right spot on that picture to move it, or Redo the dart.</p>
+            <button onClick={() => { setStep(0); setTips(CAL_MARKS.map(() => null)); setShots(CAL_MARKS.map(() => null)); setResult(''); engine.current?.resetReference(); }}>Calibrate again</button>
           </>
         )}
       </div>

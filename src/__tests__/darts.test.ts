@@ -61,6 +61,17 @@ describe('tip detection', () => {
     const tip = findTip(ref, cur, { surfaceY: sy / h, band: 0.5, up: true })!;
     expect(Math.abs(tip.u - 80)).toBeLessThan(2);
   });
+  it('is not pulled sideways by a big flight, and uses the visible tip when the surface line is a bit off', () => {
+    const w = 320, h = 180, ref: Gray = { w, h, data: new Uint8Array(w * h).fill(100) };
+    const cur: Gray = { w, h, data: ref.data.slice() };
+    // Tip at (150,130), barrel slanting up-right to (170,60), a wide flight off to one side at the top.
+    for (let y = 60; y <= 130; y++) { const x = Math.round(150 + (20 * (130 - y)) / 70); for (const o of [-1, 0, 1]) cur.data[y * w + x + o] = 30; }
+    for (let y = 40; y <= 62; y++) for (let x = 170; x <= 200; x++) cur.data[y * w + x] = 220;
+    const tip = findTip(ref, cur, { surfaceY: 140 / h, band: 0.7, up: true })!;
+    expect(Math.abs(tip.u - 147)).toBeLessThan(2.5); // extended a little past the visible tip towards the line
+    const tip2 = findTip(ref, cur, { surfaceY: 120 / h, band: 0.7, up: true })!; // line set too high
+    expect(Math.abs(tip2.u - 150)).toBeLessThan(2);
+  });
 });
 
 describe('games', () => {

@@ -737,3 +737,10 @@ button.small { padding: 2px 8px; font-size: 12px; }
 .doc-input textarea { flex: 1; }
 .doc-history label.block { display: block; margin-bottom: 10px; }
 .doc-history textarea { width: 100%; display: block; margin-top: 4px; }
+.cal-shots { display: flex; flex-wrap: wrap; gap: 10px; }
+.cal-shots figure { margin: 0; flex: 1 1 220px; max-width: 480px; }
+.cal-shots .shot { position: relative; line-height: 0; }
+.cal-shots img { width: 100%; cursor: crosshair; border-radius: 4px; }
+.cal-shots .tip-mark { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #ff2d2d; pointer-events: none; }
+.cal-shots .tip-mark::after { content: ''; position: absolute; left: -4px; top: calc(var(--vy) - 5px); width: 10px; height: 10px; border-radius: 50%; background: #ff2d2d; }
+.cal-shots figcaption { font-size: 12px; opacity: .8; margin-top: 4px; }
