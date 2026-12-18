@@ -217,12 +217,13 @@ export function calibrateCamera(pts: CalPoint[], imageWidth: number, imageHeight
 }
 
 /** Best guess of a dart from each camera's pixel column: if the cameras disagree, trust the pair that agrees. */
-export function locate(cams: { params: CamParams; u: number }[]): { x: number; y: number; spread: number } | null {
-  const all = intersect(cams.map((c) => ray(c.params, c.u)));
+export function locate(cams: { params: CamParams; u: number; v?: number | null }[]): { x: number; y: number; spread: number } | null {
+  const rays = cams.map((c) => rayAt(c.params, c.u, c.v));
+  const all = intersect(rays);
   if (!all || cams.length < 3 || all.spread < 4) return all;
   let best = all;
   for (let skip = 0; skip < cams.length; skip++) {
-    const p = intersect(cams.filter((_, i) => i !== skip).map((c) => ray(c.params, c.u)));
+    const p = intersect(rays.filter((_, i) => i !== skip));
     if (p && p.spread < best.spread && Math.hypot(p.x, p.y) < 240) best = p;
   }
   return best;

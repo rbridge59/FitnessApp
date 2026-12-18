@@ -104,8 +104,16 @@ export function findTip(ref: Gray, cur: Gray, s: CamSetup, thr = 28): Tip | null
   };
   const wLo = spreadAt(true), wHi = spreadAt(false);
   const elongated = len > 3 * (Math.sqrt(Math.min(sxx, syy) / keep.length) + 1);
+  // An end that runs into the edge of the picture (or of the search area) is cut off, so it can't be
+  // the point: the flight is out of view.
+  const yTop = Math.max(0, y0), yBot = Math.min(cur.h, y1) - 1;
+  const atEdge = (fromLo: boolean) => keep.some((i, k) => (fromLo ? along[k] - lo : hi - along[k]) < Math.max(3, len * 0.1) &&
+    (xs[i] <= 1 || xs[i] >= cur.w - 2 || ys[i] <= yTop + 1 || ys[i] >= yBot - 1));
+  const eLo = atEdge(true), eHi = atEdge(false);
   let tipAtHi: boolean;
-  if (elongated && (wLo < wHi * 0.75 || wHi < wLo * 0.75)) tipAtHi = wHi < wLo;
+  if (eLo && eHi && keep.length > 30) return null; // runs off the picture at both ends: can't see the point
+  if (eLo !== eHi) tipAtHi = eLo;
+  else if (elongated && (wLo < wHi * 0.75 || wHi < wLo * 0.75)) tipAtHi = wHi < wLo;
   else tipAtHi = (s.up ? 1 : -1) * ay > 0; // the end further down the picture (or up, for "down")
   if (!tipAtHi) { ax = -ax; ay = -ay; for (let k = 0; k < along.length; k++) along[k] = -along[k]; }
   const tipT = Math.max(...along);
