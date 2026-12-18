@@ -9,3 +9,5 @@ Three USB cameras around the board, looking across its face (like Autodarts-styl
 How it works: each camera only needs the horizontal pixel where the dart meets the board. A calibrated camera turns that pixel into a line across the board; the lines from 2 or 3 cameras cross at the dart (src/darts/camModel.ts). Detection compares each frame with the board before the dart (src/darts/detect.ts, engine.ts).
 
 Tip finding (detect.ts): the changed pixels are grouped by the busiest columns near the board line, then a line is fitted through the part nearest the board (point and barrel, not the flight). The tip is the visible end of that line, extended a little to the surface line if the steel point faded out. Pictures are analysed at 640 px wide; calibrations made at 320 px are scaled automatically.
+
+Camera models (camModel.ts): calibration fits both a side-on camera (in the board plane) and a general any-angle camera (u = (h0 x + h1 y + h2)/(h3 x + h4 y + 1), for cameras in front of the board looking at it, like Russell's), and keeps whichever fits better.

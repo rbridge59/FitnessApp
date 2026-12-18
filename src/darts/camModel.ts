@@ -124,7 +124,8 @@ export function fitGeneral(pts: CalPoint[]): { c: CamParams; err: number } | nul
   const rows = pts.map((p) => { const x = p.x / S, y = p.y / S; return [x, y, 1, -p.u * x, -p.u * y]; });
   const AtA = Array.from({ length: 5 }, (_, a) => Array.from({ length: 5 }, (_, b) => rows.reduce((t, r) => t + r[a] * r[b], 0) + (a === b ? 1e-9 : 0)));
   const Atb = Array.from({ length: 5 }, (_, a) => rows.reduce((t, r, i) => t + r[a] * pts[i].u, 0));
-  let g = solve(AtA, Atb); if (!g) return null;
+  const g0 = solve(AtA, Atb); if (!g0) return null;
+  let g: number[] = g0;
   const res = (v: number[]) => pts.map((p) => { const x = p.x / S, y = p.y / S; return (v[0] * x + v[1] * y + v[2]) / (v[3] * x + v[4] * y + 1) - p.u; });
   let r = res(g), cost = sse(r), lambda = 1e-3;
   for (let it = 0; it < 100; it++) {
@@ -136,14 +137,14 @@ export function fitGeneral(pts: CalPoint[]): { c: CamParams; err: number } | nul
     for (let tries = 0; tries < 8 && !ok; tries++) {
       const d = solve(JtJ.map((row, a) => row.map((x, b) => (a === b ? x * (1 + lambda) + 1e-12 : x))), Jtr.map((x) => -x));
       if (!d) { lambda *= 10; continue; }
-      const v2 = g.map((x, k) => x + d[k]), r2 = res(v2), c2 = sse(r2);
+      const v2: number[] = g.map((x, k) => x + d[k]), r2 = res(v2), c2 = sse(r2);
       if (Number.isFinite(c2) && c2 < cost) { const gain = cost - c2; g = v2; r = r2; cost = c2; lambda = Math.max(1e-9, lambda / 3); ok = true; if (gain < 1e-12) it = 1e9; }
       else lambda *= 10;
     }
     if (!ok) break;
   }
   // Every dart must be on the camera's side of its horizon (same sign of the denominator).
-  const den = pts.map((p) => g![3] * p.x / S + g![4] * p.y / S + 1);
+  const den = pts.map((p) => g[3] * p.x / S + g[4] * p.y / S + 1);
   if (!den.every((d) => d > 0.05)) return null;
   return { c: { cx: 0, cy: 0, phi: 0, f: 1, u0: 0, h: [g[0] / S, g[1] / S, g[2], g[3] / S, g[4] / S] }, err: Math.sqrt(cost / pts.length) };
 }
