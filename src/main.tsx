@@ -24,8 +24,9 @@ import { ExercisesPage } from './library/ExercisesPage.tsx';
 import { ChallengesPage } from './social/ChallengesPage.tsx';
 import { DoctorPage } from './DoctorPage.tsx';
 import { BodyPage } from './BodyPage.tsx';
+import { DashboardPage } from './dashboard/DashboardPage.tsx';
 
-const PAGES: Page[] = ['home', 'outdoor', 'ride', 'run', 'row', 'week', 'stamina', 'history', 'duel', 'darts', 'health', 'trainer', 'pt', 'coach', 'food', 'scan', 'settings', 'exercises', 'challenges', 'doctor', 'body'];
+const PAGES: Page[] = ['home', 'outdoor', 'ride', 'run', 'row', 'week', 'stamina', 'history', 'duel', 'darts', 'health', 'trainer', 'pt', 'coach', 'food', 'scan', 'settings', 'exercises', 'challenges', 'doctor', 'body', 'dashboard'];
 const fromHash = (): Page => { const p = location.hash.replace('#/', '') as Page; return PAGES.includes(p) ? p : 'home'; };
 
 function Root() {
@@ -34,8 +35,9 @@ function Root() {
   const go = (p: Page) => { location.hash = `/${p}`; };
   return (
     <>
-      <nav className="modes">
+      {page !== 'dashboard' && <nav className="modes">
         <button className={page === 'home' ? 'on' : ''} onClick={() => go('home')}>Home</button>
+        <button onClick={() => go('dashboard')}>Dashboard</button>
         <button className={page === 'outdoor' ? 'on' : ''} onClick={() => go('outdoor')}>Outdoor</button>
         <button className={page === 'ride' ? 'on' : ''} onClick={() => go('ride')}>Bike</button>
         <button className={page === 'run' ? 'on' : ''} onClick={() => go('run')}>Treadmill</button>
@@ -55,7 +57,7 @@ function Root() {
         <button className={page === 'scan' ? 'on' : ''} onClick={() => go('scan')}>Scan</button>
         <button className={page === 'settings' ? 'on' : ''} onClick={() => go('settings')} title="Settings">⚙️</button>
         <AccountChip />
-      </nav>
+      </nav>}
       <ZoneToast />
       {page === 'home' && <Home go={go} />}
       {page === 'ride' && <App />}
@@ -76,6 +78,7 @@ function Root() {
       {page === 'challenges' && <div className="app"><ChallengesPage /></div>}
       {page === 'coach' && <div className="app"><CoachPage /></div>}
       {page === 'health' && <div className="app"><HealthPage /></div>}
+      {page === 'dashboard' && <KeyGate><DashboardPage /></KeyGate>}
       {page === 'doctor' && <div className="app"><DoctorPage /></div>}
       {page === 'body' && <div className="app"><BodyPage /></div>}
     </>
