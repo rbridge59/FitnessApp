@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { scoreAt, positionOf, makeHit, CAL_MARKS } from '../darts/board';
-import { calibrateCamera, intersect, project, ray, type CamParams } from '../darts/camModel';
+import { calibrateCamera, intersect, project, ray, rayAt, type CamParams } from '../darts/camModel';
 import { findTip, type Gray } from '../darts/detect';
 import { checkout, cricketThrow, newCricket, newX01, x01Average, x01Throw, atcThrow, newAtc } from '../darts/games';
 
@@ -78,6 +78,30 @@ describe('cameras in front of the board at an angle', () => {
       if (Math.hypot(p.x - x, p.y - y) > 3) wrong++;
     }
     expect(wrong).toBeLessThan(3);
+  });
+  it('allows for a wide-angle lens bend when the tip rows are known', () => {
+    // Cameras looking down at the board from above-front, through a barrel-distorting lens.
+    const cam = (pos: [number, number, number], aim: [number, number]) => {
+      const [px, py, pz] = pos, d0 = [aim[0] - px, aim[1] - py, -pz], n = Math.hypot(...d0), fwd = d0.map((v) => v / n);
+      let right = [fwd[1], -fwd[0], 0]; const rn = Math.hypot(...right); right = right.map((v) => v / rn);
+      const up = [right[1] * fwd[2] - right[2] * fwd[1], right[2] * fwd[0] - right[0] * fwd[2], right[0] * fwd[1] - right[1] * fwd[0]];
+      return (x: number, y: number) => {
+        const d = [x - px, y - py, -pz], zc = d[0] * fwd[0] + d[1] * fwd[1] + d[2] * fwd[2];
+        const xn = (d[0] * right[0] + d[1] * right[1] + d[2] * right[2]) / zc, yn = -(d[0] * up[0] + d[1] * up[1] + d[2] * up[2]) / zc;
+        const r2 = xn * xn + yn * yn, b = 1 - 0.8 * r2; // barrel
+        return { u: 320 + 330 * xn * b, v: 240 + 330 * yn * b };
+      };
+    };
+    const cams = [cam([-300, 250, 350], [0, 0]), cam([300, 250, 350], [0, 0]), cam([0, -380, 300], [0, 0])];
+    const fitted = cams.map((c) => calibrateCamera(CAL_MARKS.map((m) => { const p = positionOf(m.segment, m.ring); const q = c(p.x, p.y); return { ...p, u: q.u, v: q.v }; }), 640, 480));
+    let errSum = 0;
+    for (let k = 0; k < 60; k++) {
+      const a = (k / 60) * 6.28, rr = 20 + (k % 6) * 30, x = Math.cos(a) * rr, y = Math.sin(a) * rr;
+      const p = intersect(cams.map((c, i) => { const q = c(x, y); return rayAt(fitted[i].params, q.u, q.v); }))!;
+      errSum += Math.hypot(p.x - x, p.y - y);
+    }
+    expect(errSum / 60).toBeLessThan(1.2);
+    expect(fitted.every((f) => (f.params.dk ?? 0) > 0.3)).toBe(true);
   });
 });
 

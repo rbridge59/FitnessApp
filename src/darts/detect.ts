@@ -26,19 +26,34 @@ export function findTip(ref: Gray, cur: Gray, s: CamSetup, thr = 28): Tip | null
     if (Math.abs(cur.data[i] - ref.data[i]) > thr) { xs.push(x); ys.push(y); }
   }
   if (xs.length < 6) return null;
-  // Ignore stray specks and other darts: keep the busiest band of columns, counting only the half of
-  // the search band nearest the board (where the point and barrel are, not the flight).
-  const colW = Math.max(6, Math.round(cur.w * 0.08));
-  const hist = new Array(cur.w).fill(0);
-  const nearLine = (y: number) => (s.up ? y > sy - bh / 2 : y < sy + bh / 2);
-  let nNear = 0;
-  for (let i = 0; i < xs.length; i++) if (nearLine(ys[i])) { hist[xs[i]]++; nNear++; }
-  if (nNear < 6) for (const x of xs) hist[x]++;
-  let bestC = 0, bestN = -1, run = 0;
-  for (let x = 0; x < cur.w; x++) { run += hist[x] - (x >= colW ? hist[x - colW] : 0); if (run > bestN) { bestN = run; bestC = x - colW / 2; } }
+  // Group the changed pixels into blobs (pixels up to 2 apart count as touching), so light flicker
+  // and specks elsewhere in the picture are ignored.
+  const W = cur.w, top = Math.max(0, y0), H = Math.min(cur.h, y1) - top;
+  const idx = new Int32Array(W * H).fill(-1);
+  for (let i = 0; i < xs.length; i++) idx[(ys[i] - top) * W + xs[i]] = i;
+  const comp = new Int32Array(xs.length).fill(-1), sizes: number[] = [];
+  for (let i = 0; i < xs.length; i++) {
+    if (comp[i] >= 0) continue;
+    const id = sizes.length; let n = 0; const stack = [i]; comp[i] = id;
+    while (stack.length) {
+      const j = stack.pop()!; n++;
+      for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+        const x = xs[j] + dx, y = ys[j] - top + dy; if (x < 0 || x >= W || y < 0 || y >= H) continue;
+        const q = idx[y * W + x]; if (q >= 0 && comp[q] < 0) { comp[q] = id; stack.push(q); }
+      }
+    }
+    sizes.push(n);
+  }
+  // Of the big blobs, take the one that reaches nearest the board line: a dart's point and barrel,
+  // rather than a flight that has come apart from it in the picture.
+  const biggest = Math.max(...sizes);
+  if (biggest < 6) return null;
+  const end = sizes.map(() => (s.up ? -Infinity : Infinity));
+  for (let i = 0; i < xs.length; i++) { const c = comp[i]; end[c] = s.up ? Math.max(end[c], ys[i]) : Math.min(end[c], ys[i]); }
+  let pick = sizes.indexOf(biggest);
+  sizes.forEach((n, c) => { if (n >= Math.max(6, biggest * 0.3) && (s.up ? end[c] > end[pick] : end[c] < end[pick])) pick = c; });
   const keep: number[] = [];
-  for (let i = 0; i < xs.length; i++) if (Math.abs(xs[i] - bestC) <= colW) keep.push(i);
-  if (keep.length < 6) return null;
+  for (let i = 0; i < xs.length; i++) if (comp[i] === pick) keep.push(i);
   // The tip end is the end nearest the board; the flight is the far end. Fit the line through the
   // part nearest the tip (point and barrel) only, so a big flight doesn't pull it sideways.
   const dir = s.up ? 1 : -1; // +1: tip is the largest y
@@ -60,8 +75,9 @@ export function findTip(ref: Gray, cur: Gray, s: CamSetup, thr = 28): Tip | null
   const inl = near.filter((_, k) => resid[k] <= cut);
   if (inl.length >= 6) line = fit(inl);
   // Where the dart meets the board: the visible tip, or the surface line if the thin steel point
-  // faded out a little short of it (not too far, in case the line was set in the wrong place).
-  const reach = Math.max(4, Math.round(bh * 0.25));
+  // faded out just short of it. Only a short way: cameras that look down on the board see darts go in
+  // well above the line, and stretching to it would move them sideways.
+  const reach = Math.max(4, Math.round(cur.h * 0.03));
   const gap = dir * (sy - tipY);
   const v = gap > 0 ? tipY + dir * Math.min(gap, reach) : tipY;
   const u = line.a + line.b * v;

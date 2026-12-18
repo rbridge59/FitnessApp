@@ -1,6 +1,6 @@
 // Watches all cameras and turns changes into dart events.
 import { changed, findTip, restoredFraction, type CamSetup, type Gray } from './detect';
-import { intersect, ray, type CamParams } from './camModel';
+import { intersect, rayAt, type CamParams } from './camModel';
 import type { CamFeed } from './cameras';
 
 export interface EngineCam { feed: CamFeed; setup: CamSetup; params?: CamParams }
@@ -86,7 +86,7 @@ export class DartEngine {
     this.lastTips = tips; this.lastRows = found.map((t) => t?.v ?? null);
     const seen = tips.filter((t) => t !== null).length;
     if (seen === 0) { this.ref = cur; return; } // tiny change (light flicker): adapt
-    const rays = tips.flatMap((u, i) => (u !== null && this.cams[i].params ? [ray(this.cams[i].params!, u)] : []));
+    const rays = tips.flatMap((u, i) => (u !== null && this.cams[i].params ? [rayAt(this.cams[i].params!, u, found[i]?.v)] : []));
     let p = intersect(rays);
     // With three cameras, one may be blocked by an earlier dart: drop the ray that disagrees most.
     if (p && rays.length >= 3 && p.spread > 8) {

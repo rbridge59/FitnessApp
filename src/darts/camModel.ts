@@ -3,8 +3,19 @@
 // two or more cameras' lines cross at the dart.
 // k: lens barrel/pincushion term. h: when set, a general camera at any angle (e.g. in front of the board
 // looking at it), where u = (h0 x + h1 y + h2) / (h3 x + h4 y + 1); the side-on numbers are then unused.
-export interface CamParams { cx: number; cy: number; phi: number; f: number; u0: number; k?: number; h?: number[] }
-export interface CalPoint { x: number; y: number; u: number }
+// dk: wide-angle lens bend, removed from the tip's (u, v) before the general model is used; iw/ih: picture size.
+export interface CamParams { cx: number; cy: number; phi: number; f: number; u0: number; k?: number; h?: number[]; dk?: number; iw?: number; ih?: number }
+export interface CalPoint { x: number; y: number; u: number; v?: number }
+
+/** Straighten a tip's pixel column for a bent (wide-angle) lens. Needs the tip's row v too. */
+export function straighten(dk: number, iw: number, ih: number, u: number, v: number): number {
+  const half = iw / 2, x = (u - half) / half, y = (v - ih / 2) / half;
+  return half + (u - half) * (1 + dk * (x * x + y * y));
+}
+/** The ray for a tip seen at (u, v), allowing for the lens. */
+export function rayAt(c: CamParams, u: number, v: number | null | undefined) {
+  return ray(c, c.dk && c.iw && c.ih && v !== null && v !== undefined ? straighten(c.dk, c.iw, c.ih, u, v) : u);
+}
 
 /** Pixel column where a board point (mm) appears. */
 export function project(c: CamParams, x: number, y: number): number {
@@ -149,23 +160,40 @@ export function fitGeneral(pts: CalPoint[]): { c: CamParams; err: number } | nul
   return { c: { cx: 0, cy: 0, phi: 0, f: 1, u0: 0, h: [g[0] / S, g[1] / S, g[2], g[3] / S, g[4] / S] }, err: Math.sqrt(cost / pts.length) };
 }
 
+/** The any-angle model, also trying a range of lens bends when the tips' rows are known. */
+function fitGeneralLens(pts: CalPoint[], imageWidth: number, imageHeight?: number, onlyDk?: number): { c: CamParams; err: number } | null {
+  let best = onlyDk === undefined ? fitGeneral(pts) : null;
+  if (!imageHeight || pts.length < 8 || !pts.every((p) => p.v !== undefined)) return best;
+  const plainErr = best?.err ?? Infinity;
+  const ks = onlyDk !== undefined ? [onlyDk] : Array.from({ length: 25 }, (_, i) => Math.round((-0.2 + i * 0.05) * 100) / 100).filter((k) => k !== 0);
+  let lensBest: { c: CamParams; err: number } | null = null;
+  for (const dk of ks) {
+    const g = fitGeneral(pts.map((p) => ({ ...p, u: straighten(dk, imageWidth, imageHeight, p.u, p.v!) })));
+    if (g && (!lensBest || g.err < lensBest.err)) lensBest = { c: { ...g.c, dk, iw: imageWidth, ih: imageHeight }, err: g.err };
+  }
+  // Only use a lens bend when it clearly helps (it is one more thing to fit).
+  if (lensBest && (onlyDk !== undefined || lensBest.err < plainErr * 0.85)) best = lensBest;
+  return best;
+}
+
 /** Best of the side-on model and the any-angle model. */
-function fitBest(pts: CalPoint[], imageWidth: number, keep?: { c: CamParams; err: number }[]): { c: CamParams; err: number } {
+function fitBest(pts: CalPoint[], imageWidth: number, keep?: { c: CamParams; err: number }[], imageHeight?: number): { c: CamParams; err: number } {
   const side = fitAll(pts, imageWidth, keep);
-  const gen = fitGeneral(pts);
+  const gen = fitGeneralLens(pts, imageWidth, imageHeight);
   return gen && gen.err < side.err ? gen : side;
 }
+const measured = (c: CamParams, p: CalPoint) => (c.dk && c.iw && c.ih && p.v !== undefined ? straighten(c.dk, c.iw, c.ih, p.u, p.v) : p.u);
 
 /**
  * Fit a camera from calibration darts. One badly placed or badly seen dart can wreck the fit,
  * so the worst dart is dropped (and reported) when it is far worse than the rest.
  */
-export function calibrateCamera(pts: CalPoint[], imageWidth: number): { params: CamParams; rmsPx: number; dropped: number[] } {
+export function calibrateCamera(pts: CalPoint[], imageWidth: number, imageHeight?: number): { params: CamParams; rmsPx: number; dropped: number[] } {
   if (pts.length < 4) throw new Error('Need at least 4 calibration darts seen by this camera');
   let use = pts.map((p, i) => ({ ...p, i }));
   const dropped: number[] = [];
   const starts: { c: CamParams; err: number }[] = [];
-  let best = fitBest(use, imageWidth, starts);
+  let best = fitBest(use, imageWidth, starts, imageHeight);
   for (let round = 0; round < 2 && use.length > 6 && best.err > 1.5; round++) {
     // Leave-one-out: how far is each dart from the best fit made without it? A bad dart can pull the
     // full fit into the wrong place, so refit from several of the best starting points.
@@ -173,17 +201,17 @@ export function calibrateCamera(pts: CalPoint[], imageWidth: number): { params: 
     const seeds = [best, ...starts.sort((a, b) => a.err - b.err).filter((_, i) => i % 3 === 0).slice(0, 12)];
     const loo = use.map((p, j) => {
       const rest = use.filter((_, q) => q !== j);
-      let f: { c: CamParams; err: number } | null = best.c.h ? fitGeneral(rest) : null;
+      let f: { c: CamParams; err: number } | null = best.c.h ? (best.c.dk ? fitGeneralLens(rest, imageWidth, imageHeight, best.c.dk) : fitGeneral(rest)) : null;
       if (best.c.h && !f) return 0;
       if (!best.c.h) for (const sd of seeds) { const g = lm(lm(sd.c, rest, 5).c, rest, n); if (!f || g.err < f.err) f = g; }
-      return Math.abs(project(f!.c, p.x, p.y) - p.u) / Math.max(0.3, f!.err);
+      return Math.abs(project(f!.c, p.x, p.y) - measured(f!.c, p)) / Math.max(0.3, f!.err);
     });
     const worst = loo.indexOf(Math.max(...loo));
     const med = [...loo].sort((a, b) => a - b)[loo.length >> 1];
     if (loo[worst] < Math.max(8, med * 5)) break;
     dropped.push(use[worst].i);
     use = use.filter((_, j) => j !== worst);
-    best = fitBest(use, imageWidth);
+    best = fitBest(use, imageWidth, undefined, imageHeight);
   }
   return { params: best.c, rmsPx: best.err, dropped };
 }
