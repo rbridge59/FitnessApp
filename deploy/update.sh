@@ -14,6 +14,7 @@ main() {
     docker compose up -d --build app api
   fi
   docker image prune -f >/dev/null
+  docker builder prune -f >/dev/null  # build cache otherwise fills the 8 GB disk
   echo "Updated to $(git log -1 --format='%h %s')"
 }
 main "$@"
