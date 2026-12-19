@@ -263,3 +263,33 @@ export async function translateStrings(language, strings) {
   if (!out || out.length !== strings.length) throw new Error('The translation came back incomplete.');
   return out;
 }
+
+// ---------- Voice PT: personal lines for the coach in your headphones ----------
+const VoiceLines = z.object({
+  intro: z.string(),
+  exercises: z.array(z.object({ name: z.string(), cues: z.array(z.string()) })),
+  outro: z.string(),
+});
+const STYLE_NOTE = {
+  calm: 'calm, warm and reassuring, like a physio-minded PT',
+  upbeat: 'upbeat and encouraging, like a friendly PT who is genuinely pleased to see them',
+  tough: 'firm and demanding but never rude or insulting, like a no-nonsense strength coach',
+};
+
+/** Short spoken lines for one strength session: an opening brief, two form cues per exercise and a sign-off. */
+export async function voiceCoachLines({ first, style, planName, dayName, exercises, lastNote }) {
+  const response = await getClient().messages.parse({
+    model: MODEL,
+    max_tokens: 3000,
+    output_config: { effort: 'low', format: zodOutputFormat(VoiceLines) },
+    system: `You are a personal trainer speaking through someone's headphones during a gym session in the UK. Your tone is ${STYLE_NOTE[style] ?? STYLE_NOTE.upbeat}. Everything you write is read aloud by a text-to-speech voice, so: British English, plain spoken words, no emoji, no symbols, no lists, no abbreviations like "kg" or "x" (say "kilos", "sets of"), short sentences.
+- intro: 2 or 3 sentences, under 45 words. Greet them by first name if given, say what today's session is, and use their history (last time, targets, deloads, records) to set one clear focus for today. Do not list every exercise.
+- exercises: for each exercise name exactly as given, two form cues of at most 12 words each. The first is the single most useful setup or technique cue; the second is a cue for mid-set (breathing, tempo, bracing, range). Safe, standard coaching only.
+- outro: one sentence under 20 words to finish, mentioning recovery (water, food or sleep).
+Base anything about their progress only on the data given. Never mention injuries or medical advice.`,
+    messages: [{ role: 'user', content: `First name: ${first || 'not given'}\nPlan: ${planName}\nToday: ${dayName}\n${lastNote ? `Their note after last session: ${lastNote}\n` : ''}Exercises with today's targets and last time:\n${JSON.stringify(exercises)}` }],
+  });
+  check(response);
+  if (!response.parsed_output) throw new Error('The AI reply could not be read.');
+  return response.parsed_output;
+}

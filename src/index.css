@@ -831,3 +831,8 @@ select.effort.e6, select.effort.e7 { color: #6ee7a1; } select.effort.e8 { color:
 .nutrient .kcal-bar div { background: #3ddc84; }
 .nutrient.max .kcal-bar div { background: #6ecbff; }
 .nutrient.max.over .kcal-bar div { background: #ffb020; }
+.voice-pt { margin-top: 10px; padding-top: 8px; border-top: 1px solid #2a2f3a; }
+.rest-timer.count { background: #1f5a44; }
+.voice-pt label { margin-right: 10px; }
+.voice-pt label.check { display: inline-flex; flex-direction: row; align-items: center; gap: 6px; }
+.voice-pt label.check input { width: auto; margin: 0; }

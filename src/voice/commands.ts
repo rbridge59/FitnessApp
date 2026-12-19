@@ -17,14 +17,14 @@ export function matchCommand(phrase: string, commands: Record<string, string[]>)
 }
 
 /** Listen while `active`; call handlers[name] when a command is heard. Returns status for the UI. */
-export function useVoiceCommands(active: boolean, commands: Record<string, string[]>, handlers: Record<string, () => void>) {
+export function useVoiceCommands(active: boolean, commands: Record<string, string[]>, handlers: Record<string, () => void>, force = false) {
   const [status, setStatus] = useState<'off' | 'listening' | 'error'>('off');
   const [heard, setHeard] = useState('');
   const h = useRef(handlers); h.current = handlers;
   const c = useRef(commands); c.current = commands;
   useEffect(() => {
     const C = Ctor();
-    if (!active || !C || !voiceCommandsOn()) { setStatus('off'); return; }
+    if (!active || !C || !(force || voiceCommandsOn())) { setStatus('off'); return; }
     let stopped = false;
     // Don't obey our own coach: ignore anything heard while (or just after) the app is speaking.
     let lastSpoke = 0;
@@ -44,6 +44,6 @@ export function useVoiceCommands(active: boolean, commands: Record<string, strin
     rec.onend = () => { if (!stopped) { try { rec.start(); } catch { /* already started */ } } };
     try { rec.start(); setStatus('listening'); } catch { setStatus('error'); }
     return () => { stopped = true; clearInterval(poll); rec.onend = null; try { rec.abort(); } catch { /* ignore */ } };
-  }, [active]);
+  }, [active, force]);
   return { status, heard };
 }

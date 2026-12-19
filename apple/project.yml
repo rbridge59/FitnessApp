@@ -42,6 +42,7 @@ targets:
         NSCameraUsageDescription: The camera scans food barcodes and photographs ingredient labels.
         NSPhotoLibraryUsageDescription: Pick a photo of a food label or a meal.
         NSSupportsLiveActivities: true
+        UIBackgroundModes: [audio]
         CFBundleURLTypes:
           - CFBundleURLName: uk.co.russellbridge.pulse
             CFBundleURLSchemes: [pulse]

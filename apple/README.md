@@ -43,7 +43,7 @@ later if it's offline). Targets use the same rules as the web app (`Shared/Stren
 **iPhone: More › Strength sessions**: the same session on the phone, with a **Live Activity** on the Lock
 Screen and Dynamic Island: exercise, set, target, rest countdown, and buttons to **Log set**, **Skip rest** or go
 to the **Next** exercise without opening Pulse (`Strength/StrengthIntents.swift`). A "Rest over" notification
-when the phone is in your pocket. **Widgets**: "Next PT session" for the Home Screen (small, medium) and Lock Screen.
+when the phone is in your pocket. **Voice PT**: tick "Voice PT in my headphones" for a coach that talks you through the session (brief, weights, rest countdowns, holds, wrap-up), dipping your music while it speaks (`iOS/VoiceCoach.swift`; needs the `audio` background mode in `project.yml`, so rerun xcodegen). **Widgets**: "Next PT session" for the Home Screen (small, medium) and Lock Screen.
 The widget extension shares data through the app group `group.uk.co.russellbridge.pulse` (Xcode adds it when you
 pick your team; if it complains, tick App Groups under Signing & Capabilities for both Pulse and PulseWidgets).
 

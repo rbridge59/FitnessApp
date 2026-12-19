@@ -10,7 +10,7 @@ import * as c2 from './concept2.mjs';
 import { CATALOG, emptyStore, mergeAll, ownSensors, ownHistory, mergeSensors, applePoints, withingsAuthorizeUrl, withingsExchange, withingsFresh, withingsPull, parseGarminDay, ymd } from './devices.mjs';
 import { als, makeAuth, tooMany, checkPassword } from './auth.mjs';
 import { pickSensors, pickScoreSensors, dailyScores, readiness, goalProgress, adaptGoal, weekSummary, dueAlerts, illnessCheck, calorieTarget, toCsv, GOAL_TYPES, ALERTS, weekStart, dayKey } from './wellbeing.mjs';
-import { aiConfigured, weeklyReview, mealFromPhoto, labelFromPhoto, planEdit, readLabReport, healthReport, doctorChat, recipeEstimate, translateStrings } from './ai.mjs';
+import { aiConfigured, weeklyReview, mealFromPhoto, labelFromPhoto, planEdit, readLabReport, healthReport, doctorChat, recipeEstimate, translateStrings, voiceCoachLines } from './ai.mjs';
 import { makeExtras } from './extras.mjs';
 import { medsSummary } from './meds.mjs';
 import { cleanReport, markerTrends, healthContext, redFlag } from './labs.mjs';
@@ -1148,6 +1148,16 @@ async function handle(req, res, who) {
       if (p === '/api/pt/import' && req.method === 'POST') {
         const b = await jsonBody(req, 16 * 1024 * 1024);
         return send(res, 200, await importStrength(Array.isArray(b.logs) ? b.logs : []));
+      }
+      // Voice PT: personal spoken lines for today's session (the app falls back to its own lines without AI).
+      if (p === '/api/pt/voice' && req.method === 'POST') {
+        if (!aiConfigured()) return send(res, 409, { error: 'Personal coaching lines need ANTHROPIC_API_KEY; the built-in voice coach still works.' });
+        const b = await jsonBody(req, 64 * 1024);
+        const str = (v, n) => String(v ?? '').slice(0, n);
+        const exercises = (Array.isArray(b.exercises) ? b.exercises : []).slice(0, 15).map((x) => ({ name: str(x.name, 60), sets: Number(x.sets) || 0, reps: str(x.reps, 12), targetKg: Number(x.kg) || null, targetReps: Number(x.targetReps) || null, why: str(x.why, 160), lastTime: str(x.lastTime, 120) }));
+        if (!exercises.length) return send(res, 400, { error: 'No exercises' });
+        const first = str(me?.name ?? '', 40).split(' ')[0];
+        return send(res, 200, await voiceCoachLines({ first, style: ['calm', 'upbeat', 'tough'].includes(b.style) ? b.style : 'upbeat', planName: str(b.planName, 60), dayName: str(b.dayName, 40), exercises, lastNote: str(b.lastNote, 300) }));
       }
       if (p === '/api/pt/note' && req.method === 'POST') {
         const pt = await loadPt(); addNote(pt, (await jsonBody(req)).text);
