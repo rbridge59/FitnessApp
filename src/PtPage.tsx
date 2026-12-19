@@ -16,6 +16,8 @@ import { GymsEditor } from './pt/GymsEditor';
 import { ProgressView } from './pt/ProgressView';
 import { ImportView } from './pt/ImportView';
 import { MuscleMap } from './pt/MuscleMap';
+import { VoiceSettings, loadVoicePrefs, useVoicePt, useVoicePtCommands } from './pt/VoiceCoach';
+import { holdSeconds } from './coach/voicePt';
 
 /** "How to" button that opens the library entry (demo, steps, mistakes) right inside the session. */
 function HowTo({ name }: { name: string }) {
@@ -123,9 +125,16 @@ function DaySync({ setDay, next, planId }: { setDay: (n: number) => void; next: 
 
 type SetState = { reps: string; kg: string; rpe: string; state: 'todo' | 'done' | 'missed' };
 type Effort = 'off' | 'rpe' | 'rir';
-const say = (t: string) => { try { if (localStorage.getItem('trainer.voice') === '0') return; const u = new SpeechSynthesisUtterance(t); u.lang = 'en-GB'; speechSynthesis.speak(u); } catch { /* no voice */ } };
+const say = (t: string) => { try { if (localStorage.getItem('trainer.voice') === '0' || loadVoicePrefs().on) return; const u = new SpeechSynthesisUtterance(t); u.lang = 'en-GB'; speechSynthesis.speak(u); } catch { /* no voice */ } };
 const beep = () => { try { const a = new AudioContext(); const o = a.createOscillator(); o.frequency.value = 880; o.connect(a.destination); o.start(); o.stop(a.currentTime + 0.25); } catch { /* no audio */ } };
 const EFFORT_HELP: Record<number, string> = { 10: 'Nothing left', 9: 'One more rep in the tank', 8: 'Two more reps', 7: 'Three more reps', 6: 'Four or more left' };
+
+/** The next set to do: the rest of this exercise first, then the exercises after it, then any left earlier. */
+function nextTodo(all: SetState[][], fromXi: number): { xi: number; si: number } | null {
+  const order = [...all.keys()].slice(fromXi).concat([...all.keys()].slice(0, fromXi));
+  for (const xi of order) { const si = all[xi].findIndex((s) => s.state === 'todo'); if (si >= 0) return { xi, si }; }
+  return null;
+}
 
 function SessionRunner({ plan, dayIdx, logs, gyms, onDone, onCancel }: { plan: PtPlan; dayIdx: number; logs: SessionLog[]; gyms: Gym[]; onDone: (msg: string) => void; onCancel: () => void }) {
   const day = plan.days[dayIdx];
@@ -144,6 +153,22 @@ function SessionRunner({ plan, dayIdx, logs, gyms, onDone, onCancel }: { plan: P
   const [swapFor, setSwapFor] = useState<number | null>(null);
   const [db, setDb] = useState<DbExercise[] | null>(null);
   const started = useRef(new Date().toISOString());
+  const [vprefs, setVprefs] = useState(loadVoicePrefs);
+  const setsRef = useRef(sets); setsRef.current = sets;
+  const lastXi = useRef(0);
+  const records = useRef(0);
+  const vex = day.exercises.map((_, xi) => {
+    const x = exAt(xi); const t = targetFor(x, logs, gym);
+    const row = sets[xi].find((q) => q.state === 'todo') ?? sets[xi][0];
+    const kg = Number(row?.kg) > 0 ? Number(row.kg) : null;
+    const hint = kg ? loadingHint(kg, x.equip ?? guessEquip(x.name), gym, x.name) : '';
+    const prev = [...logs].reverse().map((l) => l.exercises.find((e) => e.name.toLowerCase() === x.name.toLowerCase())).find(Boolean) as ExerciseLog | undefined;
+    return { name: x.name, sets: x.sets, reps: x.reps, restSec: x.restSec, kg, targetReps: Number(row?.reps) > 0 ? Number(row.reps) : null, loading: hint.startsWith('Lighter') ? '' : hint, note: x.note, why: t.why,
+      lastTime: prev ? prev.sets.filter((q) => !q.warmup).map((q) => `${q.reps ?? '?'}${q.kg ? ` at ${q.kg} kg` : ''}${q.missed ? ' (missed)' : ''}`).join(', ') : '' };
+  });
+  const lastNote = [...logs].reverse().find((l) => l.note)?.note;
+  const voice = useVoicePt({ prefs: vprefs, planName: plan.name, dayName: day.name, exercises: vex, lastNote });
+  useEffect(() => { if (vprefs.on) void voice.start(); }, [vprefs.on]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { localStorage.setItem('pt.effort', effort); }, [effort]);
   useEffect(() => { if (gymId) localStorage.setItem('pt.gym', gymId); }, [gymId]);
 
@@ -163,7 +188,9 @@ function SessionRunner({ plan, dayIdx, logs, gyms, onDone, onCancel }: { plan: P
     if (!rest) return;
     const t = setInterval(() => {
       const n = Date.now(); setNow(n);
-      if (n >= rest.until) { setRest(null); beep(); try { navigator.vibrate?.([200, 100, 200]); } catch { /* none */ } say('Rest over. Next set.'); }
+      const nx = nextTodo(setsRef.current, lastXi.current);
+      if (n >= rest.until) { setRest(null); beep(); try { navigator.vibrate?.([200, 100, 200]); } catch { /* none */ } say('Rest over. Next set.'); voice.restOver(nx); }
+      else voice.restTick(Math.ceil((rest.until - n) / 1000), rest.total, nx);
     }, 250);
     return () => clearInterval(t);
   }, [rest]);
@@ -172,24 +199,46 @@ function SessionRunner({ plan, dayIdx, logs, gyms, onDone, onCancel }: { plan: P
   useEffect(() => { let lock: { release: () => Promise<void> } | null = null; (navigator as Navigator & { wakeLock?: { request: (t: 'screen') => Promise<{ release: () => Promise<void> }> } }).wakeLock?.request('screen').then((l) => { lock = l; }, () => {}); return () => { lock?.release().catch(() => {}); }; }, []);
 
   const mark = (xi: number, si: number, state: 'done' | 'missed') => {
-    const cur = sets[xi][si];
-    setSets((all) => {
-      const n = all.map((r) => r.map((s) => ({ ...s })));
-      n[xi][si].state = state;
-      // After a missed set, suggest about 10% less for the next set of this exercise.
-      if (state === 'missed' && n[xi][si + 1] && n[xi][si + 1].state === 'todo' && Number(n[xi][si].kg) > 0) n[xi][si + 1].kg = String(Math.round(Number(n[xi][si].kg) * 0.9 * 2) / 2);
-      return n;
-    });
+    const all = setsRef.current;
+    const cur = all[xi][si];
+    if (!cur || cur.state !== 'todo') return;
+    const n = all.map((r) => r.map((s) => ({ ...s })));
+    n[xi][si].state = state;
+    // After a missed set, suggest about 10% less for the next set of this exercise.
+    let nextKg: number | null = null;
+    if (state === 'missed' && n[xi][si + 1] && n[xi][si + 1].state === 'todo' && Number(n[xi][si].kg) > 0) { nextKg = Math.round(Number(n[xi][si].kg) * 0.9 * 2) / 2; n[xi][si + 1].kg = String(nextKg); }
+    setSets(n); setsRef.current = n;
+    let recText: string | null = null;
     if (state === 'done') {
       const rec = isRecord(names[xi], { kg: cur.kg === '' ? null : Number(cur.kg), reps: cur.reps === '' ? null : Number(cur.reps) }, logs);
-      if (rec) { setToast(`New record on ${names[xi]}: ${rec === 'kg' ? `heaviest yet at ${cur.kg} kg` : `best estimated 1-rep max (${cur.reps} × ${cur.kg} kg)`}.`); say('New record!'); }
+      if (rec) { records.current++; recText = rec === 'kg' ? `Heaviest yet on ${names[xi]} at ${cur.kg} kilos` : `Best estimated one rep max on ${names[xi]}`; setToast(`New record on ${names[xi]}: ${rec === 'kg' ? `heaviest yet at ${cur.kg} kg` : `best estimated 1-rep max (${cur.reps} × ${cur.kg} kg)`}.`); say('New record!'); }
     }
     const ex = day.exercises[xi];
     const secs = restAfter(ex.restSec, state === 'missed');
-    const last = xi === day.exercises.length - 1 && si === sets[xi].length - 1;
-    if (secs > 0 && !last) { setRest({ until: Date.now() + secs * 1000, total: secs, missed: state === 'missed' }); setNow(Date.now()); }
+    const next = nextTodo(n, xi);
+    lastXi.current = next?.xi ?? xi;
+    if (secs > 0 && next) { setRest({ until: Date.now() + secs * 1000, total: secs, missed: state === 'missed' }); setNow(Date.now()); }
+    else if (!next) setRest(null);
     if (state === 'missed') say(`Missed set. Take ${secs} seconds to recover.`);
+    const flat = n.flat(), doneN2 = flat.filter((q) => q.state !== 'todo').length;
+    voice.afterSet({ xi, missed: state === 'missed', record: recText, restSec: secs, nextKg, next, doneN: doneN2, total: flat.length });
+    if (!next) {
+      const vol = flat.reduce((a, q) => a + (q.state === 'done' ? (Number(q.kg) || 0) * (Number(q.reps) || 0) : 0), 0);
+      voice.finish({ sets: flat.filter((q) => q.state === 'done').length, missed: flat.filter((q) => q.state === 'missed').length, volumeKg: vol, records: records.current, minutes: Math.max(1, Math.round((Date.now() - Date.parse(started.current)) / 60000)) });
+    }
   };
+  // Hands-free: what each spoken command does.
+  const cmdTarget = () => nextTodo(setsRef.current, lastXi.current);
+  const startSetAt = (xi: number, si: number) => { const s = setsRef.current[xi][si]; voice.startSet(xi, Number(s.reps) > 0 ? Number(s.reps) : null, () => mark(xi, si, 'done')); };
+  const voiceCmd = useVoicePtCommands(true, vprefs, {
+    done: () => { const t = cmdTarget(); if (t) mark(t.xi, t.si, 'done'); },
+    missed: () => { const t = cmdTarget(); if (t) mark(t.xi, t.si, 'missed'); },
+    skip: () => { if (rest) { setRest(null); voice.restOver(cmdTarget()); } },
+    more: () => { if (rest) setRest({ ...rest, until: rest.until + 30000, total: rest.total + 30 }); },
+    repeat: () => voice.repeat(),
+    next: () => voice.whatsNext(cmdTarget()),
+    start: () => { const t = cmdTarget(); if (t && !rest) startSetAt(t.xi, t.si); },
+  });
   const upd = (xi: number, si: number, k: 'reps' | 'kg' | 'rpe', v: string) => setSets((all) => all.map((r, i) => (i !== xi ? r : r.map((s, j) => (j !== si ? s : { ...s, [k]: v })))));
   const swapTo = (xi: number, name: string) => {
     const nm = name.trim(); if (!nm) return;
@@ -229,7 +278,17 @@ function SessionRunner({ plan, dayIdx, logs, gyms, onDone, onCancel }: { plan: P
           {gyms.length > 0 && <label>Gym <select value={gymId} onChange={(e) => changeGym(e.target.value)}>{gyms.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}</select></label>}
           <label>Effort <select value={effort} onChange={(e) => setEffort(e.target.value as Effort)}><option value="off">Off</option><option value="rpe">RPE (1-10)</option><option value="rir">Reps in reserve</option></select></label>
         </div>
+        <VoiceSettings prefs={vprefs} onChange={setVprefs} aiState={voice.aiState} />
+        {voiceCmd.status === 'listening' && <p className="muted small">🎙 Listening{voiceCmd.heard ? ` · heard “${voiceCmd.heard}”` : ''}</p>}
+        {voiceCmd.status === 'error' && <p className="muted small">Microphone blocked, so hands-free is off. Allow the microphone for this site to use it.</p>}
       </section>
+      {voice.counting && (
+        <div className="rest-timer count">
+          <div>{voice.counting.kind === 'hold' ? 'Hold' : `Rep ${voice.counting.n} of ${voice.counting.total}`}</div>
+          <div className="big">{voice.counting.kind === 'hold' ? `${voice.counting.n}s` : voice.counting.n}</div>
+          <div className="row"><button className="secondary" onClick={() => voice.stopCount()}>Stop counting</button></div>
+        </div>
+      )}
       {rest && (
         <div className={`rest-timer ${rest.missed ? 'recovery' : ''}`}>
           <div>{rest.missed ? 'Recovery rest' : 'Rest'}</div>
@@ -272,6 +331,7 @@ function SessionRunner({ plan, dayIdx, logs, gyms, onDone, onCancel }: { plan: P
                       {effort !== 'off' && <td><select className={`effort e${s.rpe ? Math.round(asRpe) : ''}`} value={s.rpe} onChange={(e) => upd(xi, si, 'rpe', e.target.value)} title={s.rpe ? EFFORT_HELP[Math.round(asRpe)] ?? '' : ''}><option value="">–</option>{(effort === 'rpe' ? [6, 7, 7.5, 8, 8.5, 9, 9.5, 10] : [4, 3, 2, 1, 0]).map((v) => <option key={v} value={v}>{v}</option>)}</select></td>}
                       <td className="row-actions">
                         {s.state === 'todo' ? <>
+                          {voice.on && (holdSeconds(x.reps) != null || vprefs.countReps) && si === sets[xi].findIndex((q) => q.state === 'todo') && !voice.counting && <button className="secondary" title={holdSeconds(x.reps) != null ? 'Counts the hold down and ticks it off' : 'Counts your reps out loud'} onClick={() => startSetAt(xi, si)}>▶ {holdSeconds(x.reps) != null ? 'Start hold' : 'Count'}</button>}
                           <button className="primary" onClick={() => mark(xi, si, 'done')}>✓ Done</button>
                           <button className="secondary" onClick={() => mark(xi, si, 'missed')}>✗ Missed</button>
                         </> : <button className="link" onClick={() => setSets((all) => all.map((r, i) => (i !== xi ? r : r.map((q, j) => (j !== si ? q : { ...q, state: 'todo' as const })))))}>{s.state === 'done' ? '✓ done' : '✗ missed'} · undo</button>}

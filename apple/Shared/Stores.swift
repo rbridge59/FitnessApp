@@ -18,7 +18,7 @@ final class FoodStore {
     var message = ""
 
     static let meals = ["Breakfast", "Lunch", "Dinner", "Snacks"]
-    static func meal(for d: Date) -> String {
+    nonisolated static func meal(for d: Date) -> String {
         let h = Calendar.current.component(.hour, from: d)
         return h < 11 ? "Breakfast" : h < 15 ? "Lunch" : (h >= 17 && h < 22) ? "Dinner" : "Snacks"
     }

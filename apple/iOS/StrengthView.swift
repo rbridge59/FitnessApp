@@ -27,6 +27,7 @@ enum StrengthLive {
 
     static func update() {
         let s = StrengthSession.shared
+        VoiceCoach.shared.sessionChanged(s)
         guard s.running else { endAll(); return }
         let content = ActivityContent(state: state(s), staleDate: nil)
         if let a = activity, a.activityState == .active {
@@ -84,6 +85,7 @@ struct StrengthView: View {
                         }
                     }
                 } header: { Text(plan.name) }
+                Section { VoiceCoachOptions() } footer: { Text("A coach in your ears: the session brief, each exercise and weight, rest countdowns, held planks counted down, and a wrap-up. Your music dips while it talks.") }
                 Section {
                     Button { StrengthLive.askForAlerts(); s.start(day: day, source: "phone") } label: {
                         Label("Start \(plan.days[safe: day]?.name ?? "")", systemImage: "dumbbell.fill").font(.headline)
@@ -102,6 +104,7 @@ private struct StrengthLiveScreen: View {
     @State private var note = ""
     @State private var confirmEnd = false
     @State private var swapName = ""
+    @State private var holdLeft: Int?
     var body: some View {
         List {
             Section {
@@ -133,6 +136,13 @@ private struct StrengthLiveScreen: View {
                         Text("Set \(si + 1) of \(it.sets.count) · plan \(it.ex.reps)").font(.subheadline)
                         Stepper(value: Binding(get: { row.reps }, set: { s.adjust(reps: $0) }), in: 0...100, step: 1) { Text("\(row.reps.r0) reps").font(.title3.bold()) }
                         Stepper(value: Binding(get: { row.kg }, set: { s.adjust(kg: $0) }), in: 0...500, step: 1.25) { Text("\(row.kg == row.kg.rounded() ? row.kg.r0 : row.kg.r1) kg").font(.title3.bold()) }
+                        if VoiceCoach.shared.on, VoiceCoach.shared.hold(it.ex.reps) != nil {
+                            if let left = holdLeft {
+                                HStack { Text("Hold \(left) s").font(.title2.bold()).monospacedDigit(); Spacer(); Button("Stop") { VoiceCoach.shared.stopHold() }.buttonStyle(.bordered) }
+                            } else {
+                                Button { VoiceCoach.shared.onHoldTick = { holdLeft = VoiceCoach.shared.holdLeft }; VoiceCoach.shared.startHold() } label: { Label("Start hold", systemImage: "timer") }.buttonStyle(.bordered)
+                            }
+                        }
                         HStack {
                             Button { s.complete(missed: true) } label: { Label("Missed", systemImage: "xmark") }.buttonStyle(.bordered)
                             Spacer()
@@ -158,6 +168,7 @@ private struct StrengthLiveScreen: View {
                     }
                 }
             }
+            Section { VoiceCoachOptions() }
             Section {
                 TextField("How did it go? (your coach sees this)", text: $note, axis: .vertical)
                 Button("Finish and save") { Task { await s.finish(note: note.isEmpty ? nil : note) } }.bold()

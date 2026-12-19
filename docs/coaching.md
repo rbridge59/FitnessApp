@@ -21,3 +21,24 @@ Paste format: one heading per day ("Day 1 - Push", "Legs:", "## Upper"), then li
 - **Exercise library**: 33 Pulse guides plus 871 exercises from the public-domain Free Exercise DB (`public/exdb/exercises.json`, photos proxied and cached by the server at `/api/exdb/img/<id>/<n>.jpg` in `DATA_DIR/exdb-img`).
 - **Body** page (#/body): weight from the scale, manual entries and Home Assistant (Withings/Garmin/Apple), 7-day average, goal line or hold band, 4-week rate and an ETA; progress photos (front/side/back, resized on the device, stored in `data/users/<id>/photos/`) with a before/after slider.
 - **iPhone and Watch**: see `apple/README.md` (Watch strength logging, Live Activity, widgets).
+
+## Voice PT (coach in your headphones)
+
+Tick **🎧 Voice PT** at the top of a PT session (web) or in **More › Strength sessions** (iPhone). The coach talks you through the whole session:
+
+- **Brief**: today's session, how many exercises and sets, roughly how long.
+- **Each exercise**: name, sets and target ("3 sets of 8 reps at 62 and a half kilos"), the plates for your gym ("20 kilos barbell plus 20 each side") and a form cue from the exercise library. New exercises are introduced during the rest before them so you can set up.
+- **Each set**: "Set 2 of 3", a second form cue, "Last set, make it count!" on the final one.
+- **After a set**: praise, or a calm word after a missed set and the new lighter weight; records are called out.
+- **Rest**: halfway on long rests, "10 seconds, get ready for rows", then 3, 2, 1 and straight into the next set.
+- **Holds** (planks etc., reps like `45s`): **▶ Start hold** counts it down and ticks the set off.
+- **Count my reps** (web option): ▶ Count says each rep at a steady tempo (2-5 s a rep), "One more, push!" near the end.
+- **Wrap-up**: sets, minutes, kilos lifted, records, missed sets.
+
+Options: coach style (Calm, Upbeat, Tough love), full coaching or just the essentials, voice and speed (web), and **Personal lines from the AI coach**: with `ANTHROPIC_API_KEY` set, the server (`POST /api/pt/voice`, `voiceCoachLines` in `server/ai.mjs`) writes the opening brief, two form cues per exercise and the sign-off from today's targets and last session. Without the key (or if it takes more than 8 seconds) the built-in lines are used.
+
+**Hands-free** (web, Chrome/Edge/Safari): say "done", "missed", "skip", "more time", "repeat", "what's next" or "start". The microphone ignores the coach's own voice.
+
+**Headphones and music**: the voice plays over your music. On the iPhone app, music dips while the coach talks and comes back up after, and "Keep talking when the phone is locked" keeps Pulse awake with a silent sound so rest cues still play with the phone in your pocket. In a web browser, a locked phone stops the page, so keep the screen on (the session already asks for that) or use the iPhone app.
+
+Code: `src/coach/voicePt.ts` (the script, tested in `src/__tests__/voicePt.test.ts`), `src/coach/speaker.ts`, `src/pt/VoiceCoach.tsx`, `apple/iOS/VoiceCoach.swift`.
