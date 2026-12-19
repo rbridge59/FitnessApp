@@ -836,3 +836,17 @@ select.effort.e6, select.effort.e7 { color: #6ee7a1; } select.effort.e8 { color:
 .voice-pt label { margin-right: 10px; }
 .voice-pt label.check { display: inline-flex; flex-direction: row; align-items: center; gap: 6px; }
 .voice-pt label.check input { width: auto; margin: 0; }
+
+/* Board-point calibration */
+.bp { display: grid; grid-template-columns: 1fr auto; gap: 20px; align-items: start; margin-top: 10px; }
+@media (max-width: 900px) { .bp { grid-template-columns: 1fr; } }
+.bp-pic { position: relative; line-height: 0; cursor: crosshair; user-select: none; max-width: 1000px; }
+.bp-pic img { width: 100%; border-radius: 6px; }
+.bp-pic svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.bp-loupe { position: absolute; border: 2px solid #ffd166; border-radius: 50%; background-repeat: no-repeat; pointer-events: none; box-shadow: 0 4px 16px rgba(0,0,0,.6); }
+.bp-loupe::before, .bp-loupe::after { content: ''; position: absolute; background: #ff2d2d; }
+.bp-loupe::before { left: 50%; top: 30%; bottom: 30%; width: 1px; }
+.bp-loupe::after { top: 50%; left: 30%; right: 30%; height: 1px; }
+.bp-list tr { cursor: pointer; }
+.bp-list tr.on td { color: #ffd166; }
+.bp-ask { min-height: 2.6em; font-size: 20px; }

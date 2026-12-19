@@ -4,7 +4,9 @@
 // k: lens barrel/pincushion term. h: when set, a general camera at any angle (e.g. in front of the board
 // looking at it), where u = (h0 x + h1 y + h2) / (h3 x + h4 y + 1); the side-on numbers are then unused.
 // dk: wide-angle lens bend, removed from the tip's (u, v) before the general model is used; iw/ih: picture size.
-export interface CamParams { cx: number; cy: number; phi: number; f: number; u0: number; k?: number; h?: number[]; dk?: number; iw?: number; ih?: number }
+// hv: set by board-point calibration, the row part of the camera's full view of the board, so with h it maps
+// a board point to (u, v): v = (hv0 x + hv1 y + hv2) / (h3 x + h4 y + 1). One camera can then place a dart alone.
+export interface CamParams { cx: number; cy: number; phi: number; f: number; u0: number; k?: number; h?: number[]; hv?: number[]; dk?: number; iw?: number; ih?: number }
 export interface CalPoint { x: number; y: number; u: number; v?: number }
 
 /** Straighten a tip's pixel column for a bent (wide-angle) lens. Needs the tip's row v too. */
@@ -218,6 +220,19 @@ export function calibrateCamera(pts: CalPoint[], imageWidth: number, imageHeight
 
 /** Best guess of a dart from each camera's pixel column: if the cameras disagree, trust the pair that agrees. */
 export function locate(cams: { params: CamParams; u: number; v?: number | null }[]): { x: number; y: number; spread: number } | null {
+  // Cameras calibrated from board points each place the dart by themselves (from the tip's column and row):
+  // average them, leaving out one that disagrees.
+  const pts = cams.flatMap((c) => (c.params.hv && c.v !== null && c.v !== undefined ? [boardPointAt(c.params, c.u, c.v)] : [])).filter((p): p is { x: number; y: number } => !!p);
+  if (pts.length >= 2 && pts.length === cams.length) {
+    const mean = (ps: { x: number; y: number }[]) => ({ x: ps.reduce((t, p) => t + p.x, 0) / ps.length, y: ps.reduce((t, p) => t + p.y, 0) / ps.length });
+    const spreadOf = (ps: { x: number; y: number }[], m: { x: number; y: number }) => Math.max(...ps.map((p) => Math.hypot(p.x - m.x, p.y - m.y)));
+    let use = pts, m = mean(use);
+    if (use.length >= 3 && spreadOf(use, m) > 6) {
+      const d = use.map((p) => Math.hypot(p.x - m.x, p.y - m.y));
+      use = use.filter((_, i) => i !== d.indexOf(Math.max(...d))); m = mean(use);
+    }
+    return { ...m, spread: spreadOf(use, m) };
+  }
   const rays = cams.map((c) => rayAt(c.params, c.u, c.v));
   const all = intersect(rays);
   if (!all || cams.length < 3 || all.spread < 4) return all;
@@ -227,4 +242,95 @@ export function locate(cams: { params: CamParams; u: number; v?: number | null }
     if (p && p.spread < best.spread && Math.hypot(p.x, p.y) < 240) best = p;
   }
   return best;
+}
+
+// ---------------- Board-point calibration ----------------
+// The board is flat, so what a camera sees of it is a 2D homography (board mm -> pixel), once the lens bend
+// is taken out. Clicking a few sharp points of the board (wire crossings, the bull) in each camera's picture
+// fixes it exactly, with no darts involved.
+
+/** Take the lens bend out of a pixel (u, v): the same correction as straighten(), for both coordinates. */
+export function undistort(dk: number, iw: number, ih: number, u: number, v: number): [number, number] {
+  const half = iw / 2, x = (u - half) / half, y = (v - ih / 2) / half, s = 1 + dk * (x * x + y * y);
+  return [half + (u - half) * s, ih / 2 + (v - ih / 2) * s];
+}
+/** Put the lens bend back (inverse of undistort), by fixed-point iteration. */
+export function distort(dk: number, iw: number, ih: number, U: number, V: number): [number, number] {
+  const half = iw / 2;
+  let u = U, v = V;
+  for (let i = 0; i < 20; i++) { const x = (u - half) / half, y = (v - ih / 2) / half, s = 1 + dk * (x * x + y * y); u = half + (U - half) / s; v = ih / 2 + (V - ih / 2) / s; }
+  return [u, v];
+}
+
+export interface BoardPoint { x: number; y: number; u: number; v: number }
+
+/** Least-squares homography board (mm) -> pixel from 4+ points, as [h (5), hv (3)] in mm units. */
+function fitHomography(pts: BoardPoint[]): { h: number[]; hv: number[] } | null {
+  if (pts.length < 4) return null;
+  const S = 170;
+  let w = pts.map(() => 1);
+  let g: number[] | null = null;
+  // Linear solve, then reweighted by each point's denominator so it approximates pixel error.
+  for (let round = 0; round < 4; round++) {
+    const rows: number[][] = [], rhs: number[] = [];
+    pts.forEach((p, i) => {
+      const x = p.x / S, y = p.y / S, k = 1 / w[i];
+      rows.push([x * k, y * k, k, 0, 0, 0, -p.u * x * k, -p.u * y * k]); rhs.push(p.u * k);
+      rows.push([0, 0, 0, x * k, y * k, k, -p.v * x * k, -p.v * y * k]); rhs.push(p.v * k);
+    });
+    const AtA = Array.from({ length: 8 }, (_, a) => Array.from({ length: 8 }, (_, b) => rows.reduce((t, r) => t + r[a] * r[b], 0) + (a === b ? 1e-9 : 0)));
+    const Atb = Array.from({ length: 8 }, (_, a) => rows.reduce((t, r, i) => t + r[a] * rhs[i], 0));
+    g = solve(AtA, Atb); if (!g) return null;
+    w = pts.map((p) => g![6] * p.x / S + g![7] * p.y / S + 1);
+    if (!w.every((d) => d > 0.05)) return null; // a point behind the camera: clicks are wrong
+  }
+  return { h: [g![0] / S, g![1] / S, g![2], g![6] / S, g![7] / S], hv: [g![3] / S, g![4] / S, g![5]] };
+}
+
+/** Where a board point (mm) shows up in the picture, lens bend included. */
+export function projectUV(c: CamParams, x: number, y: number): [number, number] | null {
+  if (!c.h || !c.hv) return null;
+  const h = c.h, d = h[3] * x + h[4] * y + 1; if (d <= 0) return null;
+  const U = (h[0] * x + h[1] * y + h[2]) / d, V = (c.hv[0] * x + c.hv[1] * y + c.hv[2]) / d;
+  return c.dk && c.iw && c.ih ? distort(c.dk, c.iw, c.ih, U, V) : [U, V];
+}
+
+/** The board point (mm) at pixel (u, v), for a camera calibrated from board points. */
+export function boardPointAt(c: CamParams, u: number, v: number): { x: number; y: number } | null {
+  if (!c.h || !c.hv) return null;
+  const [U, V] = c.dk && c.iw && c.ih ? undistort(c.dk, c.iw, c.ih, u, v) : [u, v];
+  const h = c.h, hv = c.hv;
+  // Solve [h0 - U h3, h1 - U h4] [x y]^T = U - h2 (and the same for V).
+  const a = h[0] - U * h[3], b = h[1] - U * h[4], e = U - h[2];
+  const p = hv[0] - V * h[3], q = hv[1] - V * h[4], r = V - hv[2];
+  const det = a * q - b * p; if (Math.abs(det) < 1e-12) return null;
+  return { x: (e * q - b * r) / det, y: (a * r - e * p) / det };
+}
+
+/**
+ * Calibrate a camera from board points clicked in its picture (4 or more; 6+ also lets it find the lens bend).
+ * err: each point's distance (px) from where the fitted view puts it.
+ */
+export function calibrateFromBoard(pts: BoardPoint[], imageWidth: number, imageHeight: number): { params: CamParams; rmsPx: number; err: number[] } {
+  if (pts.length < 4) throw new Error('Click at least 4 board points');
+  const residuals = (c: CamParams) => pts.map((p) => { const q = projectUV(c, p.x, p.y); return q ? Math.hypot(q[0] - p.u, q[1] - p.v) : 1e3; });
+  const rms = (e: number[]) => Math.sqrt(e.reduce((t, x) => t + x * x, 0) / e.length);
+  const make = (dk: number): { params: CamParams; err: number[] } | null => {
+    const use = dk ? pts.map((p) => { const [u, v] = undistort(dk, imageWidth, imageHeight, p.u, p.v); return { ...p, u, v }; }) : pts;
+    const f = fitHomography(use); if (!f) return null;
+    const params: CamParams = { cx: 0, cy: 0, phi: 0, f: 1, u0: 0, h: f.h, hv: f.hv, ...(dk ? { dk, iw: imageWidth, ih: imageHeight } : {}) };
+    return { params, err: residuals(params) };
+  };
+  const plain = make(0);
+  let best = plain;
+  if (pts.length >= 6) {
+    for (let i = 0; i <= 30; i++) {
+      const dk = Math.round((-0.3 + i * 0.02) * 100) / 100; if (!dk) continue;
+      const m = make(dk); if (m && (!best || rms(m.err) < rms(best.err))) best = m;
+    }
+    // Only bend the picture when it clearly helps.
+    if (plain && best !== plain && rms(best!.err) > rms(plain.err) * 0.85) best = plain;
+  }
+  if (!best) throw new Error("Those points don't make sense together. Check each one is on the right spot.");
+  return { params: best.params, rmsPx: rms(best.err), err: best.err };
 }
