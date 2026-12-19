@@ -11,18 +11,19 @@ import { elevationAt, positionAt } from '../sim/route';
 import { sunFor } from './sun';
 import { addLights, chaseCamera, createAthletes, skyDome, type Placement } from './scene3d';
 import type { ViewProps } from './Flyover';
+import { groundState, mostlyCovered, pickGround } from './tileGround';
 
 let keyCache: string | null | undefined;
 const getKey = async () => (keyCache !== undefined ? keyCache : (keyCache = await api<{ googleKey: string | null }>('/api/maps/config').then((r) => r.googleKey, () => null)));
 
-export function PhotorealView(props: ViewProps) {
+export function PhotorealView(props: ViewProps & { onTreeCover?: () => void }) {
   const el = useRef<HTMLDivElement>(null);
   const [credits, setCredits] = useState('');
   const live = useRef({ ...props, at: 0 });
   useEffect(() => { live.current = { ...props, at: performance.now() }; },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [props.distance, props.speedMs, props.cadence, props.mode, props.gradePct, props.others]);
-  const { route, kind, time, quality, onFail } = props;
+  const { route, kind, time, quality, onFail, onTreeCover } = props;
 
   useEffect(() => {
     const box = el.current; if (!box) return;
@@ -73,38 +74,43 @@ export function PhotorealView(props: ViewProps) {
       const ell = tiles.ellipsoid, v = new THREE.Vector3();
       const toScene = (lat: number, lon: number, h: number) => { tiles.group.updateMatrixWorld(); return ell.getCartographicToPosition((lat * Math.PI) / 180, (lon * Math.PI) / 180, h, v.clone()).applyMatrix4(tiles.group.matrixWorld); };
       const ray = new THREE.Raycaster(); const down = new THREE.Vector3(0, -1, 0);
-      const groundCache = new Map<number, number>(); // per 5 m of route: tile surface height in scene Y
       // Tiles use ellipsoid heights; routes use sea level. Around 50 m in the UK; the ray cast below corrects the rest.
       const geoid = 50;
+      // Per 5 m of route: offset from the route's height to the real ground (not the treetops: see tileGround.ts).
+      const offsetCache = new Map<number, number>();
+      const ground = groundState();
       // Finer tiles keep arriving (coarse ones cut under hills and valleys), so forget cached heights when new ones load.
-      let dirty = false, lastClear = 0;
+      let dirty = false, lastClear = 0, hinted = false;
       tiles.addEventListener('load-model', () => { dirty = true; });
-      // Always cast from well above where the route says the road is, and take the top surface. (Starting from an
-      // earlier hit could lock us under the ground if that hit came from a coarse tile.)
-      const groundAt = (d: number, p: THREE.Vector3) => {
+      // Cast from well above where the route says the road is and collect every surface below.
+      const offsetAt = (d: number, p: THREE.Vector3) => {
         const k = Math.round(d / 5);
-        const hit = groundCache.get(k);
+        const hit = offsetCache.get(k);
         if (hit !== undefined) return hit;
         ray.set(new THREE.Vector3(p.x, p.y + 2000, p.z), down);
         ray.far = 6000;
-        const h = ray.intersectObject(tiles.group, true)[0];
-        if (!h) return null;
-        groundCache.set(k, h.point.y); if (groundCache.size > 4000) groundCache.clear();
-        return h.point.y;
+        const hits = ray.intersectObject(tiles.group, true).map((h) => h.point.y);
+        if (!hits.length) return null;
+        const r = pickGround(ground, hits, p.y);
+        offsetCache.set(k, r.offset); if (offsetCache.size > 4000) offsetCache.clear();
+        if (!hinted && mostlyCovered(ground)) { hinted = true; onTreeCover?.(); }
+        return r.offset;
       };
-      let lastRay = 0, offset = 0; // smoothed difference between the route's height and the tiles' surface
+      let lastRay = 0, offset = 0; // smoothed difference between the route's height and the real ground
       const place = (d: number): Placement | null => {
         const a = positionAt(route, d), b = positionAt(route, Math.max(0, d - 6)), c = positionAt(route, Math.min(route.lengthM, d + 10));
         if (!a || !b || !c) return null;
         const pos = toScene(a.lat, a.lon, elevationAt(route, d) + geoid);
         const fwd = toScene(c.lat, c.lon, 0).sub(toScene(b.lat, b.lon, 0)); fwd.y = 0; fwd.normalize();
         const now = performance.now();
-        if (dirty && now - lastClear > 1000) { dirty = false; lastClear = now; groundCache.clear(); }
-        const expected = pos.y;
-        const cached = groundCache.get(Math.round(d / 5));
-        if (cached !== undefined) offset = cached - expected;
-        else if (now - lastRay > 60) { lastRay = now; const g = groundAt(d, pos); if (g !== null) offset = g - expected; }
-        pos.y = expected + offset;
+        if (dirty && now - lastClear > 1000) { dirty = false; lastClear = now; offsetCache.clear(); }
+        const cached = offsetCache.get(Math.round(d / 5));
+        let want = offset;
+        if (cached !== undefined) want = cached;
+        else if (now - lastRay > 60) { lastRay = now; const o = offsetAt(d, pos); if (o !== null) want = o; }
+        // Ease between samples so the runner never jumps.
+        offset += (want - offset) * 0.25;
+        pos.y += offset;
         return { pos, fwd };
       };
 
