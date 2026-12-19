@@ -39,3 +39,18 @@ export function positionOf(segment: number, ring: Ring): { x: number; y: number 
 export const CAL_MARKS: { segment: number; ring: Ring; label: string }[] = ([
   [25, 'bull'], [20, 'double'], [6, 'double'], [3, 'double'], [11, 'double'], [5, 'triple'], [15, 'triple'], [17, 'triple'], [9, 'triple'], [10, 'double'], [14, 'double'],
 ] as const).map(([segment, ring]) => ({ segment, ring, label: makeHit(segment, ring).label }));
+
+/**
+ * Sharp points to click in each camera's picture for board-point calibration: the bull, then where the
+ * outer wire of the double ring (and, nearer the middle, of the treble ring) meets the wire between two
+ * numbers, spread round the board. Points at two distances from the middle let the lens bend be measured.
+ */
+const wirePoint = (i: number, ring: 'double' | 'treble') => {
+  const a = ((9 + i * 18) * Math.PI) / 180, s1 = SEGMENTS[i], s2 = SEGMENTS[(i + 1) % 20], r = ring === 'double' ? R.doubleOut : R.tripleOut;
+  return { x: Math.sin(a) * r, y: Math.cos(a) * r, label: `${ring === 'double' ? 'Double' : 'Treble'} ${s1}/${s2}`, hint: `the outer edge of the ${ring} ring, on the wire between ${s1} and ${s2}` };
+};
+export const BOARD_POINTS: { x: number; y: number; label: string; hint: string }[] = [
+  { x: 0, y: 0, label: 'Bull', hint: 'the centre of the bull' },
+  ...[0, 2, 5, 7, 10, 12, 15, 17].map((i) => wirePoint(i, 'double')),
+  ...[3, 8, 13, 18].map((i) => wirePoint(i, 'treble')),
+];

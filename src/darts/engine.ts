@@ -1,6 +1,6 @@
 // Watches all cameras and turns changes into dart events.
 import { changed, findTip, restoredFraction, type CamSetup, type Gray } from './detect';
-import { intersect, rayAt, type CamParams } from './camModel';
+import { boardPointAt, locate, type CamParams } from './camModel';
 import type { CamFeed } from './cameras';
 
 export interface EngineCam { feed: CamFeed; setup: CamSetup; params?: CamParams }
@@ -86,13 +86,14 @@ export class DartEngine {
     this.lastTips = tips; this.lastRows = found.map((t) => t?.v ?? null);
     const seen = tips.filter((t) => t !== null).length;
     if (seen === 0) { this.ref = cur; return; } // tiny change (light flicker): adapt
-    const rays = tips.flatMap((u, i) => (u !== null && this.cams[i].params ? [rayAt(this.cams[i].params!, u, found[i]?.v)] : []));
-    let p = intersect(rays);
-    // With three cameras, one may be blocked by an earlier dart: drop the ray that disagrees most.
-    if (p && rays.length >= 3 && p.spread > 8) {
-      const dist = rays.map((r) => Math.abs((p!.x - r.ox) * r.dy - (p!.y - r.oy) * r.dx));
-      const worst = dist.indexOf(Math.max(...dist));
-      p = intersect(rays.filter((_, i) => i !== worst)) ?? p;
+    // Every camera that saw the tip and is calibrated: locate() crosses their lines, or with board-point
+    // calibration lets each camera place the dart, and leaves out one that disagrees (e.g. blocked by an earlier dart).
+    const seenBy = tips.flatMap((u, i) => (u !== null && this.cams[i].params ? [{ params: this.cams[i].params!, u, v: found[i]?.v }] : []));
+    let p = locate(seenBy);
+    // Only one camera saw it: a camera calibrated from board points can place the dart by itself.
+    if (!p && seenBy.length === 1 && seenBy[0].v !== null && seenBy[0].v !== undefined) {
+      const q = boardPointAt(seenBy[0].params, seenBy[0].u, seenBy[0].v);
+      if (q) p = { ...q, spread: 0 };
     }
     this.ref = cur;
     this.onEvent({ type: 'dart', tips, x: p?.x, y: p?.y, spread: p?.spread });
