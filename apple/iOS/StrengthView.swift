@@ -85,7 +85,6 @@ struct StrengthView: View {
                         }
                     }
                 } header: { Text(plan.name) }
-                Section { VoiceCoachOptions() } footer: { Text("A coach in your ears: the session brief, each exercise and weight, rest countdowns, held planks counted down, and a wrap-up. Your music dips while it talks.") }
                 Section {
                     Button { StrengthLive.askForAlerts(); s.start(day: day, source: "phone") } label: {
                         Label("Start \(plan.days[safe: day]?.name ?? "")", systemImage: "dumbbell.fill").font(.headline)
@@ -93,8 +92,13 @@ struct StrengthView: View {
                 } footer: { Text("Sets, rest and your next exercise show on the Lock Screen, where you can log a set or skip the rest without opening Pulse.") }
                 if !s.saved.isEmpty { Text(s.saved).foregroundStyle(Theme.recovery) }
             } else {
-                Text(s.loadError.isEmpty ? "Choose a plan in the web app under PT sessions and it appears here." : s.loadError).foregroundStyle(Theme.dim)
+                Section {
+                    Text(s.loadError.isEmpty ? "No PT plan yet. Pick one in the web app (PT sessions › Choose a programme, or build your own), then tap Refresh." : s.loadError).foregroundStyle(Theme.dim)
+                    if let url = URL(string: Settings.server + "/#/pt"), Settings.connected { Link(destination: url) { Label("Open PT sessions on the web", systemImage: "safari") } }
+                    Button { Task { await s.load(); day = s.nextDayIndex() } } label: { Label("Refresh", systemImage: "arrow.clockwise") }
+                }
             }
+            Section { VoiceCoachOptions() } header: { Text("Voice PT") } footer: { Text("A coach in your ears: the session brief, each exercise and weight, rest countdowns, held planks counted down, and a wrap-up. Your music dips while it talks.") }
         }
     }
 }
