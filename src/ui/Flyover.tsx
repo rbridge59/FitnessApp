@@ -50,12 +50,20 @@ export function Flyover({ route, distance, gradePct, mode, cadence, speedMs, kin
   const [quality, setQuality] = useState<Quality>(() => stored('gfx', ['high', 'balanced'] as const, 'high'));
   const [weather, setWeather] = useState<Weather>(() => stored('weather', ['clear', 'cloudy', 'rain', 'fog'] as const, 'clear'));
   const [notice, setNotice] = useState('');
-  const pick = (v: ViewStyle) => { localStorage.setItem('mapLook', v); setView(v); setNotice(''); };
+  const [treeHint, setTreeHint] = useState(false);
+  const pick = (v: ViewStyle) => { localStorage.setItem('mapLook', v); setView(v); setNotice(''); setTreeHint(false); };
   const props: ViewProps = { route, distance, gradePct, mode, cadence, speedMs, kind, others, time, quality, onFail: (why) => { const n: ViewStyle = view === 'cartoon' ? 'satellite' : 'cartoon'; localStorage.setItem('mapLook', n); setView(n); setNotice(why); } };
   return (
     <>
-      {view === 'photoreal' ? <PhotorealView key="p" {...props} /> : view === 'world' ? <WorldView key="w" {...props} weather={weather} /> : <MapView key={view} look={view} {...props} />}
+      {view === 'photoreal' ? <PhotorealView key="p" {...props} onTreeCover={() => setTreeHint(true)} /> : view === 'world' ? <WorldView key="w" {...props} weather={weather} /> : <MapView key={view} look={view} {...props} />}
       {notice && <div className="map-notice" onClick={() => setNotice('')}>{notice}</div>}
+      {treeHint && view === 'photoreal' && (
+        <div className="map-notice">
+          Trees cover this path in Google's 3D, so the ground under them can't be shown.{' '}
+          <button className="secondary" onClick={() => pick('world')}>Switch to Game world</button>{' '}
+          <button className="secondary" onClick={() => setTreeHint(false)}>✕</button>
+        </div>
+      )}
       <div className="view-controls">
         <select value={view} onChange={(e) => pick(e.target.value as ViewStyle)} title="View">{VIEWS.map((v) => <option key={v.id} value={v.id}>{v.label}</option>)}</select>
         <select value={time} onChange={(e) => { localStorage.setItem('viewTime', e.target.value); setTime(e.target.value as TimeOfDay); }} title="Time of day">{TIMES.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}</select>
