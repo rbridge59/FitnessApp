@@ -4,6 +4,8 @@
 // timestamped series under the same sensor ids Home Assistant uses, so the Health page, scores, goals and
 // alerts work unchanged whichever way the data arrives.
 
+import { WEARABLE_CATALOG } from './wearables.mjs';
+
 const DAY = 86400_000;
 const KEEP_DAYS = 400;
 
@@ -69,6 +71,8 @@ export const CATALOG = {
   'sensor.apple_sleep_rem': { name: 'REM sleep', unit: 'min', source: 'apple', daily: true },
   'sensor.apple_sleep_awake': { name: 'Awake', unit: 'min', source: 'apple', daily: true },
   'sensor.apple_dietary_energy': { name: 'Dietary energy', unit: 'kcal', source: 'apple', daily: true },
+  // Oura, Fitbit, Polar and Intervals.icu (see wearables.mjs)
+  ...WEARABLE_CATALOG,
 };
 
 /** The Pulse app sends short keys; each maps to one Apple sensor. */

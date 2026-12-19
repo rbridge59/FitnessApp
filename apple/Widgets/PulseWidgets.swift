@@ -11,6 +11,7 @@ struct PulseWidgets: WidgetBundle {
     var body: some Widget {
         StrengthLiveActivity()
         NextSessionWidget()
+        FastingWidget()
     }
 }
 

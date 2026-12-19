@@ -2,14 +2,17 @@
 // or type it in. Totals are shown against a daily calorie target.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { BrowserMultiFormatReader, type IScannerControls } from '@zxing/browser';
-import { api, postOrQueue, type FoodEntry } from '../api';
+import { api, postOrQueue, type FoodEntry, type Nutrients } from '../api';
+import { SearchAdd, MealsPanel, NutrientsPanel } from '../food/FoodExtras';
+import { offPer100, scale } from '../food/nutrients';
+import { featureOn, useFeatures } from '../features';
 
 const MEALS = ['Breakfast', 'Lunch', 'Dinner', 'Snacks'] as const;
 const mealFor = (d: Date) => { const h = d.getHours(); return h < 11 ? 'Breakfast' : h < 15 ? 'Lunch' : h >= 17 && h < 22 ? 'Dinner' : 'Snacks'; };
 const sameDay = (a: Date, b: Date) => a.toDateString() === b.toDateString();
 const r0 = (v?: number) => Math.round(v ?? 0);
 
-interface Product { code: string; name: string; per100: { kcal: number; protein: number; carbs: number; fat: number }; servingG?: number; image?: string }
+interface Product { code: string; name: string; per100: { kcal: number; protein: number; carbs: number; fat: number }; full: Nutrients; servingG?: number; image?: string }
 
 /** Look a barcode up on Open Food Facts (free, open database). */
 export async function lookupBarcode(code: string): Promise<Product | null> {
@@ -22,7 +25,7 @@ export async function lookupBarcode(code: string): Promise<Product | null> {
   if (kcal === undefined) return null;
   return {
     code, name: [j.product.brands?.split(',')[0], j.product.product_name].filter(Boolean).join(' ') || `Product ${code}`,
-    per100: { kcal, protein: n.proteins_100g ?? 0, carbs: n.carbohydrates_100g ?? 0, fat: n.fat_100g ?? 0 },
+    per100: { kcal, protein: n.proteins_100g ?? 0, carbs: n.carbohydrates_100g ?? 0, fat: n.fat_100g ?? 0 }, full: offPer100(n),
     servingG: Number(j.product.serving_quantity) || undefined, image: j.product.image_front_small_url,
   };
 }
@@ -36,13 +39,18 @@ export async function shrink(file: File, max = 1280): Promise<string> {
   return c.toDataURL('image/jpeg', 0.82).split(',')[1];
 }
 
+const ymdLocal = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
 export function FoodView({ target: given }: { target?: number }) {
+  useFeatures();
+  const [version, setVersion] = useState(0);
+  const [saveFrom, setSaveFrom] = useState<{ name: string; items: FoodEntry[] } | null>(null);
   const [day, setDay] = useState(new Date());
   const [fetched, setFetched] = useState<number | undefined>();
   useEffect(() => { if (given === undefined) api<{ calorieTarget?: number }>('/api/insights').then((r) => setFetched(r.calorieTarget), () => {}); }, [given]);
   const target = given ?? fetched;
   const [entries, setEntries] = useState<FoodEntry[]>([]);
-  const [mode, setMode] = useState<'' | 'scan' | 'photo' | 'manual'>('');
+  const [mode, setMode] = useState<'' | 'scan' | 'photo' | 'manual' | 'search' | 'meals'>('');
   const [msg, setMsg] = useState('');
   const load = useCallback(() => api<{ entries: FoodEntry[] }>('/api/log/food?days=60').then((r) => setEntries(r.entries), (e) => setMsg(e.message)), []);
   useEffect(() => { load(); }, [load]);
@@ -51,10 +59,14 @@ export function FoodView({ target: given }: { target?: number }) {
     const when = new Date(day); if (sameDay(day, new Date())) when.setTime(Date.now()); else when.setHours(12, 0, 0, 0);
     const entry: FoodEntry = { time: e.time ?? when.toISOString(), meal: e.meal ?? mealFor(when), ...e } as FoodEntry;
     const r = await postOrQueue('/api/log/food', entry);
-    setEntries((l) => [entry, ...l]);
+    setEntries((l) => [entry, ...l]); setVersion((v) => v + 1);
     setMsg(r === 'queued' ? `Added ${entry.name} on this device; it will sync when the server is back.` : `Added ${entry.name}.`);
   };
-  const remove = async (e: FoodEntry) => { await api(`/api/log/food?time=${encodeURIComponent(e.time)}`, { method: 'DELETE' }); setEntries((l) => l.filter((x) => x.time !== e.time)); };
+  const remove = async (e: FoodEntry) => { await api(`/api/log/food?time=${encodeURIComponent(e.time)}`, { method: 'DELETE' }); setEntries((l) => l.filter((x) => x.time !== e.time)); setVersion((v) => v + 1); };
+  const logMeal = async (id: string, servings: number) => {
+    const when = new Date(day); if (sameDay(day, new Date())) when.setTime(Date.now()); else when.setHours(12, 0, 0, 0);
+    try { await api(`/api/food/meals/${id}/log`, { method: 'POST', body: { servings, time: when.toISOString(), meal: mealFor(when) } }); setMsg('Added.'); setMode(''); void load(); setVersion((v) => v + 1); } catch (x) { setMsg((x as Error).message); }
+  };
 
   const todays = entries.filter((e) => sameDay(new Date(e.time), day));
   const tot = todays.reduce((a, e) => ({ kcal: a.kcal + e.kcal, protein: a.protein + (e.protein ?? 0), carbs: a.carbs + (e.carbs ?? 0), fat: a.fat + (e.fat ?? 0) }), { kcal: 0, protein: 0, carbs: 0, fat: 0 });
@@ -73,10 +85,14 @@ export function FoodView({ target: given }: { target?: number }) {
           <p className="muted">Protein {r0(tot.protein)} g · Carbs {r0(tot.carbs)} g · Fat {r0(tot.fat)} g</p>
         </div>
         <div className="food-actions">
+          <button className="primary" onClick={() => setMode(mode === 'search' ? '' : 'search')}>🔎 Search</button>
           <button className="primary" onClick={() => setMode(mode === 'scan' ? '' : 'scan')}>📷 Scan barcode</button>
           <button className="primary" onClick={() => setMode(mode === 'photo' ? '' : 'photo')}>🍽️ Photo of meal</button>
           <button className="secondary" onClick={() => setMode(mode === 'manual' ? '' : 'manual')}>✏️ Type it in</button>
+          {featureOn('recipes') && <button className="secondary" onClick={() => { setSaveFrom(null); setMode(mode === 'meals' ? '' : 'meals'); }}>🍲 Meals and recipes</button>}
         </div>
+        {mode === 'search' && <SearchAdd onAdd={(e) => { void add(e); setMode(''); }} onLogMeal={logMeal} />}
+        {mode === 'meals' && <MealsPanel key={saveFrom?.name ?? 'list'} saveFrom={saveFrom} onLogged={(m) => { setMsg(m); setMode(''); void load(); setVersion((v) => v + 1); }} />}
         {mode === 'scan' && <BarcodeAdd onAdd={(e) => { add(e); setMode(''); }} />}
         {mode === 'photo' && <PhotoAdd onAdd={add} onDone={() => setMode('')} />}
         {mode === 'manual' && <ManualAdd onAdd={(e) => { add(e); setMode(''); }} />}
@@ -88,7 +104,8 @@ export function FoodView({ target: given }: { target?: number }) {
         if (!list.length) return null;
         return (
           <div key={m} className="panel">
-            <h4>{m} <span className="muted">· {r0(list.reduce((a, e) => a + e.kcal, 0))} kcal</span></h4>
+            <h4>{m} <span className="muted">· {r0(list.reduce((a, e) => a + e.kcal, 0))} kcal</span>
+              {featureOn('recipes') && list.length > 1 && <button className="link small" onClick={() => { setSaveFrom({ name: `My usual ${m.toLowerCase()}`, items: list }); setMode('meals'); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>Save as a meal</button>}</h4>
             <table className="steps food-table"><tbody>{list.map((e) => (
               <tr key={e.time}><td>{e.name}{e.grams ? <span className="muted"> · {e.grams} g</span> : null}{e.source === 'photo' ? <span className="muted"> · estimate</span> : null}</td><td>{r0(e.kcal)} kcal</td><td className="muted">P {r0(e.protein)} · C {r0(e.carbs)} · F {r0(e.fat)}</td><td><button className="secondary" onClick={() => remove(e)}>✕</button></td></tr>
             ))}</tbody></table>
@@ -96,13 +113,15 @@ export function FoodView({ target: given }: { target?: number }) {
         );
       })}
 
+      <NutrientsPanel day={ymdLocal(day)} version={version} />
+
       {recent.length > 0 && (
         <div className="panel">
           <h4>Add again</h4>
-          <div className="chips">{recent.map((e) => <button key={e.name} className="secondary" onClick={() => add({ name: e.name, kcal: e.kcal, protein: e.protein, carbs: e.carbs, fat: e.fat, grams: e.grams, source: e.source, barcode: e.barcode })}>{e.name} · {r0(e.kcal)}</button>)}</div>
+          <div className="chips">{recent.map((e) => <button key={e.name} className="secondary" onClick={() => { const { time: _t, meal: _m, ...rest } = e; void add(rest); }}>{e.name} · {r0(e.kcal)}</button>)}</div>
         </div>
       )}
-      <p className="muted small">Barcode data from Open Food Facts. Meal photos are estimates; check portions.</p>
+      <p className="muted small">Food data from Open Food Facts and USDA FoodData Central. Meal photos are estimates; check portions.</p>
     </div>
   );
 }
@@ -151,7 +170,7 @@ function BarcodeAdd({ onAdd }: { onAdd: (e: Omit<FoodEntry, 'time'>) => void }) 
               {product.servingG && <button className="secondary" onClick={() => setGrams(product.servingG!)}>1 serving ({product.servingG} g)</button>}
             </div>
             <p>{r0(product.per100.kcal * k)} kcal · P {r0(product.per100.protein * k)} · C {r0(product.per100.carbs * k)} · F {r0(product.per100.fat * k)}</p>
-            <button className="primary" onClick={() => onAdd({ name: product.name, kcal: product.per100.kcal * k, protein: product.per100.protein * k, carbs: product.per100.carbs * k, fat: product.per100.fat * k, grams, source: 'barcode', barcode: product.code })}>Add</button>
+            <button className="primary" onClick={() => onAdd({ ...scale(product.full, grams), name: product.name, kcal: product.per100.kcal * k, protein: product.per100.protein * k, carbs: product.per100.carbs * k, fat: product.per100.fat * k, grams, source: 'barcode', barcode: product.code })}>Add</button>
             <button className="secondary" onClick={() => { setProduct(null); setStatus('Point the camera at the barcode.'); }}>Scan another</button>
           </div>
         </div>

@@ -224,3 +224,42 @@ export async function doctorChat({ history, context }) {
   check(response);
   return response.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim();
 }
+
+const RecipeEstimate = z.object({
+  items: z.array(z.object({
+    name: z.string(), grams: z.number(), kcal: z.number(), protein: z.number(), carbs: z.number(), fat: z.number(),
+    fibre: z.number(), sugars: z.number(), satFat: z.number(), salt: z.number(),
+  })),
+  note: z.string(),
+});
+
+/** Nutrition for each ingredient line of a recipe (used when the recipe page doesn't give nutrition). */
+export async function recipeEstimate({ name, servings, ingredients }) {
+  const response = await getClient().messages.parse({
+    model: MODEL,
+    max_tokens: 8000,
+    output_config: { effort: 'low', format: zodOutputFormat(RecipeEstimate) },
+    system: 'You estimate nutrition for recipe ingredients for a personal UK food log. For each ingredient line give a short food name, its weight in grams (convert cups, spoons and "1 onion" to realistic grams), and kcal, protein, carbs, fat, fibre, sugars, saturated fat and salt in grams for that amount, using standard UK/USDA composition values. Skip water, salt "to taste" and garnishes under 5 kcal. Totals are for the whole recipe, not per serving. Mention any big guesses in the note.',
+    messages: [{ role: 'user', content: `Recipe: ${name} (serves ${servings})\nIngredients:\n${ingredients.join('\n')}` }],
+  });
+  check(response);
+  if (!response.parsed_output) throw new Error('The AI reply could not be read.');
+  return response.parsed_output;
+}
+
+const Translation = z.object({ translations: z.array(z.string()) });
+
+/** Translate short UI strings (keeps numbers, units, emoji and placeholders like {name} as they are). */
+export async function translateStrings(language, strings) {
+  const response = await getClient().messages.parse({
+    model: MODEL,
+    max_tokens: 16000,
+    output_config: { effort: 'low', format: zodOutputFormat(Translation) },
+    system: `You translate the interface of a fitness and health app from British English into ${language}. Translate each string in order and return exactly as many strings. Keep them short and natural for app buttons and labels. Do not translate brand names (Pulse, Garmin, Withings, Strava, KICKR, Zwift, Oura, Fitbit, Polar, Hevy, Apple Health, Home Assistant, Claude), units, numbers, emoji, or anything in {curly braces}. If a string is only a number, symbol or brand, return it unchanged.`,
+    messages: [{ role: 'user', content: JSON.stringify(strings) }],
+  });
+  check(response);
+  const out = response.parsed_output?.translations;
+  if (!out || out.length !== strings.length) throw new Error('The translation came back incomplete.');
+  return out;
+}

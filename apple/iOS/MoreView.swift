@@ -1,11 +1,16 @@
 import SwiftUI
 
 struct MoreView: View {
+    @State private var features = Features.shared
     var body: some View {
         List {
             Section {
-                NavigationLink { StrengthView() } label: { Label("Strength sessions", systemImage: "dumbbell.fill") }
-                NavigationLink { OutdoorListView() } label: { Label("Outdoor walks, runs and rides", systemImage: "map.fill") }
+                if features.isOn("pt") { NavigationLink { StrengthView() } label: { Label("Strength sessions", systemImage: "dumbbell.fill") } }
+                if features.isOn("outdoor") { NavigationLink { OutdoorListView() } label: { Label("Outdoor walks, runs and rides", systemImage: "map.fill") } }
+            }
+            Section {
+                if features.isOn("fasting") { NavigationLink { FastingView() } label: { Label("Fasting", systemImage: "timer") } }
+                if features.isOn("meds") { NavigationLink { MedsListView() } label: { Label("Medicines and supplements", systemImage: "pills.fill") } }
             }
             Section {
                 NavigationLink { JournalView() } label: { Label("Journal", systemImage: "book.closed.fill") }
@@ -14,6 +19,7 @@ struct MoreView: View {
             }
             Section {
                 NavigationLink { SettingsView() } label: { Label("Settings", systemImage: "gearshape.fill") }
+                NavigationLink { FeatureSettingsView() } label: { Label("Features on and off", systemImage: "switch.2") }
             }
         }
         .scrollContentBackground(.hidden)

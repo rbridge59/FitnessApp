@@ -63,6 +63,10 @@ struct FoodEntry: Codable, Identifiable, Hashable {
     var grams: Double?
     var meal: String?
     var processedScore: Int?
+    // Extra nutrients from food search, saved meals and recipes (same names as the web app).
+    var fibre, sugars, satFat, salt, potassium, calcium, iron, magnesium, zinc, vitA, vitC, vitD, b12, folate: Double?
+    var mealId: String?
+    var servings: Double?
     var date: Date { ISO8601.parse(time) ?? .now }
 }
 

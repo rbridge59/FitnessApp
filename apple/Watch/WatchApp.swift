@@ -1,13 +1,14 @@
 import SwiftUI
 import Charts
+import WidgetKit
 
 @main
 struct PulseWatchApp: App {
     @Environment(\.scenePhase) private var phase
-    init() { PhoneLink.shared.start() }
+    init() { PhoneLink.shared.start(); SharedState.reloadWidgets = { WidgetCenter.shared.reloadAllTimelines() } }
     var body: some Scene {
         WindowGroup { WatchRoot() }
-            .onChange(of: phase) { _, p in if p == .active { Task { await HealthModel.shared.refresh() } } }
+            .onChange(of: phase) { _, p in if p == .active { Task { await Features.shared.load(); await HealthModel.shared.refresh() } } }
     }
 }
 
@@ -15,6 +16,7 @@ struct WatchRoot: View {
     @State private var model = HealthModel.shared
     @State private var outdoor = OutdoorRecorder.shared
     @State private var strength = StrengthSession.shared
+    @State private var features = Features.shared
     var body: some View {
         if outdoor.state != .idle && outdoor.state != .starting {
             OutdoorLiveView()
@@ -30,11 +32,13 @@ struct WatchRoot: View {
             NavigationStack {
                 TabView {
                     ScoresPage()
-                    OutdoorStartPage()
-                    StrengthStartPage()
+                    if features.isOn("outdoor") { OutdoorStartPage() }
+                    if features.isOn("pt") { StrengthStartPage() }
                     EnergyPage()
-                    FoodPage()
-                    CheckPage()
+                    if features.isOn("meds") { MedsWatchPage() }
+                    if features.isOn("fasting") { FastingWatchPage() }
+                    if features.isOn("food") { FoodPage() }
+                    if features.isOn("scan") { CheckPage() }
                 }
                 .tabViewStyle(.verticalPage)
             }

@@ -82,6 +82,9 @@ targets:
       properties:
         com.apple.developer.healthkit: true
         com.apple.developer.healthkit.access: []
+        com.apple.security.application-groups: [group.uk.co.russellbridge.pulse]
+    dependencies:
+      - target: PulseWatchWidgets
     info:
       path: Watch/Info.plist
       properties:
@@ -98,3 +101,23 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: uk.co.russellbridge.pulse.watchkitapp
         TARGETED_DEVICE_FAMILY: "4"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+  PulseWatchWidgets:
+    type: app-extension
+    platform: watchOS
+    sources:
+      - path: WatchWidgets
+      - path: Widgets/FastingWidget.swift
+    entitlements:
+      path: WatchWidgets/PulseWatchWidgets.entitlements
+      properties:
+        com.apple.security.application-groups: [group.uk.co.russellbridge.pulse]
+    info:
+      path: WatchWidgets/Info.plist
+      properties:
+        CFBundleDisplayName: Pulse
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: uk.co.russellbridge.pulse.watchkitapp.widgets
+        TARGETED_DEVICE_FAMILY: "4"

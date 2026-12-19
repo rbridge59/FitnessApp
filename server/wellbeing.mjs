@@ -2,12 +2,12 @@
 
 /** Home Assistant sensors to use for each signal, best first (same idea as the Health page). */
 export const PATTERNS = {
-  rhr: [/^sensor\.garmin_connect_resting_heart_rate$/, /^sensor\.apple_resting_heart_rate$/],
-  hrv: [/garmin_connect_.*hrv.*(last_night|average)/, /garmin_connect_.*hrv/, /^sensor\.apple_hrv$/],
-  sleep: [/garmin_connect_sleep_duration/, /garmin_connect_sleeping_time/, /^sensor\.apple_sleep_hours$/, /withings_total_sleep/],
-  sleepScore: [/^sensor\.garmin_connect_sleep_score$/, /withings_sleep_score/],
-  steps: [/^sensor\.garmin_connect_steps$/, /^sensor\.apple_steps$/],
-  weight: [/^sensor\.withings_weight$/, /^sensor\.apple_weight$/, /^sensor\.garmin_connect_weight$/],
+  rhr: [/^sensor\.garmin_connect_resting_heart_rate$/, /^sensor\.apple_resting_heart_rate$/, /^sensor\.(oura|fitbit|polar|intervals)_resting_heart_rate$/],
+  hrv: [/garmin_connect_.*hrv.*(last_night|average)/, /garmin_connect_.*hrv/, /^sensor\.apple_hrv$/, /^sensor\.(oura|fitbit|polar|intervals)_hrv$/],
+  sleep: [/garmin_connect_sleep_duration/, /garmin_connect_sleeping_time/, /^sensor\.apple_sleep_hours$/, /withings_total_sleep/, /^sensor\.(oura|fitbit|polar|intervals)_sleep_duration$/],
+  sleepScore: [/^sensor\.garmin_connect_sleep_score$/, /withings_sleep_score/, /^sensor\.(oura|polar|intervals)_sleep_score$/],
+  steps: [/^sensor\.garmin_connect_steps$/, /^sensor\.apple_steps$/, /^sensor\.(oura|fitbit|intervals)_steps$/],
+  weight: [/^sensor\.withings_weight$/, /^sensor\.apple_weight$/, /^sensor\.garmin_connect_weight$/, /^sensor\.(fitbit|intervals)_weight$/],
   battery: [/^sensor\.garmin_connect_body_battery$/, /garmin_connect_body_battery_most_recent/],
   kcalIn: [/^sensor\.apple_dietary_energy/, /apple_.*dietary_energy/],
 };
@@ -170,6 +170,8 @@ export const ALERTS = {
   inactive: 'No workouts for a few days',
   goalBehind: 'Behind on a weekly goal',
   weekly: 'Weekly summary ready (Sunday evening)',
+  meds: 'Medicine and supplement reminders (and low stock)',
+  fasting: 'Fast complete',
   checkin: 'Daily mood check-in reminder',
   planAdapt: "My week: today's session changed for your recovery (morning)",
   weeklyReport: 'My week: weekly training report (Monday morning)',
