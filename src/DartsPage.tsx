@@ -1,20 +1,22 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { CamFeed, cameraNames, listCameras } from './darts/cameras';
 import { DartEngine, type EngineEvent } from './darts/engine';
-import { calibrateCamera, intersect, rayAt, type CamParams } from './darts/camModel';
+import { calibrateCamera, calibrateFromBoard, intersect, projectUV, rayAt, type CamParams } from './darts/camModel';
 import type { CamSetup } from './darts/detect';
-import { CAL_MARKS, positionOf, scoreAt, type Hit } from './darts/board';
+import { BOARD_POINTS, CAL_MARKS, R, positionOf, scoreAt, type Hit } from './darts/board';
 import { DartBoard, type Marker } from './darts/Board';
 import {
   CRICKET_TARGETS, checkout, endTurn, newAtc, newCricket, newX01, throwDart, x01Average, x01Live, type GameState,
 } from './darts/games';
 
-interface SavedCam { deviceId: string; setup: CamSetup; params?: CamParams; rms?: number; width?: number } // width: picture width the calibration was made at
+type Click = { u: number; v: number } | null;
+// width: picture width the calibration was made at. clicks: board points clicked for board-point calibration (pixels at that width).
+interface SavedCam { deviceId: string; setup: CamSetup; params?: CamParams; rms?: number; width?: number; clicks?: Click[] }
 /** A calibration made at one picture width, used at another (pixel positions scale with the width). */
 const scaleParams = (p: CamParams | undefined, from: number, to: number): CamParams | undefined => {
   if (!p || from === to) return p;
   const s = to / from;
-  return { ...p, f: p.f * s, u0: p.u0 * s, h: p.h ? [p.h[0] * s, p.h[1] * s, p.h[2] * s, p.h[3], p.h[4]] : undefined, iw: p.iw && p.iw * s, ih: p.ih && p.ih * s };
+  return { ...p, f: p.f * s, u0: p.u0 * s, h: p.h ? [p.h[0] * s, p.h[1] * s, p.h[2] * s, p.h[3], p.h[4]] : undefined, hv: p.hv ? p.hv.map((x) => x * s) : undefined, iw: p.iw && p.iw * s, ih: p.ih && p.ih * s };
 };
 const DEFAULT_SETUP: CamSetup = { surfaceY: 0.62, band: 0.4, up: true };
 const SLOTS = 3;
@@ -108,7 +110,8 @@ export function DartsPage() {
       {error && <p className="warn" onClick={() => setError('')}>{error}</p>}
       {tab === 'cameras' && <CamerasTab devices={devices} feeds={feeds} saved={saved} onFind={findCameras} onPick={pickCamera} onSetup={setSetup} engine={engine} />}
       {tab === 'calibrate' && <CalibrateTab handler={handler} engine={engine} slots={slotsInEngine} feeds={feeds} saved={saved}
-        onSolved={(params) => setSaved((s) => s.map((x, i) => (x && params[i] ? { ...x, params: params[i]!.params, rms: params[i]!.rms, width: feeds[i]?.width } : x)))} />}
+        onSolved={(params) => setSaved((s) => s.map((x, i) => (x && params[i] ? { ...x, params: params[i]!.params, rms: params[i]!.rms, width: feeds[i]?.width } : x)))}
+        onBoardSaved={(slot, params, rms, clicks, width) => setSaved((s) => s.map((x, i) => (x && i === slot ? { ...x, params, rms, width, clicks } : x)))} />}
       {tab === 'play' && <PlayTab handler={handler} auto={calibrated} engine={engine} />}
     </>
   );
@@ -188,7 +191,150 @@ function snap(feed: CamFeed | null, setup: CamSetup | undefined, u: number | nul
 }
 
 // ---------------- Calibrate (screen) ----------------
-function CalibrateTab({ handler, engine, slots, feeds, saved, onSolved }: {
+function CalibrateTab(props: {
+  handler: React.RefObject<(e: EngineEvent) => void>; engine: React.RefObject<DartEngine | null>; slots: number[];
+  feeds: (CamFeed | null)[]; saved: (SavedCam | null)[]; onSolved: (p: ({ params: CamParams; rms: number } | null)[]) => void;
+  onBoardSaved: (slot: number, params: CamParams, rms: number, clicks: Click[], width: number) => void;
+}) {
+  const [mode, setMode] = useState<'board' | 'darts'>('board');
+  return (
+    <>
+      <nav className="subtabs">
+        <button className={mode === 'board' ? 'on' : ''} onClick={() => setMode('board')}>Click the board (recommended)</button>
+        <button className={mode === 'darts' ? 'on' : ''} onClick={() => setMode('darts')}>With darts</button>
+      </nav>
+      {mode === 'board' ? <BoardPointsCal slots={props.slots} feeds={props.feeds} saved={props.saved} onSave={props.onBoardSaved} /> : <DartCalibration {...props} />}
+    </>
+  );
+}
+
+/** A still picture from a camera at the size the app analyses. */
+function still(feed: CamFeed | null): { src: string; w: number; h: number } | null {
+  if (!feed?.ready) return null;
+  const w = feed.width, h = feed.height, c = document.createElement('canvas'); c.width = w; c.height = h;
+  c.getContext('2d')!.drawImage(feed.video, 0, 0, w, h);
+  return { src: c.toDataURL('image/jpeg', 0.92), w, h };
+}
+
+/** Board-point calibration: click the bull and wire crossings in each camera's picture. */
+function BoardPointsCal({ slots, feeds, saved, onSave }: {
+  slots: number[]; feeds: (CamFeed | null)[]; saved: (SavedCam | null)[];
+  onSave: (slot: number, params: CamParams, rms: number, clicks: Click[], width: number) => void;
+}) {
+  const [cam, setCam] = useState(slots[0] ?? 0);
+  const [pic, setPic] = useState<{ src: string; w: number; h: number } | null>(null);
+  const [pts, setPts] = useState<Click[]>(() => BOARD_POINTS.map(() => null));
+  const [cur, setCur] = useState(0);
+  const [hover, setHover] = useState<{ fx: number; fy: number; bw: number; bh: number } | null>(null);
+  const [msg, setMsg] = useState('');
+
+  // Switching camera: take a fresh picture and bring back the points clicked for it last time.
+  useEffect(() => {
+    setMsg('');
+    const p = still(feeds[cam]); setPic(p);
+    const s = saved[cam];
+    const old = s?.clicks && s.clicks.length === BOARD_POINTS.length && p ? s.clicks.map((c) => (c && s.width ? { u: (c.u * p.w) / s.width, v: (c.v * p.w) / s.width } : null)) : null;
+    setPts(old ?? BOARD_POINTS.map(() => null));
+    setCur(old ? Math.max(0, old.findIndex((c) => !c)) : 0);
+  }, [cam, feeds]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const placed = BOARD_POINTS.flatMap((b, i) => (pts[i] ? [{ x: b.x, y: b.y, u: pts[i]!.u, v: pts[i]!.v, i }] : []));
+  const fit = useMemo(() => {
+    if (!pic || placed.length < 5) return null;
+    try { return calibrateFromBoard(placed, pic.w, pic.h); } catch (e) { return { error: (e as Error).message }; }
+  }, [pts, pic]); // eslint-disable-line react-hooks/exhaustive-deps
+  const good = fit && !('error' in fit) ? fit : null;
+  const errOf = (i: number) => { const k = placed.findIndex((p) => p.i === i); return good && k >= 0 ? good.err[k] : null; };
+
+  // The board drawn through the fitted camera, to check it lines up with the picture.
+  const overlay = useMemo(() => {
+    if (!good) return [];
+    const paths: string[] = [];
+    const path = (ps: ([number, number] | null)[]) => { const q = ps.filter((p): p is [number, number] => !!p); if (q.length > 1) paths.push('M' + q.map((p) => `${p[0].toFixed(1)} ${p[1].toFixed(1)}`).join(' L')); };
+    for (const r of [R.bull, R.outerBull, R.tripleIn, R.tripleOut, R.doubleIn, R.doubleOut]) path(Array.from({ length: 97 }, (_, k) => projectUV(good.params, Math.sin((k / 96) * 2 * Math.PI) * r, Math.cos((k / 96) * 2 * Math.PI) * r)));
+    for (let i = 0; i < 20; i++) { const a = ((9 + i * 18) * Math.PI) / 180; path(Array.from({ length: 9 }, (_, k) => { const r = R.outerBull + ((R.doubleOut - R.outerBull) * k) / 8; return projectUV(good.params, Math.sin(a) * r, Math.cos(a) * r); })); }
+    return paths;
+  }, [good]);
+
+  const click = (ev: React.MouseEvent<HTMLDivElement>) => {
+    if (!pic) return;
+    const r = ev.currentTarget.getBoundingClientRect();
+    const u = ((ev.clientX - r.left) / r.width) * pic.w, v = ((ev.clientY - r.top) / r.height) * pic.h;
+    const next = pts.map((p, i) => (i === cur ? { u, v } : p));
+    setPts(next); setMsg('');
+    const after = next.findIndex((p, i) => !p && i > cur), first = next.findIndex((p) => !p);
+    setCur(after >= 0 ? after : first >= 0 ? first : cur);
+  };
+  const move = (ev: React.MouseEvent<HTMLDivElement>) => {
+    const r = ev.currentTarget.getBoundingClientRect();
+    setHover({ fx: (ev.clientX - r.left) / r.width, fy: (ev.clientY - r.top) / r.height, bw: r.width, bh: r.height });
+  };
+
+  if (slots.length < 1) return <div className="panel"><p className="warn">Choose your cameras on the Cameras tab first.</p></div>;
+  const point = BOARD_POINTS[cur];
+  const Z = 4, L = 140; // loupe zoom and size
+  return (
+    <div className="panel">
+      <p>For each camera, click the points on the board in its picture. Take your time: each click should be within a pixel or two, so use the magnifier. A point the camera can't see can be left out, but click at least 6 (all {BOARD_POINTS.length} is best). The blue lines show where the app now thinks the board is: they should sit right on the wires.</p>
+      <nav className="subtabs">
+        {slots.map((sl) => <button key={sl} className={cam === sl ? 'on' : ''} onClick={() => setCam(sl)}>Camera {sl + 1}{saved[sl]?.params?.hv ? ' ✓' : ''}</button>)}
+        <button className="secondary" onClick={() => setPic(still(feeds[cam]))}>Take a new picture</button>
+      </nav>
+      <div className="bp">
+        <div>
+          <h2 className="bp-ask">Click {point.hint} <span className="muted">({cur + 1} of {BOARD_POINTS.length})</span></h2>
+          {pic ? (
+            <div className="bp-pic" onClick={click} onMouseMove={move} onMouseLeave={() => setHover(null)}>
+              <img src={pic.src} alt={`Camera ${cam + 1}`} draggable={false} />
+              <svg viewBox={`0 0 ${pic.w} ${pic.h}`} preserveAspectRatio="none">
+                {overlay.map((d, k) => <path key={k} d={d} fill="none" stroke="#00d0ff" strokeWidth={1} vectorEffect="non-scaling-stroke" opacity={0.85} />)}
+                {good && !pts[cur] && (() => { const q = projectUV(good.params, point.x, point.y); return q ? <circle cx={q[0]} cy={q[1]} r={6} fill="none" stroke="#ffd166" strokeDasharray="3 2" vectorEffect="non-scaling-stroke" /> : null; })()}
+                {pts.map((p, i) => p && (
+                  <g key={i}>
+                    <circle cx={p.u} cy={p.v} r={3} fill={i === cur ? '#ffd166' : (errOf(i) ?? 0) > 3 ? '#ff4d4d' : '#1fd65f'} stroke="#000" strokeWidth={1} vectorEffect="non-scaling-stroke" />
+                  </g>
+                ))}
+              </svg>
+              {hover && (
+                <div className="bp-loupe" style={{
+                  left: Math.min(hover.bw - L, Math.max(0, hover.fx * hover.bw + 20)), top: Math.max(0, hover.fy * hover.bh - L - 20), width: L, height: L,
+                  backgroundImage: `url(${pic.src})`, backgroundSize: `${hover.bw * Z}px ${hover.bh * Z}px`,
+                  backgroundPosition: `${L / 2 - hover.fx * hover.bw * Z}px ${L / 2 - hover.fy * hover.bh * Z}px`,
+                }} />
+              )}
+            </div>
+          ) : <div className="cam-empty">Camera {cam + 1} isn't running. Check the Cameras tab.</div>}
+          <div className="adjust">
+            <button className="secondary" onClick={() => { setPts((p) => p.map((x, i) => (i === cur ? null : x))); }}>Clear this point</button>
+            <button className="secondary" onClick={() => { setCur((cur + 1) % BOARD_POINTS.length); }}>Skip (can't see it)</button>
+            <button className="secondary" onClick={() => { setPts(BOARD_POINTS.map(() => null)); setCur(0); }}>Start this camera again</button>
+          </div>
+          {fit && 'error' in fit && <p className="warn">{fit.error}</p>}
+          {good && <p>Fit: <strong>{good.rmsPx.toFixed(1)} px</strong> {good.rmsPx <= 1.5 ? '(very good)' : good.rmsPx <= 3 ? '(OK; check any red points)' : '(a point is probably in the wrong place: check the red ones)'}{good.params.dk ? `, lens bend ${good.params.dk.toFixed(2)}` : ''}</p>}
+          <button disabled={!good || placed.length < 6} onClick={() => { if (good && pic) { onSave(cam, good.params, good.rmsPx, pts, pic.w); setMsg(`Camera ${cam + 1} saved.`); const n = slots.find((sl) => sl !== cam && !saved[sl]?.params?.hv); if (n !== undefined) setCam(n); } }}>Save camera {cam + 1}</button>
+          {msg && <span className="muted"> {msg}</span>}
+          {slots.every((sl) => saved[sl]?.params?.hv) && <p>All cameras are calibrated. Go to <strong>Play</strong> and throw a few darts to check the scores.</p>}
+        </div>
+        <div>
+          <DartBoard size={260} markers={[{ x: point.x, y: point.y, colour: '#ffd166' }]} />
+          <table className="steps bp-list"><tbody>
+            {BOARD_POINTS.map((b, i) => (
+              <tr key={b.label} className={i === cur ? 'on' : ''} onClick={() => setCur(i)}>
+                <td>{b.label}</td>
+                <td>{pts[i] ? '✓' : ''}</td>
+                <td className={(errOf(i) ?? 0) > 3 ? 'warn-text' : 'muted'}>{errOf(i) !== null ? `${errOf(i)!.toFixed(1)} px` : ''}</td>
+              </tr>
+            ))}
+          </tbody></table>
+          <p className="muted">Click a row to redo that point.</p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ---------------- Calibrate with darts ----------------
+function DartCalibration({ handler, engine, slots, feeds, saved, onSolved }: {
   handler: React.RefObject<(e: EngineEvent) => void>; engine: React.RefObject<DartEngine | null>; slots: number[];
   feeds: (CamFeed | null)[]; saved: (SavedCam | null)[]; onSolved: (p: ({ params: CamParams; rms: number } | null)[]) => void;
 }) {
