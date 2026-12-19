@@ -850,3 +850,7 @@ select.effort.e6, select.effort.e7 { color: #6ee7a1; } select.effort.e8 { color:
 .bp-list tr { cursor: pointer; }
 .bp-list tr.on td { color: #ffd166; }
 .bp-ask { min-height: 2.6em; font-size: 20px; }
+.seen-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; align-items: start; }
+.seen-grid figure { margin: 0; }
+.seen-grid figcaption { font-size: 13px; margin-top: 6px; }
+.seen .bp-pic { cursor: default; }

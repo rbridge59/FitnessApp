@@ -112,7 +112,7 @@ export function DartsPage() {
       {tab === 'calibrate' && <CalibrateTab handler={handler} engine={engine} slots={slotsInEngine} feeds={feeds} saved={saved}
         onSolved={(params) => setSaved((s) => s.map((x, i) => (x && params[i] ? { ...x, params: params[i]!.params, rms: params[i]!.rms, width: feeds[i]?.width } : x)))}
         onBoardSaved={(slot, params, rms, clicks, width) => setSaved((s) => s.map((x, i) => (x && i === slot ? { ...x, params, rms, width, clicks } : x)))} />}
-      {tab === 'play' && <PlayTab handler={handler} auto={calibrated} engine={engine} />}
+      {tab === 'play' && <PlayTab handler={handler} auto={calibrated} engine={engine} slots={slotsInEngine} />}
     </>
   );
 }
@@ -216,6 +216,61 @@ function still(feed: CamFeed | null): { src: string; w: number; h: number } | nu
   return { src: c.toDataURL('image/jpeg', 0.92), w, h };
 }
 
+/** SVG paths of the board's rings and wires as a calibrated camera sees them (picture pixels). */
+function boardPaths(c: CamParams): string[] {
+  if (!c.hv) return [];
+  const paths: string[] = [];
+  const path = (ps: ([number, number] | null)[]) => { const q = ps.filter((p): p is [number, number] => !!p); if (q.length > 1) paths.push('M' + q.map((p) => `${p[0].toFixed(1)} ${p[1].toFixed(1)}`).join(' L')); };
+  for (const r of [R.bull, R.outerBull, R.tripleIn, R.tripleOut, R.doubleIn, R.doubleOut]) path(Array.from({ length: 97 }, (_, k) => projectUV(c, Math.sin((k / 96) * 2 * Math.PI) * r, Math.cos((k / 96) * 2 * Math.PI) * r)));
+  for (let i = 0; i < 20; i++) { const a = ((9 + i * 18) * Math.PI) / 180; path(Array.from({ length: 9 }, (_, k) => { const r = R.outerBull + ((R.doubleOut - R.outerBull) * k) / 8; return projectUV(c, Math.sin(a) * r, Math.cos(a) * r); })); }
+  return paths;
+}
+
+const CAM_COLOURS = ['#ff9f1c', '#2ec4b6', '#e71d36'];
+/** What each camera saw for the last dart in a game, to find out why a dart was scored wrongly. */
+interface SeenDart { cams: { slot: number; src: string; w: number; h: number; u: number | null; v: number | null; each: { x: number; y: number } | null; paths: string[] }[]; x?: number; y?: number; spread?: number }
+function snapSeen(engine: DartEngine | null, slots: number[], e: Extract<EngineEvent, { type: 'dart' }>): SeenDart | null {
+  if (!engine) return null;
+  const cams = engine.cams.map((c, k) => {
+    const f = c.feed, w = f.width, h = f.height, cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+    if (f.ready) cv.getContext('2d')!.drawImage(f.video, 0, 0, w, h);
+    return { slot: slots[k] ?? k, src: cv.toDataURL('image/jpeg', 0.85), w, h, u: e.tips[k] ?? null, v: e.rows?.[k] ?? null, each: e.each?.[k] ?? null, paths: c.params ? boardPaths(c.params) : [] };
+  });
+  return { cams, x: e.x, y: e.y, spread: e.spread };
+}
+
+function SeenView({ seen }: { seen: SeenDart }) {
+  const label = (p: { x: number; y: number } | null | undefined) => (p ? scoreAt(p.x, p.y).label : 'no guess');
+  return (
+    <div className="panel seen">
+      <h3>What the cameras saw (last dart): scored {seen.x !== undefined ? label({ x: seen.x, y: seen.y! }) : 'nothing'}</h3>
+      <p className="muted">The red dot is where each camera thinks the point of the dart goes into the board; the blue lines are the board as that camera was calibrated. If the red dot is on the flight or a shadow, tip finding is wrong; if the blue lines don't sit on the wires, calibration is wrong.</p>
+      <div className="seen-grid">
+        {seen.cams.map((c) => (
+          <figure key={c.slot}>
+            <div className="bp-pic">
+              <img src={c.src} alt={`Camera ${c.slot + 1}`} />
+              <svg viewBox={`0 0 ${c.w} ${c.h}`} preserveAspectRatio="none">
+                {c.paths.map((d, k) => <path key={k} d={d} fill="none" stroke="#00d0ff" strokeWidth={1} vectorEffect="non-scaling-stroke" opacity={0.7} />)}
+                {c.u !== null && c.v !== null && <circle cx={c.u} cy={c.v} r={5} fill="none" stroke="#ff2d2d" strokeWidth={2} vectorEffect="non-scaling-stroke" />}
+              </svg>
+            </div>
+            <figcaption><span style={{ color: CAM_COLOURS[c.slot] }}>●</span> Cam {c.slot + 1}: {c.u === null ? "didn't see it" : `thinks ${label(c.each)}`}</figcaption>
+          </figure>
+        ))}
+        <figure>
+          <DartBoard size={260} markers={[
+            ...seen.cams.flatMap((c) => (c.each ? [{ ...c.each, colour: CAM_COLOURS[c.slot] }] : [])),
+            ...(seen.x !== undefined ? [{ x: seen.x, y: seen.y!, colour: '#ffffff', label: 'scored' }] : []),
+          ]} />
+          <figcaption>Each camera's own guess (coloured) and the score used (white)</figcaption>
+        </figure>
+      </div>
+      <button className="secondary" onClick={() => void navigator.clipboard.writeText(JSON.stringify({ scored: seen.x !== undefined ? { x: seen.x, y: seen.y, spread: seen.spread } : null, cams: seen.cams.map((c) => ({ cam: c.slot + 1, u: c.u, v: c.v, each: c.each, w: c.w, h: c.h })) }))}>Copy dart report</button>
+    </div>
+  );
+}
+
 /** Board-point calibration: click the bull and wire crossings in each camera's picture. */
 function BoardPointsCal({ slots, feeds, saved, onSave }: {
   slots: number[]; feeds: (CamFeed | null)[]; saved: (SavedCam | null)[];
@@ -247,14 +302,7 @@ function BoardPointsCal({ slots, feeds, saved, onSave }: {
   const errOf = (i: number) => { const k = placed.findIndex((p) => p.i === i); return good && k >= 0 ? good.err[k] : null; };
 
   // The board drawn through the fitted camera, to check it lines up with the picture.
-  const overlay = useMemo(() => {
-    if (!good) return [];
-    const paths: string[] = [];
-    const path = (ps: ([number, number] | null)[]) => { const q = ps.filter((p): p is [number, number] => !!p); if (q.length > 1) paths.push('M' + q.map((p) => `${p[0].toFixed(1)} ${p[1].toFixed(1)}`).join(' L')); };
-    for (const r of [R.bull, R.outerBull, R.tripleIn, R.tripleOut, R.doubleIn, R.doubleOut]) path(Array.from({ length: 97 }, (_, k) => projectUV(good.params, Math.sin((k / 96) * 2 * Math.PI) * r, Math.cos((k / 96) * 2 * Math.PI) * r)));
-    for (let i = 0; i < 20; i++) { const a = ((9 + i * 18) * Math.PI) / 180; path(Array.from({ length: 9 }, (_, k) => { const r = R.outerBull + ((R.doubleOut - R.outerBull) * k) / 8; return projectUV(good.params, Math.sin(a) * r, Math.cos(a) * r); })); }
-    return paths;
-  }, [good]);
+  const overlay = useMemo(() => (good ? boardPaths(good.params) : []), [good]);
 
   const click = (ev: React.MouseEvent<HTMLDivElement>) => {
     if (!pic) return;
@@ -468,7 +516,8 @@ function DartCalibration({ handler, engine, slots, feeds, saved, onSolved }: {
 // ---------------- Play ----------------
 interface ShownDart extends Marker { hit: Hit }
 
-function PlayTab({ handler, auto, engine }: { handler: React.RefObject<(e: EngineEvent) => void>; auto: boolean; engine: React.RefObject<DartEngine | null> }) {
+function PlayTab({ handler, auto, engine, slots }: { handler: React.RefObject<(e: EngineEvent) => void>; auto: boolean; engine: React.RefObject<DartEngine | null>; slots: number[] }) {
+  const [seen, setSeen] = useState<SeenDart | null>(null);
   const [kind, setKind] = useState<GameKind>(() => (localStorage.getItem('darts.game') as GameKind) ?? 'x01-501');
   const [names, setNames] = useState(() => localStorage.getItem('darts.players') ?? 'Russell');
   const [game, setGame] = useState<GameState | null>(null);
@@ -524,6 +573,7 @@ function PlayTab({ handler, auto, engine }: { handler: React.RefObject<(e: Engin
 
   useEffect(() => {
     handler.current = (e) => {
+      if (e.type === 'dart') setSeen(snapSeen(engine.current, slots, e));
       if (e.type === 'dart' && e.x !== undefined && e.y !== undefined) {
         apply(scoreAt(e.x, e.y), e.x, e.y);
         setDiag(`Last dart: seen by ${e.tips.filter((t) => t !== null).length} cameras, which agree within ${Math.round(e.spread ?? 0)} mm`);
@@ -609,6 +659,7 @@ function PlayTab({ handler, auto, engine }: { handler: React.RefObject<(e: Engin
         </div>
       </div>
       <DartBoard size={460} markers={shown} onPick={(h, x, y) => apply(h, x, y)} />
+      {seen && <div style={{ gridColumn: '1 / -1' }}><SeenView seen={seen} /></div>}
     </div>
   );
 }
