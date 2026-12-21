@@ -50,6 +50,10 @@ function Root() {
   return (
     <>
       {page !== 'dashboard' && <nav className="modes">
+        <a className="rb-brand" href="#/home" aria-label="Fitness home">
+          <svg className="rb-mark" viewBox="0 0 32 32" fill="none" aria-hidden="true"><rect x="1.5" y="1.5" width="29" height="29" rx="7.5" stroke="currentColor" strokeWidth="2.6" /><path d="M7.5 25 V21 C7.5 15.5 11 11.5 16 11.5 C21 11.5 24.5 15.5 24.5 21 V25" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" /><path d="M5 11.5 H27" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" /><circle className="rb-dot" cx="16" cy="20.5" r="2.8" /></svg>
+          <span className="rb-word">rb<span className="rb-sep">/</span><span className="rb-app">fitness</span></span>
+        </a>
         {NAV.filter(([p]) => pageOn(p) && (p !== 'coach' || currentUser()?.role === 'coach' || currentUser()?.role === 'admin') && (p !== 'family' || !!currentUser())).map(([p, label]) => (
           <button key={p} className={page === p ? 'on' : ''} onClick={() => go(p)}>{label}</button>
         ))}

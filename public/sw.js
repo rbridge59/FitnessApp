@@ -1,6 +1,6 @@
 // Offline support. The app shell and routes are cached so a session can start without internet;
 // map tiles you've seen are kept too. Private API data is never cached here.
-const SHELL = 'shell-v1', RUNTIME = 'runtime-v1', TILES = 'tiles-v2';
+const SHELL = 'shell-v2', RUNTIME = 'runtime-v1', TILES = 'tiles-v2';
 const MAX_TILES = 4000;
 
 self.addEventListener('install', (e) => {
