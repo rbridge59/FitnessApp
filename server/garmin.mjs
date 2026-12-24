@@ -1,6 +1,7 @@
-// Upload FIT files to Garmin Connect (unofficial API, the same sign-in the Home Assistant garmin_connect
-// integration uses). Signs in once with GARMIN_EMAIL / GARMIN_PASSWORD and keeps the tokens in the data
-// folder; after that the password can be removed from .env. Accounts with two-step verification can't sign in this way.
+// Upload FIT files and send workouts to Garmin Connect, and read from it when there is no official API key
+// (see garminapi.mjs). This is the unofficial API, the same sign-in the Home Assistant garmin_connect integration
+// uses. Signs in once with GARMIN_EMAIL / GARMIN_PASSWORD and keeps the tokens in the data folder; after that the
+// password can be removed from .env. Accounts with two-step verification can't sign in this way.
 import { writeFile, readFile, rm, mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -30,6 +31,12 @@ export function fitFromZip(buf) {
   }
   throw new Error('No FIT file in the download from Garmin');
 }
+
+/** One activity from Garmin's list, as the app uses it. */
+export const activitySummary = (a) => ({
+  id: a.activityId, name: a.activityName, type: a.activityType?.typeKey ?? '', start: a.startTimeGMT ? `${a.startTimeGMT.replace(' ', 'T')}Z` : null,
+  distanceM: a.distance ?? 0, durationS: a.duration ?? 0, avgHr: a.averageHR ?? null, steps: a.steps ?? null, gps: Boolean(a.hasPolyline || a.startLatitude),
+});
 
 export function makeGarmin({ email, password, dataDir }) {
   const TOKENS = `${dataDir}/garmin_tokens.json`;
@@ -106,10 +113,7 @@ export function makeGarmin({ email, password, dataDir }) {
     /** Recent activities on Garmin Connect (outdoor ones are the ones with GPS). */
     async activities(start = 0, limit = 30) {
       const list = await call((gc) => gc.getActivities(start, limit));
-      return (list ?? []).map((a) => ({
-        id: a.activityId, name: a.activityName, type: a.activityType?.typeKey ?? '', start: a.startTimeGMT ? `${a.startTimeGMT.replace(' ', 'T')}Z` : null,
-        distanceM: a.distance ?? 0, durationS: a.duration ?? 0, avgHr: a.averageHR ?? null, steps: a.steps ?? null, gps: Boolean(a.hasPolyline || a.startLatitude),
-      }));
+      return (list ?? []).map(activitySummary);
     },
     /** The activity's original FIT file, as recorded by the watch (heart rate, cadence, GPS…). */
     async activityFit(id) {
@@ -141,6 +145,12 @@ export function makeGarmin({ email, password, dataDir }) {
         if (st === 401 || st === 403) { client = null; await rm(TOKENS, { force: true }); throw new Error('Garmin sign-in expired. Save your Garmin sign-in again.'); }
         throw new Error(`Garmin didn't send your data (${st ?? e.message})`);
       }
+    },
+    /** Wellness data for a list of dates: [[date, day], …]. */
+    async days(dates) {
+      const out = [];
+      for (const date of dates) out.push([date, await this.day(date)]);
+      return out;
     },
     async signOut() { client = null; displayName = null; await rm(TOKENS, { force: true }); },
   };

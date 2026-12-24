@@ -16,7 +16,7 @@ it was pulled. It's built fresh each time you open the page, so nothing needs a 
 - **History**: 90 days from Home Assistant, one value per day. Home Assistant only stores changes and
   writes the old value again after a restart, so a repeat of the previous value is dropped. Without
   that, a blood pressure reading would look like it was taken the day HA restarted.
-- **Garmin activities**: from the attributes of `sensor.garmin_connect_last_activities`, with the start
+- **Garmin activities**: from Garmin's official API when there's a key, otherwise from the attributes of `sensor.garmin_connect_last_activities`, with the start
   location removed. Activities that were also imported into the app are only counted once.
 - **Workouts and food**: from the app's own files (workouts.json, food.json).
 - **Readiness**: the app's existing readiness score and suggestion.

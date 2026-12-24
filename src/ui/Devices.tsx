@@ -5,7 +5,7 @@ import { api } from '../api';
 
 interface SyncInfo { at: string | null; error?: string | null; sensors: number }
 export interface DevicesStatus {
-  garmin: SyncInfo & { signIn: 'own' | 'server' | null; enabled: boolean };
+  garmin: SyncInfo & { signIn: 'key' | 'own' | 'server' | null; enabled: boolean };
   withings: SyncInfo & { available: boolean; connected: boolean };
   apple: SyncInfo;
   hass: { allowed: boolean; configured: boolean };
@@ -51,8 +51,8 @@ export function YourDevices({ onMsg }: { onMsg: (m: string) => void }) {
 
       <div className="device-row">
         <h4>Garmin</h4>
-        {!st.garmin.signIn ? <p className="muted small">Add your Garmin sign-in below (Your Garmin account) first.</p> : <>
-          <label className="check"><input type="checkbox" checked={st.garmin.enabled} disabled={!!busy} onChange={(e) => run('garmin', () => api('/api/devices/garmin', { method: 'PUT', body: { enabled: e.target.checked } }))} /> Sync sleep, HRV, resting heart rate, steps, body battery and stress from {st.garmin.signIn === 'own' ? 'your Garmin account' : 'the server’s Garmin account'}</label>
+        {!st.garmin.signIn ? <p className="muted small">Add your Garmin API key below (Your Garmin account) first.</p> : <>
+          <label className="check"><input type="checkbox" checked={st.garmin.enabled} disabled={!!busy} onChange={(e) => run('garmin', () => api('/api/devices/garmin', { method: 'PUT', body: { enabled: e.target.checked } }))} /> Sync sleep, HRV, resting heart rate, steps, body battery and stress from {st.garmin.signIn === 'key' ? 'Garmin’s official API' : st.garmin.signIn === 'own' ? 'your Garmin account' : 'the server’s Garmin account'}</label>
           {st.garmin.enabled && <div className="row">{line(st.garmin)} <button className="secondary" disabled={!!busy} onClick={() => run('gsync', () => api('/api/devices/sync?source=garmin', { method: 'POST' }), 'Garmin synced.')}>{busy === 'gsync' ? 'Syncing…' : 'Sync now'}</button></div>}
         </>}
       </div>
