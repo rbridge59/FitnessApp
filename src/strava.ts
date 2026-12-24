@@ -27,8 +27,10 @@ export function stravaUpload(fit: Uint8Array, name: string) {
 }
 
 // Garmin Connect upload (server signs in with GARMIN_EMAIL / GARMIN_PASSWORD from .env).
-export const garminStatus = () => call<{ configured: boolean; signedIn: boolean; own: string | null }>('/api/garmin/status');
+export const garminStatus = () => call<{ configured: boolean; signedIn: boolean; own: string | null; key: 'own' | 'server' | null }>('/api/garmin/status');
 export const garminAccount = (email: string, password: string) => call<{ ok: boolean }>('/api/garmin/account', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password }) });
+/** Official Garmin API key, used to read activities and health data. An empty key removes it. */
+export const garminSaveKey = (key: string) => call<{ ok: boolean }>('/api/garmin/key', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key }) });
 export function garminUpload(fit: Uint8Array, name: string) {
   return call<{ url: string | null; status: string; duplicate: boolean }>(`/api/garmin/upload?name=${encodeURIComponent(name)}`, {
     method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: fit as BodyInit,

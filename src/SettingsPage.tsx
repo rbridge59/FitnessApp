@@ -1,7 +1,7 @@
 // Settings: profile, your devices (Garmin, Withings, Apple Health), phone alerts through Home Assistant, voice commands, data export, app key.
 import { useEffect, useState } from 'react';
 import { api, download, outboxSize, flushOutbox, type Profile } from './api';
-import { getAppKey, setAppKey, garminStatus, garminAccount } from './strava';
+import { getAppKey, setAppKey, garminStatus, garminAccount, garminSaveKey } from './strava';
 import { AccountsSettings } from './ui/Accounts';
 import { currentUser } from './auth';
 import { YourDevices } from './ui/Devices';
@@ -35,6 +35,7 @@ function SettingsBody() {
   const [services, setServices] = useState<{ service: string; label: string; model: string | null; lastSeen: string | null; phone: boolean }[]>([]);
   const [typeIt, setTypeIt] = useState(false);
   const [msg, setMsg] = useState('');
+  const [garminChanged, setGarminChanged] = useState(0); // reloads "Your devices" after the Garmin account changes
   const [log, setLog] = useState<{ at: string; title: string; message: string }[]>([]);
   useEffect(() => {
     api<ProfileResp>('/api/profile').then((r) => { setData(r); setP(r.profile); }, (e) => setMsg(e.message));
@@ -121,11 +122,11 @@ function SettingsBody() {
         <p className="muted small">Ride and run files (.FIT) can be saved at the end of each session.</p>
       </section>
 
-      <YourDevices onMsg={setMsg} />
+      <YourDevices key={garminChanged} onMsg={setMsg} />
       <MoreWearables onMsg={setMsg} />
       <ClaudeConnection onMsg={setMsg} />
       {featureOn('sharing') && currentUser() && <section className="panel"><h3>Family sharing</h3><p className="muted small">Choose what each person on the app can see or log for you, and open what they’ve shared with you.</p><a className="button secondary" href="#/family">Open Family</a></section>}
-      <GarminAccount onMsg={setMsg} />
+      <GarminAccount onMsg={setMsg} onChange={() => setGarminChanged((n) => n + 1)} />
       {(!currentUser() || currentUser()!.role === 'admin') && <Connections onMsg={setMsg} />}
 
       <section className="panel">
@@ -138,16 +139,41 @@ function SettingsBody() {
   );
 }
 
-/** Each person's own Garmin Connect sign-in, used for "Upload to Garmin". */
-function GarminAccount({ onMsg }: { onMsg: (m: string) => void }) {
-  const [st, setSt] = useState<{ configured: boolean; own: string | null } | null>(null);
+/** Each person's own Garmin: an official API key for reading, and a Garmin Connect sign-in for uploads and sending workouts. */
+function GarminAccount({ onMsg, onChange }: { onMsg: (m: string) => void; onChange: () => void }) {
+  const [st, setSt] = useState<{ configured: boolean; own: string | null; key: 'own' | 'server' | null } | null>(null);
   const reload = () => garminStatus().then(setSt, () => {});
   useEffect(() => { reload(); }, []);
+  const [checking, setChecking] = useState(false);
+  const saveKey = async (key: string) => {
+    setChecking(true);
+    try {
+      await garminSaveKey(key); void reload();
+      if (!key) onMsg('Garmin API key removed.');
+      else {
+        onMsg('Garmin accepted the key. Bringing in your last 90 days…');
+        const r = await api<{ garmin?: { error?: string | null } }>('/api/devices/sync?source=garmin', { method: 'POST' });
+        onMsg(r.garmin?.error ? `Key saved, but the first sync failed: ${r.garmin.error}` : r.garmin ? 'Garmin key saved and your data is synced.' : 'Garmin key saved. Turn on Garmin sync under Your devices to bring in your health data.');
+      }
+      return true;
+    } catch (x) { onMsg((x as Error).message); return false; } finally { setChecking(false); onChange(); }
+  };
   if (!st) return null;
   return (
     <section className="panel">
       <h3>Your Garmin account</h3>
-      <p className="muted">{st.own ? `Using ${st.own}.` : st.configured ? 'Using the Garmin account from Connections.' : 'Not set. Add your Garmin Connect sign-in so "Upload to Garmin" sends workouts to your own account (and on to Strava if Garmin syncs there).'} Accounts with two-step verification aren’t supported yet.</p>
+      <h4>Reading your activities and health data</h4>
+      <p className="muted">{st.key === 'own' ? 'Using your Garmin API key.' : st.key === 'server' ? 'Using the Garmin API key from Connections.' : 'Not set. Add a personal API key from Garmin to read your data the official way. Until then the app reads it with the sign-in below.'} Make a key in <a href="https://connect.garmin.com/app/settings/personalApiToken" target="_blank" rel="noreferrer">Garmin Connect’s settings</a>. Garmin shows it once, and it lasts up to a year.</p>
+      <form className="row wrap" onSubmit={async (e) => {
+        e.preventDefault(); const form = e.currentTarget;
+        if (await saveKey(String(new FormData(form).get('key')))) form.reset();
+      }}>
+        <input name="key" type="password" placeholder={st.key === 'own' ? 'New Garmin API key' : 'Garmin API key'} autoComplete="off" required />
+        <button disabled={checking}>{checking ? 'Checking…' : 'Save key'}</button>
+        {st.key === 'own' && <button type="button" className="secondary" disabled={checking} onClick={() => void saveKey('')}>Remove key</button>}
+      </form>
+      <h4>Uploads and sending workouts</h4>
+      <p className="muted">{st.own ? `Using ${st.own}.` : st.configured ? 'Using the Garmin account from Connections.' : 'Not set. Garmin’s API key can’t send anything, so add your Garmin Connect sign-in to upload activities and send workouts to your own account (and on to Strava if Garmin syncs there).'} Accounts with two-step verification aren’t supported yet.</p>
       <form className="row wrap" onSubmit={async (e) => {
         e.preventDefault(); const f = new FormData(e.currentTarget);
         try { await garminAccount(String(f.get('email')), String(f.get('password'))); onMsg('Garmin account saved.'); e.currentTarget.reset(); reload(); } catch (x) { onMsg((x as Error).message); }

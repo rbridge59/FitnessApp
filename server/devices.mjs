@@ -1,4 +1,4 @@
-// Each person's own health devices, without Home Assistant: Garmin Connect (their own sign-in), Withings
+// Each person's own health devices, without Home Assistant: Garmin Connect (their own API key or sign-in), Withings
 // (official OAuth, one link per person) and Apple Health (pushed by the Pulse iPhone app, which also carries
 // Hume, since the Hume app writes to Apple Health). Everything lands in users/<id>/metrics.json as daily or
 // timestamped series under the same sensor ids Home Assistant uses, so the Health page, scores, goals and
@@ -82,6 +82,12 @@ const pad = (n) => String(n).padStart(2, '0');
 export const ymd = (t) => { const d = new Date(t); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
 /** A daily value is stamped at noon local time (sleep at 7 am, the morning you woke up). */
 export const dayStamp = (date, hour = 12) => { const [y, m, d] = String(date).split('-').map(Number); return new Date(y, m - 1, d, hour).getTime(); };
+/** Every calendar date from one time to another, both included. */
+export function datesBetween(from, to) {
+  const out = [], last = ymd(to), d = new Date(dayStamp(ymd(from)));
+  for (; ymd(d) <= last; d.setDate(d.getDate() + 1)) out.push(ymd(d));
+  return out;
+}
 const sleepId = (id) => /sleep|awake/.test(id);
 
 export const emptyStore = () => ({ series: {}, sync: {} });
@@ -232,7 +238,7 @@ export async function withingsPull(fetchImpl, accessToken, since, now = Date.now
   return out;
 }
 
-// ---------- Garmin Connect (each person's own sign-in; see garmin.mjs) ----------
+// ---------- Garmin Connect (each person's own API key or sign-in; see garminapi.mjs and garmin.mjs) ----------
 /** Turn one day of Garmin's daily summary, sleep and HRV replies into sensor points. */
 export function parseGarminDay(date, { summary, sleep, hrv, weight } = {}) {
   const out = {};

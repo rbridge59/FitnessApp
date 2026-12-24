@@ -6,8 +6,9 @@ import { authorizeUrl, exchangeCode, freshTokens, uploadFit } from './strava.mjs
 import { loadRoute } from './routing.mjs';
 import { makeHass } from './hass.mjs';
 import { makeGarmin } from './garmin.mjs';
+import { makeGarminApi } from './garminapi.mjs';
 import * as c2 from './concept2.mjs';
-import { CATALOG, emptyStore, mergeAll, ownSensors, ownHistory, mergeSensors, applePoints, withingsAuthorizeUrl, withingsExchange, withingsFresh, withingsPull, parseGarminDay, ymd } from './devices.mjs';
+import { CATALOG, emptyStore, mergeAll, ownSensors, ownHistory, mergeSensors, applePoints, withingsAuthorizeUrl, withingsExchange, withingsFresh, withingsPull, parseGarminDay, datesBetween } from './devices.mjs';
 import { als, makeAuth, tooMany, checkPassword } from './auth.mjs';
 import { pickSensors, pickScoreSensors, dailyScores, readiness, goalProgress, adaptGoal, weekSummary, dueAlerts, illnessCheck, calorieTarget, toCsv, GOAL_TYPES, ALERTS, weekStart, dayKey } from './wellbeing.mjs';
 import { aiConfigured, weeklyReview, mealFromPhoto, labelFromPhoto, planEdit, readLabReport, healthReport, doctorChat, recipeEstimate, translateStrings, voiceCoachLines } from './ai.mjs';
@@ -25,7 +26,8 @@ const ROUTES = JSON.parse(await readFile(new URL('./routes.json', import.meta.ur
 const CONFIG = [
   { key: 'HASS_URL', label: 'Home Assistant URL', secret: false },
   { key: 'HASS_TOKEN', label: 'Home Assistant token', secret: true },
-  { key: 'GARMIN_EMAIL', label: 'Garmin Connect email', secret: false },
+  { key: 'GARMIN_PERSONAL_API_KEY', label: 'Garmin personal API key (reads your activities and health data; from Garmin Connect > Settings > Personal API token)', secret: true },
+  { key: 'GARMIN_EMAIL', label: 'Garmin Connect email (for uploads and sending workouts)', secret: false },
   { key: 'GARMIN_PASSWORD', label: 'Garmin Connect password', secret: true },
   { key: 'WITHINGS_CLIENT_ID', label: 'Withings client ID (lets each person link their own Withings)', secret: false },
   { key: 'WITHINGS_CLIENT_SECRET', label: 'Withings client secret', secret: true },
@@ -75,6 +77,23 @@ async function garminFor() {
   }
   return garmins.get(id);
 }
+/** This person's official Garmin API key: their own, or for the admin the one from Settings > Connections / .env. */
+const GARMIN_KEY = () => `${udir()}/garmin_key.json`;
+const garminApis = new Map();
+async function garminKey() {
+  const u = cur(), own = await readFile(GARMIN_KEY(), 'utf8').then((t) => JSON.parse(t).key, () => null);
+  if (own) return { key: own, from: 'own' };
+  const shared = !u || u.role === 'admin' ? process.env.GARMIN_PERSONAL_API_KEY : '';
+  return shared ? { key: shared, from: 'server' } : null;
+}
+async function garminApi() {
+  const id = cur()?.id ?? 'owner', k = await garminKey();
+  if (!k) return null;
+  if (garminApis.get(id)?.key !== k.key) garminApis.set(id, { key: k.key, api: makeGarminApi({ key: k.key }) });
+  return garminApis.get(id).api;
+}
+/** Where Garmin data is read from: the official API with a key, otherwise the Garmin sign-in. */
+const garminReader = async () => (await garminApi()) ?? garminFor();
 const TOKENS = () => `${udir()}/strava.json`;
 const pendingStates = new Map(); // OAuth state -> { exp, uid }
 const WORKOUTS = () => `${udir()}/workouts.json`;
@@ -172,12 +191,14 @@ async function syncDevices({ only } = {}) {
   if ((!only || only === 'garmin') && store.sync.garmin?.enabled) {
     const g = store.sync.garmin;
     try {
-      const garmin = await garminFor();
-      // First time: the last 14 days. After that: from two days before the last sync (late sleep / HRV).
-      const from = g.at ? Math.max(Date.parse(g.at) - 2 * 86400_000, now - 14 * 86400_000) : now - 13 * 86400_000;
+      const official = await garminApi(), garmin = official ?? await garminFor(), via = official ? 'key' : 'signin';
+      // First time: the last 14 days, or 90 with the official API (it sends weeks at once, and these readings replace
+      // Home Assistant's longer history). After that: from two days before the last sync (late sleep / HRV).
+      const first = official ? 90 : 14, seen = g.at && !(official && g.via !== 'key');
+      const from = seen ? Math.max(Date.parse(g.at) - 2 * 86400_000, now - first * 86400_000) : now - (first - 1) * 86400_000;
       let n = 0;
-      for (let t = from; ymd(t) <= ymd(now); t += 86400_000) n += mergeAll(store, parseGarminDay(ymd(t), await garmin.day(ymd(t))), now);
-      store.sync.garmin = { ...g, at: new Date(now).toISOString(), error: null, points: n };
+      for (const [date, day] of await garmin.days(datesBetween(from, now))) n += mergeAll(store, parseGarminDay(date, day), now);
+      store.sync.garmin = { ...g, at: new Date(now).toISOString(), error: null, points: n, via };
     } catch (e) { store.sync.garmin = { ...g, error: SYNC_ERR(e), triedAt: new Date(now).toISOString() }; }
     result.garmin = store.sync.garmin;
   }
@@ -847,7 +868,9 @@ async function handle(req, res, who) {
         sensors = await healthSensors();
         const picked = pickDashSensors(sensors);
         hist = await healthHistory(DASH_HISTORY.map((k) => picked[k]?.id).filter(Boolean), 90);
-        if (hassAllowed() && sensors.some((s) => s.id === GARMIN_ACTIVITIES)) activities = (await hass.attributes(GARMIN_ACTIVITIES)).last_activities ?? [];
+        const official = await garminApi();
+        if (official) activities = await official.recentActivities().catch((e) => { console.error('Garmin activities:', e.message); return []; });
+        if (!activities.length && hassAllowed() && sensors.some((s) => s.id === GARMIN_ACTIVITIES)) activities = (await hass.attributes(GARMIN_ACTIVITIES)).last_activities ?? [];
       } catch (e) { console.error('Dashboard health data:', e.message); }
       const goals = await goalsWithProgress(ctx);
       return send(res, 200, buildDashboard({ sensors, hist, activities, workouts: ctx.workouts, food: ctx.food, goals, profile: ctx.profile, prefs, readiness: readiness(ctx) }));
@@ -913,7 +936,7 @@ async function handle(req, res, who) {
     if (url.pathname.startsWith('/api/garmin/')) {
       if (!authed) return send(res, 401, { error: 'Please sign in' });
       const garmin = await garminFor();
-      if (url.pathname === '/api/garmin/status') return send(res, 200, { ...(await garmin.status()), own: await readFile(`${udir()}/garmin.json`, 'utf8').then((t) => JSON.parse(t).email ?? null, () => null) });
+      if (url.pathname === '/api/garmin/status') return send(res, 200, { ...(await garmin.status()), own: await readFile(`${udir()}/garmin.json`, 'utf8').then((t) => JSON.parse(t).email ?? null, () => null), key: (await garminKey())?.from ?? null });
       if (url.pathname === '/api/garmin/upload' && req.method === 'POST') {
         await mkdir(udir(), { recursive: true });
         return send(res, 200, await garmin.upload(await readBody(req), url.searchParams.get('name') ?? ''));
@@ -929,6 +952,19 @@ async function handle(req, res, who) {
         const m = await loadMetrics(); if (m.sync.garmin?.enabled === undefined) { m.sync.garmin = { enabled: true }; await saveMetrics(m); }
         return send(res, 200, { ok: true });
       }
+      if (url.pathname === '/api/garmin/key' && req.method === 'PUT') {
+        // This person's official API key, for reading (kept in their folder, never sent back).
+        const key = String((await jsonBody(req)).key ?? '').trim();
+        if (!key) { await rm(GARMIN_KEY(), { force: true }); garminApis.delete(cur()?.id ?? 'owner'); return send(res, 200, { ok: true }); }
+        if (!/^[\x21-\x7e]{8,4000}$/.test(key)) return send(res, 400, { error: 'That doesn’t look like a Garmin API key' });
+        try { await makeGarminApi({ key }).check(); } catch (e) { return send(res, 400, { error: `Not saved. ${e.message}` }); }
+        await mkdir(udir(), { recursive: true });
+        await writeFile(GARMIN_KEY(), JSON.stringify({ key }), { mode: 0o600 });
+        const m = await loadMetrics();
+        const { at: _at, error: _error, ...rest } = m.sync.garmin ?? {}; // the next sync starts afresh with the key
+        m.sync.garmin = { ...rest, enabled: rest.enabled ?? true }; await saveMetrics(m);
+        return send(res, 200, { ok: true });
+      }
       if (url.pathname === '/api/garmin/workout' && req.method === 'POST') {
         const b = await jsonBody(req);
         const dto = b.workout;
@@ -939,19 +975,19 @@ async function handle(req, res, who) {
       }
       if (url.pathname === '/api/garmin/activities') {
         await mkdir(udir(), { recursive: true });
-        return send(res, 200, { activities: await garmin.activities(Math.max(0, Number(url.searchParams.get('start')) || 0), 30) });
+        return send(res, 200, { activities: await (await garminReader()).activities(Math.max(0, Number(url.searchParams.get('start')) || 0), 30) });
       }
       if (url.pathname === '/api/garmin/activity') {
         const id = url.searchParams.get('id') ?? '';
         if (!/^\d{1,15}$/.test(id)) return send(res, 400, { error: 'Bad activity id' });
-        const fit = await garmin.activityFit(id);
+        const fit = await (await garminReader()).activityFit(id);
         res.writeHead(200, { 'Content-Type': 'application/vnd.ant.fit', 'Cache-Control': 'no-store' });
         return res.end(fit);
       }
       if (url.pathname === '/api/garmin/hr') {
         const date = url.searchParams.get('date') ?? '';
         if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return send(res, 400, { error: 'Bad date' });
-        return send(res, 200, { values: await garmin.heartRate(date) });
+        return send(res, 200, { values: await (await garminReader()).heartRate(date) });
       }
       if (url.pathname === '/api/garmin/signout' && req.method === 'POST') { await garmin.signOut(); garmins.delete(cur()?.id ?? 'owner'); return send(res, 200, { ok: true }); }
     }
@@ -979,12 +1015,12 @@ async function handle(req, res, who) {
       }
       if (!authed) return send(res, 401, { error: 'Please sign in' });
       if (p === '/api/devices/status' && req.method === 'GET') {
-        const [store, wt, ownGarmin, garmin] = await Promise.all([loadMetrics(), loadWithings(), hasOwnGarmin(), garminFor()]);
+        const [store, wt, ownGarmin, garmin, key] = await Promise.all([loadMetrics(), loadWithings(), hasOwnGarmin(), garminFor(), garminKey()]);
         const count = (src) => Object.keys(store.series).filter((id) => CATALOG[id]?.source === src).length;
         const me = cur() ? await auth.findById(cur().id) : null;
         const gs = await garmin.status();
         return send(res, 200, {
-          garmin: { signIn: ownGarmin ? 'own' : gs.configured ? 'server' : null, enabled: !!store.sync.garmin?.enabled, at: store.sync.garmin?.at ?? null, error: store.sync.garmin?.error ?? null, sensors: count('garmin') },
+          garmin: { signIn: key ? 'key' : ownGarmin ? 'own' : gs.configured ? 'server' : null, enabled: !!store.sync.garmin?.enabled, at: store.sync.garmin?.at ?? null, error: store.sync.garmin?.error ?? null, sensors: count('garmin') },
           withings: { available: Boolean(withings.clientId && withings.clientSecret), connected: !!wt, at: store.sync.withings?.at ?? null, error: store.sync.withings?.error ?? null, sensors: count('withings') },
           apple: { at: store.sync.apple?.at ?? null, sensors: count('apple') },
           hass: { allowed: hassAllowed(), configured: hass.configured },
