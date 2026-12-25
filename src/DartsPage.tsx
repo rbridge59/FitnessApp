@@ -24,12 +24,14 @@ const DEFAULT_SETUP: CamSetup = { surfaceY: 0.62, band: 0.4, up: true };
 const SLOTS = 3;
 const load = (): (SavedCam | null)[] => { try { const v = JSON.parse(localStorage.getItem('darts.cams') ?? '[]'); return Array.from({ length: SLOTS }, (_, i) => v[i] ?? null); } catch { return [null, null, null]; } };
 
-type Tab = 'play' | 'cameras' | 'calibrate';
+type Tab = 'play' | 'cameras' | 'calibrate' | 'sridu';
+const TAB_NAMES: Record<Tab, string> = { play: 'Play', cameras: 'Cameras', calibrate: 'Calibrate', sridu: 'Sridu' };
 type GameKind = 'x01-501' | 'x01-301' | 'x01-501-straight' | 'cricket' | 'atc';
 const GAME_NAMES: Record<GameKind, string> = { 'x01-501': '501 (double out)', 'x01-301': '301 (double out)', 'x01-501-straight': '501 (straight out)', cricket: 'Cricket', atc: 'Around the clock' };
 
 import { announce as say, callTurn, fanfareFor, type Fanfare } from './darts/caller';
 import { Mascot } from './darts/Mascot';
+import { SriduTab } from './darts/SriduTab';
 
 export function DartsPage() {
   const [tab, setTab] = useState<Tab>('play');
@@ -48,8 +50,11 @@ export function DartsPage() {
     try { setDevices(await listCameras()); } catch (e) { setError((e as Error).message); }
   };
 
-  // Start the saved cameras when the page opens.
+  // Start the saved cameras when the page opens. Sridu runs in its own tab and needs the cameras,
+  // and Windows only lets one page have them, so let go of them while its tab is showing.
+  const camerasOn = tab !== 'sridu';
   useEffect(() => {
+    if (!camerasOn) { setFeeds([null, null, null]); setMoving(false); return; }
     const ids = load().map((s) => s?.deviceId);
     if (!ids.some(Boolean)) return;
     let stop = false;
@@ -63,7 +68,7 @@ export function DartsPage() {
       } catch (e) { setError((e as Error).message); }
     })();
     return () => { stop = true; };
-  }, []);
+  }, [camerasOn]);
   useEffect(() => () => feeds.forEach((f) => f?.stop()), [feeds]);
 
   const pickCamera = async (slot: number, deviceId: string) => {
@@ -107,13 +112,14 @@ export function DartsPage() {
         </div>
       </header>
       <nav className="subtabs">
-        {(['play', 'cameras', 'calibrate'] as Tab[]).map((t) => <button key={t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>{t === 'play' ? 'Play' : t === 'cameras' ? 'Cameras' : 'Calibrate'}</button>)}
+        {(Object.keys(TAB_NAMES) as Tab[]).map((t) => <button key={t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>{TAB_NAMES[t]}</button>)}
       </nav>
       {error && <p className="warn" onClick={() => setError('')}>{error}</p>}
       {tab === 'cameras' && <CamerasTab devices={devices} feeds={feeds} saved={saved} onFind={findCameras} onPick={pickCamera} onSetup={setSetup} engine={engine} />}
       {tab === 'calibrate' && <CalibrateTab handler={handler} engine={engine} slots={slotsInEngine} feeds={feeds} saved={saved}
         onSolved={(params) => setSaved((s) => s.map((x, i) => (x && params[i] ? { ...x, params: params[i]!.params, rms: params[i]!.rms, width: feeds[i]?.width } : x)))}
         onBoardSaved={(slot, params, rms, clicks, width, turn) => setSaved((s) => s.map((x, i) => (x && i === slot ? { ...x, params, rms, width, clicks, turn } : x)))} />}
+      {tab === 'sridu' && <SriduTab />}
       {tab === 'play' && <PlayTab handler={handler} auto={calibrated} engine={engine} slots={slotsInEngine} />}
     </>
   );
