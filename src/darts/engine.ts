@@ -5,7 +5,7 @@ import type { CamFeed } from './cameras';
 
 export interface EngineCam { feed: CamFeed; setup: CamSetup; params?: CamParams }
 export type EngineEvent =
-  | { type: 'dart'; x?: number; y?: number; spread?: number; tips: (number | null)[]; rows?: (number | null)[] }
+  | { type: 'dart'; x?: number; y?: number; spread?: number; tips: (number | null)[]; rows?: (number | null)[]; each?: ({ x: number; y: number } | null)[] }
   | { type: 'takeout' }
   | { type: 'removed' }
   | { type: 'motion'; moving: boolean };
@@ -96,7 +96,10 @@ export class DartEngine {
       if (q) p = { ...q, spread: 0 };
     }
     this.ref = cur;
-    this.onEvent({ type: 'dart', tips, x: p?.x, y: p?.y, spread: p?.spread });
+    // Where each camera alone puts the dart (board-point calibration only), for the "what the cameras saw" view.
+    const rows = found.map((t) => t?.v ?? null);
+    const each = tips.map((u, i) => { const c = this.cams[i].params, v = rows[i]; return u !== null && c && v !== null ? boardPointAt(c, u, v) : null; });
+    this.onEvent({ type: 'dart', tips, rows, each, x: p?.x, y: p?.y, spread: p?.spread });
   }
 
   private calibrationTick(cur: (Gray | null)[]) {
