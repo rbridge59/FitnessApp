@@ -5,6 +5,7 @@ import { calibrateCamera, calibrateFromBoard, intersect, projectUV, rayAt, type 
 import type { CamSetup } from './darts/detect';
 import { BOARD_POINTS, CAL_MARKS, R, positionOf, scoreAt, turned, type Hit } from './darts/board';
 import { DartBoard, type Marker } from './darts/Board';
+import { autoCalibrate, orient, twentyFromOld, twentyFromTap, type AutoCal } from './darts/autoCal';
 import {
   CRICKET_TARGETS, checkout, endTurn, newAtc, newCricket, newX01, throwDart, x01Average, x01Live, type GameState,
 } from './darts/games';
@@ -201,7 +202,7 @@ function CalibrateTab(props: {
   return (
     <>
       <nav className="subtabs">
-        <button className={mode === 'board' ? 'on' : ''} onClick={() => setMode('board')}>Click the board (recommended)</button>
+        <button className={mode === 'board' ? 'on' : ''} onClick={() => setMode('board')}>Find the board (recommended)</button>
         <button className={mode === 'darts' ? 'on' : ''} onClick={() => setMode('darts')}>With darts</button>
       </nav>
       {mode === 'board' ? <BoardPointsCal slots={props.slots} feeds={props.feeds} saved={props.saved} onSave={props.onBoardSaved} /> : <DartCalibration {...props} />}
@@ -215,6 +216,14 @@ function still(feed: CamFeed | null): { src: string; w: number; h: number } | nu
   const w = feed.width, h = feed.height, c = document.createElement('canvas'); c.width = w; c.height = h;
   c.getContext('2d')!.drawImage(feed.video, 0, 0, w, h);
   return { src: c.toDataURL('image/jpeg', 0.92), w, h };
+}
+
+/** A still picture plus its pixels (colour), for finding the board automatically. */
+function stillData(feed: CamFeed | null): { pic: { src: string; w: number; h: number }; img: ImageData } | null {
+  if (!feed?.ready) return null;
+  const w = feed.width, h = feed.height, c = document.createElement('canvas'); c.width = w; c.height = h;
+  const ctx = c.getContext('2d', { willReadFrequently: true })!; ctx.drawImage(feed.video, 0, 0, w, h);
+  return { pic: { src: c.toDataURL('image/jpeg', 0.92), w, h }, img: ctx.getImageData(0, 0, w, h) };
 }
 
 /** SVG paths of the board's rings and wires as a calibrated camera sees them (picture pixels), and the 20 segment as a filled shape. */
@@ -288,16 +297,42 @@ function BoardPointsCal({ slots, feeds, saved, onSave }: {
   const [cur, setCur] = useState(0);
   const [hover, setHover] = useState<{ fx: number; fy: number; bw: number; bh: number } | null>(null);
   const [msg, setMsg] = useState('');
+  // Automatic: the board found from its red and green rings; twenty is which measured segment is the 20 (null: ask for a tap).
+  const [manual, setManual] = useState(false);
+  const [auto, setAuto] = useState<{ cal: AutoCal; twenty: number | null } | null>(null);
+  const [autoErr, setAutoErr] = useState('');
+  const findBoard = () => {
+    setAutoErr(''); setMsg('');
+    const d = stillData(feeds[cam]); if (!d) { setAuto(null); setAutoErr(`Camera ${cam + 1} isn't running. Check the Cameras tab.`); return; }
+    setPic(d.pic);
+    try {
+      const cal = autoCalibrate({ w: d.img.width, h: d.img.height, data: d.img.data }), s = saved[cam];
+      setAuto({ cal, twenty: twentyFromOld(cal, s?.params && s.width ? scaleParams(s.params, s.width, d.pic.w) : undefined) });
+    } catch (e) { setAuto(null); setAutoErr((e as Error).message); }
+  };
+  const autoFit = useMemo(() => {
+    if (!auto || auto.twenty === null || !pic) return null;
+    try { return orient(auto.cal, auto.twenty, pic.w, pic.h); } catch { return null; }
+  }, [auto, pic]);
+  const autoOverlay = useMemo(() => (autoFit ? boardPaths(autoFit.params) : auto ? { lines: boardPaths(auto.cal.params).lines, twenty: '' } : { lines: [], twenty: '' }), [auto, autoFit]);
+  const tap = (ev: React.MouseEvent<HTMLDivElement>) => {
+    if (!pic || !auto) return;
+    const r = ev.currentTarget.getBoundingClientRect();
+    const s = twentyFromTap(auto.cal, ((ev.clientX - r.left) / r.width) * pic.w, ((ev.clientY - r.top) / r.height) * pic.h);
+    if (s === null) { setAutoErr('That spot isn\'t on a black segment. Tap the middle of your 20: the black segment under the number 20.'); return; }
+    setAutoErr(''); setAuto({ ...auto, twenty: s });
+  };
 
   // Switching camera: take a fresh picture and bring back the points clicked for it last time.
   useEffect(() => {
-    setMsg('');
+    setMsg(''); setAuto(null); setAutoErr('');
+    if (!manual) { findBoard(); return; }
     const p = still(feeds[cam]); setPic(p);
     const s = saved[cam];
     const old = s?.clicks && s.clicks.length === BOARD_POINTS.length && p ? s.clicks.map((c) => (c && s.width ? { u: (c.u * p.w) / s.width, v: (c.v * p.w) / s.width } : null)) : null;
     setPts(old ?? BOARD_POINTS.map(() => null)); setTurn(old ? s?.turn ?? 0 : 0);
     setCur(old ? Math.max(0, old.findIndex((c) => !c)) : 0);
-  }, [cam, feeds]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [cam, feeds, manual]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const placed = BOARD_POINTS.flatMap((b, i) => (pts[i] ? [{ ...turned(b, turn), u: pts[i]!.u, v: pts[i]!.v, i }] : []));
   const fit = useMemo(() => {
@@ -325,6 +360,49 @@ function BoardPointsCal({ slots, feeds, saved, onSave }: {
   };
 
   if (slots.length < 1) return <div className="panel"><p className="warn">Choose your cameras on the Cameras tab first.</p></div>;
+  const camTabs = (
+    <nav className="subtabs">
+      {slots.map((sl) => <button key={sl} className={cam === sl ? 'on' : ''} onClick={() => setCam(sl)}>Camera {sl + 1}{saved[sl]?.params?.hv ? ' ✓' : ''}</button>)}
+    </nav>
+  );
+  if (!manual) {
+    const allDone = slots.every((sl) => saved[sl]?.params?.hv);
+    return (
+      <div className="panel">
+        <p>Take all the darts out of the board and turn the LED ring on. The app finds the board from its red and green rings by itself. The first time, you tap your 20 once for each camera so it knows which way up the board is.</p>
+        {camTabs}
+        <div className="adjust">
+          <button onClick={findBoard}>Find the board again</button>
+          <button className="secondary" onClick={() => setManual(true)}>Click the points myself instead</button>
+        </div>
+        <h2 className="bp-ask">
+          {!auto ? (autoErr ? 'Board not found' : 'Looking for the board…')
+            : auto.twenty === null ? 'Tap your 20 segment in the picture'
+              : 'Check the blue lines sit on the wires and the yellow covers your 20'}
+        </h2>
+        {pic ? (
+          <div className="bp-pic" onClick={tap}>
+            <img src={pic.src} alt={`Camera ${cam + 1}`} draggable={false} />
+            <svg viewBox={`0 0 ${pic.w} ${pic.h}`} preserveAspectRatio="none">
+              {autoOverlay.twenty && <path d={autoOverlay.twenty} fill="#ffd166" opacity={0.35} />}
+              {autoOverlay.lines.map((d, k) => <path key={k} d={d} fill="none" stroke="#00d0ff" strokeWidth={1} vectorEffect="non-scaling-stroke" opacity={0.85} />)}
+            </svg>
+          </div>
+        ) : <div className="cam-empty">Camera {cam + 1} isn't running. Check the Cameras tab.</div>}
+        {autoErr && <p className="warn">{autoErr}</p>}
+        {auto && auto.twenty !== null && <p className="muted">If the yellow isn't on your 20, tap your 20 in the picture.</p>}
+        {autoFit && <p>Found {autoFit.pts.length} points on the wires and rings. Fit: <strong>{autoFit.rmsPx.toFixed(1)} px</strong> {autoFit.rmsPx <= 1.5 ? '(very good)' : autoFit.rmsPx <= 3 ? '(OK)' : '(poor: check the lines, or click the points yourself)'}</p>}
+        <button disabled={!autoFit} onClick={() => {
+          if (!autoFit || !pic) return;
+          onSave(cam, autoFit.params, autoFit.rmsPx, BOARD_POINTS.map(() => null), pic.w, 0);
+          setMsg(`Camera ${cam + 1} saved.`);
+          const n = slots.find((sl) => sl !== cam && !saved[sl]?.params?.hv); if (n !== undefined) setCam(n);
+        }}>Save camera {cam + 1}</button>
+        {msg && <span className="muted"> {msg}</span>}
+        {allDone && <p>All cameras are calibrated. Go to <strong>Play</strong> and throw a few darts to check the scores.</p>}
+      </div>
+    );
+  }
   const point = BOARD_POINTS[cur];
   const Z = 4, L = 140; // loupe zoom and size
   return (
@@ -333,6 +411,7 @@ function BoardPointsCal({ slots, feeds, saved, onSave }: {
       <nav className="subtabs">
         {slots.map((sl) => <button key={sl} className={cam === sl ? 'on' : ''} onClick={() => setCam(sl)}>Camera {sl + 1}{saved[sl]?.params?.hv ? ' ✓' : ''}</button>)}
         <button className="secondary" onClick={() => setPic(still(feeds[cam]))}>Take a new picture</button>
+        <button className="secondary" onClick={() => setManual(false)}>Find the board automatically</button>
       </nav>
       <div className="bp">
         <div>
