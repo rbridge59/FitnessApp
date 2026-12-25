@@ -1,0 +1,6 @@
+*.import
+.godot/
+gen/*
+!gen/.gitkeep
+build/
+__pycache__/

@@ -1,0 +1,212 @@
+extends Node3D
+## Pulse Ride: starts everything, moves the rider and camera, and handles keys.
+
+const SAVE := "user://settings.json"
+const SIDE := -1.7 ## keep left
+const CLIFF_TOP := 2250.0
+var settings := {rider_kg = 75.0, bike_kg = 9.0, difficulty = 50.0, bots = 5.0, weather = "Sunny", quality = "High", window = "Full screen"}
+var world := World.new()
+var route: Route
+var ride := Ride.new()
+var devices := Devices.new()
+var rider: Rider
+var bots := Bots.new()
+var camera := Camera3D.new()
+var hud := Hud.new()
+var menu := Menu.new()
+var view := 0
+var _loading: Control
+var _time := 0.0
+var _eye := Vector3.ZERO
+var _aim := Vector3.ZERO
+var _lean := 0.0
+var _ready_to_ride := false
+var _last_p := Vector3.ZERO
+
+
+func _ready() -> void:
+	var args := OS.get_cmdline_user_args()
+	if FileAccess.file_exists(SAVE):
+		var j: Variant = JSON.parse_string(FileAccess.get_file_as_string(SAVE))
+		if j is Dictionary: for k: String in j: if settings.has(k) and typeof(settings[k]) == typeof(j[k]): settings[k] = j[k]
+	if settings.window != "Full screen" or "--windowed" in args: DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED)
+	devices.fake = "--fake-devices" in args
+	_splash()
+	camera.far = 14000
+	camera.near = 0.08
+	camera.fov = 58
+	add_child(camera)
+	add_child(world)
+	world.quality = _quality()
+	await world.build()
+	route = Route.new()
+	ride.route = route
+	ride.devices = devices
+	bots.route = route
+	add_child(devices)
+	add_child(ride)
+	rider = Rider.new()
+	add_child(rider)
+	add_child(bots)
+	var ui := CanvasLayer.new()
+	add_child(ui)
+	hud.ride = ride
+	hud.visible = false
+	ui.add_child(hud)
+	menu.devices = devices
+	menu.settings = settings
+	ui.add_child(menu)
+	menu.start_ride.connect(start)
+	menu.resume_ride.connect(_resume)
+	menu.finish_ride.connect(finish)
+	menu.option.connect(_option)
+	devices.shifted.connect(_shift)
+	devices.problem.connect(func(t: String) -> void: hud.say(t, 7.0))
+	ride.lap.connect(func(n: int, s: float) -> void: hud.say("Lap %d: %s" % [n, Hud.clock(s)], 6.0))
+	for k: String in settings: if k not in ["window", "quality"]: _apply(k)
+	hud.bots = bots.list
+	_loading.queue_free()
+	_ready_to_ride = true
+	if not devices.fake and FileAccess.file_exists(Devices.SAVE): devices.search() # reconnect to last time's trainer
+
+
+func _splash() -> void:
+	var layer := CanvasLayer.new()
+	var bg := ColorRect.new()
+	bg.color = Color(0.035, 0.06, 0.105)
+	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	layer.add_child(bg)
+	var l := Label.new()
+	l.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	l.add_theme_font_size_override("font_size", 34)
+	bg.add_child(l)
+	add_child(layer)
+	_loading = Control.new()
+	_loading.tree_exiting.connect(layer.queue_free)
+	bg.add_child(_loading)
+	world.progress.connect(func(_p: float, what: String) -> void: l.text = "Pulse Ride\n\n" + what)
+
+
+func start(demo: bool) -> void:
+	ride.reset()
+	ride.demo = demo
+	ride.start()
+	bots.restart()
+	menu.visible = false
+	hud.visible = true
+	hud.say("Keep pedalling" if not demo else "W and S change your power", 5.0)
+
+
+func _resume() -> void:
+	menu.visible = false
+	ride.riding = true
+
+
+func finish() -> void:
+	ride.riding = false
+	var path := ride.save()
+	var s := "%.2f km in %s, %d m climbed, average %d W." % [ride.distance / 1000.0, Hud.clock(ride.moving), roundi(ride.climbed), ride.average_power()]
+	if path != "": s += "\n\nSaved to %s. You can upload that file to Garmin Connect or Strava." % path
+	elif ride.samples.size() > 1: s += "\n\nThe ride file couldn't be saved to your Documents folder."
+	hud.visible = false
+	menu.open("done", s)
+
+
+func _shift(by: int) -> void:
+	ride.shift(by)
+	hud.say("Gear %d" % ride.gear, 1.2)
+
+
+func _option(key: String, value: Variant) -> void:
+	settings[key] = value
+	_apply(key)
+	var f := FileAccess.open(SAVE, FileAccess.WRITE)
+	if f: f.store_string(JSON.stringify(settings))
+
+
+func _apply(key: String) -> void:
+	match key:
+		"rider_kg": ride.rider_kg = settings.rider_kg
+		"bike_kg": ride.bike_kg = settings.bike_kg
+		"difficulty": ride.difficulty = settings.difficulty / 100.0
+		"bots":
+			bots.set_count(int(settings.bots), ride.distance)
+			hud.bots = bots.list
+		"weather": world.set_weather(settings.weather)
+		"quality": world.set_quality(_quality())
+		"window": DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN if settings.window == "Full screen" else DisplayServer.WINDOW_MODE_WINDOWED)
+
+
+func _quality() -> World.Quality: return maxi(0, ["Low", "Medium", "High", "Ultra"].find(settings.quality)) as World.Quality
+
+
+func _unhandled_key_input(e: InputEvent) -> void:
+	if not e.pressed or not _ready_to_ride: return
+	match e.keycode:
+		KEY_ESCAPE:
+			if menu.visible and menu._mode == "paused": _resume()
+			elif not menu.visible:
+				ride.riding = false
+				menu.open("paused")
+		KEY_EQUAL, KEY_PLUS, KEY_KP_ADD, KEY_UP: if not menu.visible: _shift(1)
+		KEY_MINUS, KEY_KP_SUBTRACT, KEY_DOWN: if not menu.visible: _shift(-1)
+		KEY_C: view = (view + 1) % 4
+		KEY_H: hud.visible = not hud.visible
+		KEY_W: ride.demo_watts = minf(ride.demo_watts + 10, 1000)
+		KEY_S: ride.demo_watts = maxf(ride.demo_watts - 10, 0)
+
+
+func _process(dt: float) -> void:
+	if not _ready_to_ride: return
+	_time += dt
+	var before := ride.distance
+	ride.draft = 1.0
+	for b in bots.list: if b.d - ride.distance > 0.8 and b.d - ride.distance < 6.0: ride.draft = 0.75
+	ride.advance(dt)
+	bots.advance(dt, ride.riding, ride.distance, SIDE)
+	# Behind the start menu the rider waits on the cliff top; the ride itself starts in the village.
+	var d := CLIFF_TOP if menu.visible and menu._mode != "paused" else ride.distance
+	var f := route.heading(d)
+	var right := f.cross(Vector3.UP).normalized()
+	rider.position = route.at(d) + right * SIDE + Vector3(0, 0.005, 0)
+	rider.basis = Basis.looking_at(f, Vector3.UP)
+	_lean = lerpf(_lean, clampf(ride.speed * ride.speed * route.bend(d) / 9.81, -0.5, 0.5), 1.0 - exp(-3.0 * dt))
+	# A trainer that doesn't report cadence still gets moving legs.
+	var legs := ride.cadence if ride.cadence > 0 else (80.0 if ride.power > 15 else 0.0)
+	rider.animate(dt, ride.distance - before, legs if ride.riding else 0.0, _lean, clampf(ride.power / 500.0, 0, 1))
+	_move_camera(dt, f, right)
+
+
+func _move_camera(dt: float, f: Vector3, right: Vector3) -> void:
+	var p := rider.position
+	var eye: Vector3
+	var aim: Vector3
+	if menu.visible and menu._mode != "paused":
+		# Drift slowly around the rider behind the menu, looking out to sea
+		var a := 0.45 + 0.35 * sin(_time * 0.12)
+		var out := (f * sin(a) - right * cos(a))
+		eye = p + out * 4.6 + Vector3(0, 1.35, 0)
+		aim = p + Vector3(0, 1.05, 0) + out.cross(Vector3.UP).normalized() * 1.2
+	else:
+		match view:
+			0:
+				eye = p - f * 5.0 + right * 0.55 + Vector3(0, 2.25, 0)
+				aim = p + route.heading(ride.distance + 14.0) * 7.0 + Vector3(0, 1.0, 0)
+			1:
+				eye = p + right * 4.0 + f * 1.6 + Vector3(0, 1.15, 0)
+				aim = p + f * 0.4 + Vector3(0, 0.95, 0)
+			2:
+				eye = p + f * 0.35 + Vector3(0, 1.62, 0)
+				aim = p + f * 20.0 + Vector3(0, 0.9, 0)
+			_:
+				eye = p - f * 10.0 + right * 3.5 + Vector3(0, 4.6, 0)
+				aim = p + f * 7.0
+	rider._upper.visible = menu.visible or view != 2
+	var k := 1.0 if _eye == Vector3.ZERO or eye.distance_to(_eye) > 40.0 else 1.0 - exp(-(6.0 if view != 2 else 40.0) * dt)
+	# Ease the offset from the rider, not the camera itself, so it never falls behind at speed.
+	_eye = p + (_eye - _last_p).lerp(eye - p, k) if _eye != Vector3.ZERO else eye
+	_aim = p + (_aim - _last_p).lerp(aim - p, k) if _aim != Vector3.ZERO else aim
+	_last_p = p
+	camera.look_at_from_position(_eye, _aim)

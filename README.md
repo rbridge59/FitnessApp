@@ -32,6 +32,9 @@ See [docs/proxmox.md](docs/proxmox.md) to run it on a Proxmox server behind a Cl
 - `npm test` runs unit tests (FTMS parsing, physics, routes, FIT export, Strava)
 - `npm run build` type-checks and builds to `dist/`
 
+## PC game
+`game/` is a separate Windows program with much richer graphics, made in Godot, with its Bluetooth helper in `bridge/`. See [game/README.md](game/README.md).
+
 ## Layout
 - `src/ble/` Bluetooth: FTMS trainer, heart rate
 - `src/sim/` physics model, routes and GPX import, simulated trainer
