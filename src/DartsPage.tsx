@@ -11,7 +11,7 @@ import {
 
 type Click = { u: number; v: number } | null;
 // width: picture width the calibration was made at. clicks: board points clicked for board-point calibration (pixels at that width).
-// turn: segments (18 degrees each, clockwise) the clicked points are turned by, to fix points clicked one wire round.
+// turn: segments (18 degrees each, clockwise; halves allowed) the clicked points are turned by, to fix points clicked off the wires.
 interface SavedCam { deviceId: string; setup: CamSetup; params?: CamParams; rms?: number; width?: number; clicks?: Click[]; turn?: number }
 /** A calibration made at one picture width, used at another (pixel positions scale with the width). */
 const scaleParams = (p: CamParams | undefined, from: number, to: number): CamParams | undefined => {
@@ -368,9 +368,10 @@ function BoardPointsCal({ slots, feeds, saved, onSave }: {
           {good && (
             <div className="adjust">
               <span>Is the yellow on your 20?</span>
-              <button className="secondary" onClick={() => setTurn((t) => t + 1)}>Move the yellow ⟲</button>
-              <button className="secondary" onClick={() => setTurn((t) => t - 1)}>Move the yellow ⟳</button>
-              {turn !== 0 && <span className="muted">moved {Math.abs(turn)} segment{Math.abs(turn) > 1 ? 's' : ''}</span>}
+              <button className="secondary" onClick={() => setTurn((t) => t + 0.5)}>Move the yellow ⟲</button>
+              <button className="secondary" onClick={() => setTurn((t) => t - 0.5)}>Move the yellow ⟳</button>
+              {turn !== 0 && <span className="muted">moved {Math.abs(turn)} segment{Math.abs(turn) === 1 ? '' : 's'}</span>}
+              <span className="muted">Each press moves it half a segment: stop when it covers the whole 20 segment and nothing else.</span>
             </div>
           )}
           {good && <p>Fit: <strong>{good.rmsPx.toFixed(1)} px</strong> {good.rmsPx <= 1.5 ? '(very good)' : good.rmsPx <= 3 ? '(OK; check any red points)' : '(a point is probably in the wrong place: check the red ones)'}{good.params.dk ? `, lens bend ${good.params.dk.toFixed(2)}` : ''}</p>}

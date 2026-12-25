@@ -62,4 +62,14 @@ describe('board-point calibration', () => {
     expect(scoreAt(wrong.x, wrong.y).label).toBe('S10'); // what Russell saw: one segment clockwise
     expect(Math.hypot(right.x - dart.x, right.y - dart.y)).toBeLessThan(1);
   });
+
+  it('points clicked half a segment round (mid-segment) are fixed by turning half a segment', () => {
+    const c = cams[1];
+    const clicked = BOARD_POINTS.map((b) => { const w = turned(b, 0.5), q = makeProjector(c)([w.x, w.y, 0])!; return { u: q[0], v: q[1] }; });
+    const fit = calibrateFromBoard(BOARD_POINTS.map((b, i) => ({ ...turned(b, 0.5), ...clicked[i] })), 640, 480).params;
+    for (const d of [{ x: 60, y: -3 }, { x: -40, y: 120 }, { x: 10, y: -150 }]) {
+      const t = makeProjector(c)([d.x, d.y, 0])!, p = boardPointAt(fit, t[0], t[1])!;
+      expect(Math.hypot(p.x - d.x, p.y - d.y)).toBeLessThan(1);
+    }
+  });
 });
