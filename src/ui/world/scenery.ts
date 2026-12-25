@@ -1,6 +1,6 @@
 // Scenery for the game world: trees, rocks, km boards, clouds and distant peaks. Original low-poly style.
 import * as THREE from 'three';
-import { fbm, heightAt, rand, type Road } from './terrain';
+import { fbm, heightAt, rand, woodAt, type Road } from './terrain';
 
 const lam = (c: number, flat = true) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.95, flatShading: flat });
 
@@ -12,14 +12,14 @@ export function buildScenery(r: Road, cx: number, cz: number, size: number, cell
   const half = size / 2;
   for (let gx = Math.floor((cx - half) / cell); gx < (cx + half) / cell; gx++) for (let gz = Math.floor((cz - half) / cell); gz < (cz + half) / cell; gz++) {
     const x = (gx + rand(gx, gz)) * cell, z = (gz + rand(gz, gx + 7)) * cell;
-    const forest = fbm(x / 260 + 3, z / 260 - 5, 3);
+    const forest = woodAt(r, x, z);
     const roll = rand(gx * 3 + 1, gz * 5 + 2);
     if (roll > forest * 1.25 && roll > 0.18) {
-      if (roll < 0.22) { const t = heightAt(r, x, z); if (t.dist < 9) continue; const s = 0.6 + rand(gx, gz + 3); bush.push(new THREE.Matrix4().compose(new THREE.Vector3(x, t.h + 0.3 * s, z), q, new THREE.Vector3(s * 1.4, s, s * 1.4))); }
+      if (roll < 0.22) { const t = heightAt(r, x, z); if (t.dist < 9 || (r.coast && t.h < 4)) continue; const s = 0.6 + rand(gx, gz + 3); bush.push(new THREE.Matrix4().compose(new THREE.Vector3(x, t.h + 0.3 * s, z), q, new THREE.Vector3(s * 1.4, s, s * 1.4))); }
       continue;
     }
     const t = heightAt(r, x, z);
-    if (t.dist < 12 || t.h - t.road > 80) continue;
+    if (t.dist < 12 || t.h - t.road > 80 || (r.coast && t.h < 4)) continue;
     const s = 0.7 + rand(gz, gx) * 0.8, yaw = rand(gx + 9, gz) * 6.3;
     q.setFromAxisAngle(up, yaw);
     if (t.h - t.road > 45 || rand(gx, gz * 2) < 0.08) { rock.push(new THREE.Matrix4().compose(new THREE.Vector3(x, t.h + 0.4 * s, z), q, new THREE.Vector3(2 * s, 1.3 * s, 1.6 * s))); continue; }

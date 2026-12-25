@@ -14,7 +14,7 @@ import { garminUpload, stravaUpload } from './strava';
 import { reportLive, saveWorkout, summarise, withScore } from './activity';
 import { scoreRow, type SessionScore } from './coach/score';
 import { ScorePanel } from './ui/ScorePanel';
-import { WORLD_ROUTES, loadWorldRoute } from './sim/worldRoutes';
+import { MAP_ROUTES, loadWorldRoute } from './sim/worldRoutes';
 import type { Route } from './sim/route';
 import { Flyover, type CameraMode, type Other } from './ui/Flyover';
 import { makeRace, results as raceResults, stepRace, type Placing, type Race } from './sim/race';
@@ -65,7 +65,7 @@ export function RowPage() {
   const ghost = targetM && ghostOn && best ? best : undefined;
   const [split2k, setSplit2k] = useState(() => localZones().split2kS ?? 125);
   const [state, setState] = useState<State>('idle');
-  const [routeId, setRouteId] = useState(() => localStorage.getItem('row.route') ?? WORLD_ROUTES[0]?.id ?? '');
+  const [routeId, setRouteId] = useState(() => localStorage.getItem('row.route') ?? MAP_ROUTES[0]?.id ?? '');
   const [route, setRoute] = useState<Route | null>(null);
   const [camera, setCamera] = useState<CameraMode>('chase');
   const [effort, setEffort] = useState(140);
@@ -311,7 +311,7 @@ export function RowPage() {
           {targetM > 0 && <label className="check"><input type="checkbox" checked={ghostOn && !!best} disabled={!best} onChange={(e) => setGhostOn(e.target.checked)} /> Race your best as a ghost boat {best ? `(${fmtTime(best.seconds)}, ${new Date(best.at).toLocaleDateString()})` : '(row this once to set a time to race)'}</label>}
           <div className="adjust">
             <label>Your 2K split <input type="text" style={{ width: 60 }} defaultValue={fmtSplit(split2k)} onBlur={(e) => { const [m, s] = e.target.value.split(':').map(Number); const v = m * 60 + (s || 0); if (v >= 75 && v <= 240) setSplit2k(v); }} /> /500 m <small className="muted">Targets and AI crews are set from this; the 2K test updates it.</small></label>
-            {mode !== 'course' && <label>Row through <select value={routeId} onChange={(e) => setRouteId(e.target.value)}><option value="">No map</option>{WORLD_ROUTES.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</select></label>}
+            {mode !== 'course' && <label>Row through <select value={routeId} onChange={(e) => setRouteId(e.target.value)}><option value="">No map</option>{MAP_ROUTES.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</select></label>}
           </div>
           <p className="muted small">Tip: choose "Satellite" in the view menu to see the real river, or "Game world" for a stylised one.</p>
           {!freeish && <table className="steps"><tbody>{workout.steps.map((s, i) => <tr key={i}><td>{s.label}</td><td>{fmt(s.seconds)}</td><td>{fmtSplit((split2k * s.splitPct) / 100)} /500 m</td><td>{s.spm} spm</td></tr>)}</tbody></table>}

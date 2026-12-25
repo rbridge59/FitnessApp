@@ -7,7 +7,7 @@ import { HeartRateMonitor } from './ble/heartRate';
 import { SimulatedTrainer } from './sim/simulatedTrainer';
 import { DEFAULT_RIDER, stepSpeed, type RiderSetup } from './sim/physics';
 import { elevationAt, gradeAt, positionAt, type Route } from './sim/route';
-import { WORLD_ROUTES, loadWorldRoute } from './sim/worldRoutes';
+import { MAP_ROUTES, WORLD_ROUTES, loadWorldRoute } from './sim/worldRoutes';
 import { Flyover, type CameraMode } from './ui/Flyover';
 import { ElevationProfile } from './ui/ElevationProfile';
 import { courseD, fairRunKm, lead, progress, type Athlete } from './sim/duel';
@@ -20,7 +20,7 @@ const fmt = (s: number) => { const m = Math.floor(s / 60), x = Math.floor(s % 60
 const load = <T,>(k: string, d: T): T => { try { return { ...d, ...JSON.parse(localStorage.getItem(k) ?? '{}') }; } catch { return d; } };
 
 export function DuelPage() {
-  const [cfg, setCfg] = useState(() => load('duel.cfg', { routeId: WORLD_ROUTES[0]?.id ?? '', bikeKm: 9, runKm: 3, bikeName: 'Rider', runName: 'Runner', followHills: true, difficulty: 50 }));
+  const [cfg, setCfg] = useState(() => load('duel.cfg', { routeId: MAP_ROUTES[0]?.id ?? '', bikeKm: 9, runKm: 3, bikeName: 'Rider', runName: 'Runner', followHills: true, difficulty: 50 }));
   useEffect(() => { localStorage.setItem('duel.cfg', JSON.stringify(cfg)); }, [cfg]);
   const [route, setRoute] = useState<Route | null>(null);
   const [error, setError] = useState('');

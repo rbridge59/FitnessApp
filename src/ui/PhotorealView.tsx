@@ -36,8 +36,8 @@ export function PhotorealView(props: ViewProps & { onTreeCover?: () => void }) {
       const start = positionAt(route, 0)!;
       const sun = sunFor(time, start.lat, start.lon);
 
-      const renderer = new THREE.WebGLRenderer({ antialias: quality === 'high', logarithmicDepthBuffer: true });
-      renderer.setPixelRatio(quality === 'high' ? Math.min(2, devicePixelRatio) : 1);
+      const renderer = new THREE.WebGLRenderer({ antialias: quality !== 'balanced', logarithmicDepthBuffer: true });
+      renderer.setPixelRatio(quality === 'ultra' ? Math.max(1.5, devicePixelRatio) : quality === 'high' ? Math.min(2, devicePixelRatio) : 1);
       renderer.setSize(box.clientWidth, box.clientHeight);
       box.appendChild(renderer.domElement);
       const labels = new CSS2DRenderer(); labels.setSize(box.clientWidth, box.clientHeight);
@@ -56,7 +56,7 @@ export function PhotorealView(props: ViewProps & { onTreeCover?: () => void }) {
       tiles.registerPlugin(new GLTFExtensionsPlugin({ dracoLoader: draco }));
       tiles.registerPlugin(new TilesFadePlugin());
       tiles.registerPlugin(new ReorientationPlugin({ lat: (start.lat * Math.PI) / 180, lon: (start.lon * Math.PI) / 180, height: elevationAt(route, 0) + 50, recenter: true }));
-      tiles.errorTarget = quality === 'high' ? 8 : 16;
+      tiles.errorTarget = quality === 'ultra' ? 4 : quality === 'high' ? 8 : 16;
       tiles.setCamera(cam); tiles.setResolutionFromRenderer(cam, renderer);
       scene.add(tiles.group);
       // Give up quickly (and fall back to another view) if Google refuses the key or no tiles arrive.
