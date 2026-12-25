@@ -54,3 +54,9 @@ export const BOARD_POINTS: { x: number; y: number; label: string; hint: string }
   ...[0, 2, 5, 7, 10, 12, 15, 17].map((i) => wirePoint(i, 'double')),
   ...[3, 8, 13, 18].map((i) => wirePoint(i, 'treble')),
 ];
+
+/** A board point turned clockwise by some segments (18 degrees each): fixes calibration points clicked one wire round. */
+export const turned = (b: { x: number; y: number }, turn: number) => {
+  const t = (turn * 18 * Math.PI) / 180;
+  return { x: b.x * Math.cos(t) + b.y * Math.sin(t), y: -b.x * Math.sin(t) + b.y * Math.cos(t) };
+};
