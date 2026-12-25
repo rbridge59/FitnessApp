@@ -5,6 +5,7 @@ import { readFile, writeFile, mkdir, rm, readdir, rename, cp } from 'node:fs/pro
 import { authorizeUrl, exchangeCode, freshTokens, uploadFit } from './strava.mjs';
 import { loadRoute } from './routing.mjs';
 import { makeHass } from './hass.mjs';
+import { makeSridu } from './sridu.mjs';
 import { makeGarmin } from './garmin.mjs';
 import { makeGarminApi } from './garminapi.mjs';
 import * as c2 from './concept2.mjs';
@@ -37,6 +38,7 @@ const CONFIG = [
   { key: 'C2_CLIENT_SECRET', label: 'Concept2 Logbook client secret', secret: true },
   { key: 'C2_SERVER', label: 'Concept2 Logbook server (https://log-dev.concept2.com until Concept2 approves your app)', secret: false },
   { key: 'ANTHROPIC_API_KEY', label: 'Anthropic API key (weekly review, food photos)', secret: true },
+  { key: 'SRIDU_URL', label: 'Sridu address (darts app on your home network, e.g. http://192.168.0.231:8090)', secret: false },
   { key: 'GOOGLE_MAPS_KEY', label: 'Google Maps key (Photoreal 3D view; restrict it to your site)', secret: false },
   { key: 'USDA_API_KEY', label: 'USDA FoodData Central API key (food search; free from api.data.gov, works without one at a low rate)', secret: true },
   { key: 'OURA_CLIENT_ID', label: 'Oura client ID (lets each person link their Oura ring)', secret: false },
@@ -56,6 +58,7 @@ const {
   STRAVA_CLIENT_ID = '', STRAVA_CLIENT_SECRET = '', WITHINGS_CLIENT_ID = '', WITHINGS_CLIENT_SECRET = '', APP_KEY = '', HASS_URL = '', HASS_TOKEN = '', GARMIN_EMAIL = '', GARMIN_PASSWORD = '',
 } = process.env;
 const hass = makeHass({ url: HASS_URL, token: HASS_TOKEN });
+const sridu = makeSridu({ url: process.env.SRIDU_URL });
 const withings = { clientId: WITHINGS_CLIENT_ID, clientSecret: WITHINGS_CLIENT_SECRET, redirectUri: `${PUBLIC_URL}/api/withings/callback` };
 const strava = { clientId: STRAVA_CLIENT_ID, clientSecret: STRAVA_CLIENT_SECRET };
 const concept2 = { server: (process.env.C2_SERVER || 'https://log.concept2.com').replace(/\/+$/, ''), clientId: process.env.C2_CLIENT_ID ?? '', clientSecret: process.env.C2_CLIENT_SECRET ?? '' };
@@ -531,6 +534,15 @@ async function handle(req, res, who) {
       return send(res, 404, { error: 'Not found' });
     }
 
+
+    // Darts matches from Sridu on the home network. Admin only: the file holds everyone who has played there.
+    if (url.pathname === '/api/darts/sridu' && req.method === 'GET') {
+      if (!authed) return send(res, 401, { error: 'Please sign in' });
+      if (!isAdmin || !sridu.configured) return send(res, 200, { configured: false });
+      const base = { configured: true, openUrl: sridu.openUrl };
+      try { return send(res, 200, { ...base, ...(await sridu.summary()) }); }
+      catch (e) { return send(res, 200, { ...base, error: e.message }); }
+    }
 
     // ---------- Virtual doctor: blood tests, medical history, health report, chat (private, per person) ----------
     if (url.pathname.startsWith('/api/doctor')) {

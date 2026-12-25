@@ -18,3 +18,13 @@ Camera models (camModel.ts): calibration fits both a side-on camera (in the boar
 Cameras that look down on the board (like Russell's): put the yellow line just below the bottom of the board, tick "Darts point up", and set Search height so the blue band covers the whole board. The tip finder takes the blob that reaches lowest (the point, not the flight) and no longer stretches it down to the yellow line. With 8+ calibration darts the any-angle model also tries a wide-angle lens bend, using the tip's row as well as its column.
 
 Tip finder (Dec 18 rewrite, tested on rendered pictures in src/darts/sim/render.ts and src/__tests__/dartsSim.test.ts): blobs of changed pixels are grouped (pixels up to 2 apart touch), the biggest is grown with nearby pieces and with pieces lying on its line (parts of a dart that match the board behind them vanish), then the point is the thin end (the flight is the wide end); "Darts point up" only breaks ties. A dart and its shadow making a V are read as meeting at the point. Known weak spot: sharp lamp shadows (on test pictures the median error goes from 0.7 px to about 3 px).
+
+## Sridu (separate darts app)
+
+[Sridu](https://sridu.com) is a self-hosted darts app with its own camera scoring. It runs next to this app in CT 106, in `/opt/sridu` (http on 8090, https on 8443), and the **Sridu** tab links to it and shows its matches.
+
+- **How the link works**: Sridu keeps finished matches in a file it serves at `/data/players.json`. The API service reads it (`server/sridu.mjs`, `GET /api/darts/sridu`, admin only) and works out averages, wins and so on. Nothing is written back. Set the address in Settings > Connections (Sridu address) or `SRIDU_URL` in `.env`, e.g. `http://192.168.0.231:8090`.
+- **Cameras**: Sridu opens at `https://<server>:8443`, because browsers only allow cameras over https. Its certificate is self-signed, so the browser warns once. The Sridu tab releases this app's cameras so Sridu can have them.
+- **Home network only**: anyone who can reach Sridu can read and change its player data without signing in. Never put it behind the Cloudflare tunnel or forward its ports.
+- **Licence**: free for private use only, source-available, and not to be rebuilt from its code. Don't copy Sridu code into this repository, and don't ship it with a paid version of this app.
+- **Updating**: unpack the new release over `/opt/sridu`, keeping `docker-compose.yml`, `docker-compose.override.yml`, `data/` and `server/`, then run `docker compose up -d --build` there. The override file turns off Sridu's own updater, which would hold the Docker socket.
