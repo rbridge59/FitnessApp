@@ -3,7 +3,7 @@ import { CamFeed, cameraNames, listCameras } from './darts/cameras';
 import { DartEngine, type EngineEvent } from './darts/engine';
 import { calibrateCamera, calibrateFromBoard, intersect, projectUV, rayAt, type CamParams } from './darts/camModel';
 import type { CamSetup } from './darts/detect';
-import { BOARD_POINTS, CAL_MARKS, R, positionOf, scoreAt, type Hit } from './darts/board';
+import { BOARD_POINTS, CAL_MARKS, R, positionOf, scoreAt, turned, type Hit } from './darts/board';
 import { DartBoard, type Marker } from './darts/Board';
 import {
   CRICKET_TARGETS, checkout, endTurn, newAtc, newCricket, newX01, throwDart, x01Average, x01Live, type GameState,
@@ -11,7 +11,8 @@ import {
 
 type Click = { u: number; v: number } | null;
 // width: picture width the calibration was made at. clicks: board points clicked for board-point calibration (pixels at that width).
-interface SavedCam { deviceId: string; setup: CamSetup; params?: CamParams; rms?: number; width?: number; clicks?: Click[] }
+// turn: segments (18 degrees each, clockwise) the clicked points are turned by, to fix points clicked one wire round.
+interface SavedCam { deviceId: string; setup: CamSetup; params?: CamParams; rms?: number; width?: number; clicks?: Click[]; turn?: number }
 /** A calibration made at one picture width, used at another (pixel positions scale with the width). */
 const scaleParams = (p: CamParams | undefined, from: number, to: number): CamParams | undefined => {
   if (!p || from === to) return p;
@@ -111,7 +112,7 @@ export function DartsPage() {
       {tab === 'cameras' && <CamerasTab devices={devices} feeds={feeds} saved={saved} onFind={findCameras} onPick={pickCamera} onSetup={setSetup} engine={engine} />}
       {tab === 'calibrate' && <CalibrateTab handler={handler} engine={engine} slots={slotsInEngine} feeds={feeds} saved={saved}
         onSolved={(params) => setSaved((s) => s.map((x, i) => (x && params[i] ? { ...x, params: params[i]!.params, rms: params[i]!.rms, width: feeds[i]?.width } : x)))}
-        onBoardSaved={(slot, params, rms, clicks, width) => setSaved((s) => s.map((x, i) => (x && i === slot ? { ...x, params, rms, width, clicks } : x)))} />}
+        onBoardSaved={(slot, params, rms, clicks, width, turn) => setSaved((s) => s.map((x, i) => (x && i === slot ? { ...x, params, rms, width, clicks, turn } : x)))} />}
       {tab === 'play' && <PlayTab handler={handler} auto={calibrated} engine={engine} slots={slotsInEngine} />}
     </>
   );
@@ -194,7 +195,7 @@ function snap(feed: CamFeed | null, setup: CamSetup | undefined, u: number | nul
 function CalibrateTab(props: {
   handler: React.RefObject<(e: EngineEvent) => void>; engine: React.RefObject<DartEngine | null>; slots: number[];
   feeds: (CamFeed | null)[]; saved: (SavedCam | null)[]; onSolved: (p: ({ params: CamParams; rms: number } | null)[]) => void;
-  onBoardSaved: (slot: number, params: CamParams, rms: number, clicks: Click[], width: number) => void;
+  onBoardSaved: (slot: number, params: CamParams, rms: number, clicks: Click[], width: number, turn: number) => void;
 }) {
   const [mode, setMode] = useState<'board' | 'darts'>('board');
   return (
@@ -216,25 +217,28 @@ function still(feed: CamFeed | null): { src: string; w: number; h: number } | nu
   return { src: c.toDataURL('image/jpeg', 0.92), w, h };
 }
 
-/** SVG paths of the board's rings and wires as a calibrated camera sees them (picture pixels). */
-function boardPaths(c: CamParams): string[] {
-  if (!c.hv) return [];
-  const paths: string[] = [];
-  const path = (ps: ([number, number] | null)[]) => { const q = ps.filter((p): p is [number, number] => !!p); if (q.length > 1) paths.push('M' + q.map((p) => `${p[0].toFixed(1)} ${p[1].toFixed(1)}`).join(' L')); };
-  for (const r of [R.bull, R.outerBull, R.tripleIn, R.tripleOut, R.doubleIn, R.doubleOut]) path(Array.from({ length: 97 }, (_, k) => projectUV(c, Math.sin((k / 96) * 2 * Math.PI) * r, Math.cos((k / 96) * 2 * Math.PI) * r)));
-  for (let i = 0; i < 20; i++) { const a = ((9 + i * 18) * Math.PI) / 180; path(Array.from({ length: 9 }, (_, k) => { const r = R.outerBull + ((R.doubleOut - R.outerBull) * k) / 8; return projectUV(c, Math.sin(a) * r, Math.cos(a) * r); })); }
-  return paths;
+/** SVG paths of the board's rings and wires as a calibrated camera sees them (picture pixels), and the 20 segment as a filled shape. */
+function boardPaths(c: CamParams): { lines: string[]; twenty: string } {
+  if (!c.hv) return { lines: [], twenty: '' };
+  const lines: string[] = [];
+  const toD = (ps: ([number, number] | null)[]) => { const q = ps.filter((p): p is [number, number] => !!p); return q.length > 1 ? 'M' + q.map((p) => `${p[0].toFixed(1)} ${p[1].toFixed(1)}`).join(' L') : ''; };
+  const at = (deg: number, r: number) => projectUV(c, Math.sin((deg * Math.PI) / 180) * r, Math.cos((deg * Math.PI) / 180) * r);
+  for (const r of [R.bull, R.outerBull, R.tripleIn, R.tripleOut, R.doubleIn, R.doubleOut]) lines.push(toD(Array.from({ length: 97 }, (_, k) => at((k / 96) * 360, r))));
+  for (let i = 0; i < 20; i++) lines.push(toD(Array.from({ length: 9 }, (_, k) => at(9 + i * 18, R.outerBull + ((R.doubleOut - R.outerBull) * k) / 8))));
+  const edge = Array.from({ length: 7 }, (_, k) => -9 + k * 3);
+  const twenty = toD([...edge.map((d) => at(d, R.doubleOut)), ...[...edge].reverse().map((d) => at(d, R.outerBull))]);
+  return { lines: lines.filter(Boolean), twenty: twenty && twenty + ' Z' };
 }
 
 const CAM_COLOURS = ['#ff9f1c', '#2ec4b6', '#e71d36'];
 /** What each camera saw for the last dart in a game, to find out why a dart was scored wrongly. */
-interface SeenDart { cams: { slot: number; src: string; w: number; h: number; u: number | null; v: number | null; each: { x: number; y: number } | null; paths: string[] }[]; x?: number; y?: number; spread?: number }
+interface SeenDart { cams: { slot: number; src: string; w: number; h: number; u: number | null; v: number | null; each: { x: number; y: number } | null; paths: { lines: string[]; twenty: string } }[]; x?: number; y?: number; spread?: number }
 function snapSeen(engine: DartEngine | null, slots: number[], e: Extract<EngineEvent, { type: 'dart' }>): SeenDart | null {
   if (!engine) return null;
   const cams = engine.cams.map((c, k) => {
     const f = c.feed, w = f.width, h = f.height, cv = document.createElement('canvas'); cv.width = w; cv.height = h;
     if (f.ready) cv.getContext('2d')!.drawImage(f.video, 0, 0, w, h);
-    return { slot: slots[k] ?? k, src: cv.toDataURL('image/jpeg', 0.85), w, h, u: e.tips[k] ?? null, v: e.rows?.[k] ?? null, each: e.each?.[k] ?? null, paths: c.params ? boardPaths(c.params) : [] };
+    return { slot: slots[k] ?? k, src: cv.toDataURL('image/jpeg', 0.85), w, h, u: e.tips[k] ?? null, v: e.rows?.[k] ?? null, each: e.each?.[k] ?? null, paths: c.params ? boardPaths(c.params) : { lines: [], twenty: '' } };
   });
   return { cams, x: e.x, y: e.y, spread: e.spread };
 }
@@ -244,14 +248,15 @@ function SeenView({ seen }: { seen: SeenDart }) {
   return (
     <div className="panel seen">
       <h3>What the cameras saw (last dart): scored {seen.x !== undefined ? label({ x: seen.x, y: seen.y! }) : 'nothing'}</h3>
-      <p className="muted">The red dot is where each camera thinks the point of the dart goes into the board; the blue lines are the board as that camera was calibrated. If the red dot is on the flight or a shadow, tip finding is wrong; if the blue lines don't sit on the wires, calibration is wrong.</p>
+      <p className="muted">The red dot is where each camera thinks the point of the dart goes into the board; the blue lines are the board as that camera was calibrated, with the 20 shaded yellow. If the red dot is on the flight or a shadow, tip finding is wrong; if the blue lines don't sit on the wires or the yellow isn't on your 20, calibration is wrong.</p>
       <div className="seen-grid">
         {seen.cams.map((c) => (
           <figure key={c.slot}>
             <div className="bp-pic">
               <img src={c.src} alt={`Camera ${c.slot + 1}`} />
               <svg viewBox={`0 0 ${c.w} ${c.h}`} preserveAspectRatio="none">
-                {c.paths.map((d, k) => <path key={k} d={d} fill="none" stroke="#00d0ff" strokeWidth={1} vectorEffect="non-scaling-stroke" opacity={0.7} />)}
+                {c.paths.twenty && <path d={c.paths.twenty} fill="#ffd166" opacity={0.3} />}
+                {c.paths.lines.map((d, k) => <path key={k} d={d} fill="none" stroke="#00d0ff" strokeWidth={1} vectorEffect="non-scaling-stroke" opacity={0.7} />)}
                 {c.u !== null && c.v !== null && <circle cx={c.u} cy={c.v} r={5} fill="none" stroke="#ff2d2d" strokeWidth={2} vectorEffect="non-scaling-stroke" />}
               </svg>
             </div>
@@ -274,11 +279,12 @@ function SeenView({ seen }: { seen: SeenDart }) {
 /** Board-point calibration: click the bull and wire crossings in each camera's picture. */
 function BoardPointsCal({ slots, feeds, saved, onSave }: {
   slots: number[]; feeds: (CamFeed | null)[]; saved: (SavedCam | null)[];
-  onSave: (slot: number, params: CamParams, rms: number, clicks: Click[], width: number) => void;
+  onSave: (slot: number, params: CamParams, rms: number, clicks: Click[], width: number, turn: number) => void;
 }) {
   const [cam, setCam] = useState(slots[0] ?? 0);
   const [pic, setPic] = useState<{ src: string; w: number; h: number } | null>(null);
   const [pts, setPts] = useState<Click[]>(() => BOARD_POINTS.map(() => null));
+  const [turn, setTurn] = useState(0);
   const [cur, setCur] = useState(0);
   const [hover, setHover] = useState<{ fx: number; fy: number; bw: number; bh: number } | null>(null);
   const [msg, setMsg] = useState('');
@@ -289,20 +295,20 @@ function BoardPointsCal({ slots, feeds, saved, onSave }: {
     const p = still(feeds[cam]); setPic(p);
     const s = saved[cam];
     const old = s?.clicks && s.clicks.length === BOARD_POINTS.length && p ? s.clicks.map((c) => (c && s.width ? { u: (c.u * p.w) / s.width, v: (c.v * p.w) / s.width } : null)) : null;
-    setPts(old ?? BOARD_POINTS.map(() => null));
+    setPts(old ?? BOARD_POINTS.map(() => null)); setTurn(old ? s?.turn ?? 0 : 0);
     setCur(old ? Math.max(0, old.findIndex((c) => !c)) : 0);
   }, [cam, feeds]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const placed = BOARD_POINTS.flatMap((b, i) => (pts[i] ? [{ x: b.x, y: b.y, u: pts[i]!.u, v: pts[i]!.v, i }] : []));
+  const placed = BOARD_POINTS.flatMap((b, i) => (pts[i] ? [{ ...turned(b, turn), u: pts[i]!.u, v: pts[i]!.v, i }] : []));
   const fit = useMemo(() => {
     if (!pic || placed.length < 5) return null;
     try { return calibrateFromBoard(placed, pic.w, pic.h); } catch (e) { return { error: (e as Error).message }; }
-  }, [pts, pic]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [pts, pic, turn]); // eslint-disable-line react-hooks/exhaustive-deps
   const good = fit && !('error' in fit) ? fit : null;
   const errOf = (i: number) => { const k = placed.findIndex((p) => p.i === i); return good && k >= 0 ? good.err[k] : null; };
 
   // The board drawn through the fitted camera, to check it lines up with the picture.
-  const overlay = useMemo(() => (good ? boardPaths(good.params) : []), [good]);
+  const overlay = useMemo(() => (good ? boardPaths(good.params) : { lines: [], twenty: '' }), [good]);
 
   const click = (ev: React.MouseEvent<HTMLDivElement>) => {
     if (!pic) return;
@@ -323,7 +329,7 @@ function BoardPointsCal({ slots, feeds, saved, onSave }: {
   const Z = 4, L = 140; // loupe zoom and size
   return (
     <div className="panel">
-      <p>For each camera, click the points on the board in its picture. Take your time: each click should be within a pixel or two, so use the magnifier. A point the camera can't see can be left out, but click at least 6 (all {BOARD_POINTS.length} is best). The blue lines show where the app now thinks the board is: they should sit right on the wires.</p>
+      <p>For each camera, click the points on the board in its picture. Take your time: each click should be within a pixel or two, so use the magnifier. A point the camera can't see can be left out, but click at least 6 (all {BOARD_POINTS.length} is best). The blue lines show where the app now thinks the board is: they should sit right on the wires, and the <strong>yellow shading must cover your 20</strong>. If the lines fit but the yellow is on 5 or 1, the points were clicked one wire round: use the Move the yellow buttons until it's on your 20, then Save.</p>
       <nav className="subtabs">
         {slots.map((sl) => <button key={sl} className={cam === sl ? 'on' : ''} onClick={() => setCam(sl)}>Camera {sl + 1}{saved[sl]?.params?.hv ? ' ✓' : ''}</button>)}
         <button className="secondary" onClick={() => setPic(still(feeds[cam]))}>Take a new picture</button>
@@ -335,8 +341,9 @@ function BoardPointsCal({ slots, feeds, saved, onSave }: {
             <div className="bp-pic" onClick={click} onMouseMove={move} onMouseLeave={() => setHover(null)}>
               <img src={pic.src} alt={`Camera ${cam + 1}`} draggable={false} />
               <svg viewBox={`0 0 ${pic.w} ${pic.h}`} preserveAspectRatio="none">
-                {overlay.map((d, k) => <path key={k} d={d} fill="none" stroke="#00d0ff" strokeWidth={1} vectorEffect="non-scaling-stroke" opacity={0.85} />)}
-                {good && !pts[cur] && (() => { const q = projectUV(good.params, point.x, point.y); return q ? <circle cx={q[0]} cy={q[1]} r={6} fill="none" stroke="#ffd166" strokeDasharray="3 2" vectorEffect="non-scaling-stroke" /> : null; })()}
+                {overlay.twenty && <path d={overlay.twenty} fill="#ffd166" opacity={0.3} />}
+                {overlay.lines.map((d, k) => <path key={k} d={d} fill="none" stroke="#00d0ff" strokeWidth={1} vectorEffect="non-scaling-stroke" opacity={0.85} />)}
+                {good && !pts[cur] && (() => { const tp = turned(point, turn), q = projectUV(good.params, tp.x, tp.y); return q ? <circle cx={q[0]} cy={q[1]} r={6} fill="none" stroke="#ffd166" strokeDasharray="3 2" vectorEffect="non-scaling-stroke" /> : null; })()}
                 {pts.map((p, i) => p && (
                   <g key={i}>
                     <circle cx={p.u} cy={p.v} r={3} fill={i === cur ? '#ffd166' : (errOf(i) ?? 0) > 3 ? '#ff4d4d' : '#1fd65f'} stroke="#000" strokeWidth={1} vectorEffect="non-scaling-stroke" />
@@ -358,8 +365,16 @@ function BoardPointsCal({ slots, feeds, saved, onSave }: {
             <button className="secondary" onClick={() => { setPts(BOARD_POINTS.map(() => null)); setCur(0); }}>Start this camera again</button>
           </div>
           {fit && 'error' in fit && <p className="warn">{fit.error}</p>}
+          {good && (
+            <div className="adjust">
+              <span>Is the yellow on your 20?</span>
+              <button className="secondary" onClick={() => setTurn((t) => t + 1)}>Move the yellow ⟲</button>
+              <button className="secondary" onClick={() => setTurn((t) => t - 1)}>Move the yellow ⟳</button>
+              {turn !== 0 && <span className="muted">moved {Math.abs(turn)} segment{Math.abs(turn) > 1 ? 's' : ''}</span>}
+            </div>
+          )}
           {good && <p>Fit: <strong>{good.rmsPx.toFixed(1)} px</strong> {good.rmsPx <= 1.5 ? '(very good)' : good.rmsPx <= 3 ? '(OK; check any red points)' : '(a point is probably in the wrong place: check the red ones)'}{good.params.dk ? `, lens bend ${good.params.dk.toFixed(2)}` : ''}</p>}
-          <button disabled={!good || placed.length < 6} onClick={() => { if (good && pic) { onSave(cam, good.params, good.rmsPx, pts, pic.w); setMsg(`Camera ${cam + 1} saved.`); const n = slots.find((sl) => sl !== cam && !saved[sl]?.params?.hv); if (n !== undefined) setCam(n); } }}>Save camera {cam + 1}</button>
+          <button disabled={!good || placed.length < 6} onClick={() => { if (good && pic) { onSave(cam, good.params, good.rmsPx, pts, pic.w, turn); setMsg(`Camera ${cam + 1} saved.`); const n = slots.find((sl) => sl !== cam && !saved[sl]?.params?.hv); if (n !== undefined) setCam(n); } }}>Save camera {cam + 1}</button>
           {msg && <span className="muted"> {msg}</span>}
           {slots.every((sl) => saved[sl]?.params?.hv) && <p>All cameras are calibrated. Go to <strong>Play</strong> and throw a few darts to check the scores.</p>}
         </div>

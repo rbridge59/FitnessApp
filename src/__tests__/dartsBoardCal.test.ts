@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { render, makeProjector, type SimCam, type SimDart } from '../darts/sim/render';
 import { findTip, type CamSetup } from '../darts/detect';
 import { boardPointAt, calibrateFromBoard, locate, projectUV } from '../darts/camModel';
-import { BOARD_POINTS, scoreAt } from '../darts/board';
+import { BOARD_POINTS, scoreAt, turned } from '../darts/board';
 
 const ring = (deg: number, el: number, roll: number, lens = 0.12, R = 480): SimCam => {
   const a = (deg * Math.PI) / 180, e = (el * Math.PI) / 180;
@@ -50,4 +50,16 @@ describe('board-point calibration', () => {
     expect(each[each.length >> 1]).toBeLessThan(2.5);
     expect(right / total).toBeGreaterThan(0.85);
   }, 60000);
+
+  it('points clicked one wire anticlockwise score one segment out, and turning them fixes it', () => {
+    const c = cams[0];
+    // Each point clicked on the wire one segment anticlockwise of the one asked for.
+    const clicked = BOARD_POINTS.map((b) => { const w = turned(b, -1), q = makeProjector(c)([w.x, w.y, 0])!; return { u: q[0], v: q[1] }; });
+    const fitWith = (turn: number) => calibrateFromBoard(BOARD_POINTS.map((b, i) => ({ ...turned(b, turn), ...clicked[i] })), 640, 480).params;
+    const dart = { x: 60, y: -3 }, t = makeProjector(c)([dart.x, dart.y, 0])!; // in the 6
+    expect(scoreAt(dart.x, dart.y).label).toBe('S6');
+    const wrong = boardPointAt(fitWith(0), t[0], t[1])!, right = boardPointAt(fitWith(-1), t[0], t[1])!;
+    expect(scoreAt(wrong.x, wrong.y).label).toBe('S10'); // what Russell saw: one segment clockwise
+    expect(Math.hypot(right.x - dart.x, right.y - dart.y)).toBeLessThan(1);
+  });
 });
