@@ -101,3 +101,53 @@ function drawDart(data: Uint8Array, w: number, h: number, proj: (p: V3) => [numb
     }
   }
 }
+
+export interface Rgba { w: number; h: number; data: Uint8ClampedArray }
+
+/** Colour of a real-looking board at (x, y) mm: black and cream segments, red and green rings, black number ring, wooden wall. */
+function boardColour(x: number, y: number): [number, number, number] {
+  const r = Math.hypot(x, y);
+  if (Math.hypot(x - 150, y + 260) < 28) return [205, 40, 45]; // a red logo on the surround
+  if (r > 300) return [176, 124, 78]; // wooden wall
+  if (r > 225) return [60, 60, 62]; // surround
+  if (r > R.doubleOut) return [22, 22, 24]; // number ring
+  if (r <= R.bull) return [200, 35, 40];
+  if (r <= R.outerBull) return [30, 150, 70];
+  const deg = ((Math.atan2(x, y) * 180) / Math.PI + 360 + 9) % 360, i = Math.floor(deg / 18), dark = i % 2 === 0;
+  // Wires: thin silver lines between segments and round the rings.
+  const off = Math.abs(((deg % 18) + 18) % 18 - 0) * (Math.PI / 180) * r, off2 = Math.abs(18 - (((deg % 18) + 18) % 18)) * (Math.PI / 180) * r;
+  if (Math.min(off, off2) < 0.6 || [R.tripleIn, R.tripleOut, R.doubleIn, R.doubleOut, R.outerBull].some((w) => Math.abs(r - w) < 0.5)) return [150, 150, 150];
+  const ring = r >= R.doubleIn || (r >= R.tripleIn && r <= R.tripleOut);
+  return ring ? (dark ? [196, 38, 42] : [32, 145, 72]) : dark ? [24, 24, 26] : [222, 208, 172];
+}
+
+/** Render the empty board in colour, as a webcam would see it (lens bend, uneven light, noise). */
+export function renderRGB(c: SimCam, noise = 0, seed = 1): Rgba {
+  const w = c.w ?? 640, h = c.h ?? 480, f = c.f ?? 420, aim = c.aim ?? [0, 0, 0];
+  const data = new Uint8ClampedArray(w * h * 4);
+  const fwd = norm(sub(aim, c.pos));
+  let right = norm(cross(fwd, c.upHint ?? [0, 1, 0])); let up = cross(right, fwd);
+  const r = c.roll ?? 0;
+  [right, up] = [norm([right[0] * Math.cos(r) + up[0] * Math.sin(r), right[1] * Math.cos(r) + up[1] * Math.sin(r), right[2] * Math.cos(r) + up[2] * Math.sin(r)]),
+    norm([up[0] * Math.cos(r) - right[0] * Math.sin(r), up[1] * Math.cos(r) - right[1] * Math.sin(r), up[2] * Math.cos(r) - right[2] * Math.sin(r)])];
+  const k = c.dist ?? 0;
+  let s = seed * 9301 + 49297;
+  const rand = () => { s = (s * 9301 + 49297) % 233280; return s / 233280 - 0.5; };
+  // 2x2 supersampling so edges are soft like a real picture.
+  for (let py = 0; py < h; py++) for (let px = 0; px < w; px++) {
+    const acc = [0, 0, 0];
+    for (const [ox, oy] of [[-0.25, -0.25], [0.25, -0.25], [-0.25, 0.25], [0.25, 0.25]]) {
+      const xd = (px + 0.5 + ox - w / 2) / f, yd = (py + 0.5 + oy - h / 2) / f;
+      let xn = xd, yn = yd;
+      for (let it = 0; it < 8; it++) { const b = 1 - k * (xn * xn + yn * yn); xn = xd / b; yn = yd / b; } // exact inverse of makeProjector's lens
+      const dir: V3 = [fwd[0] + xn * right[0] - yn * up[0], fwd[1] + xn * right[1] - yn * up[1], fwd[2] + xn * right[2] - yn * up[2]];
+      const t = -c.pos[2] / dir[2];
+      const col = t > 0 ? boardColour(c.pos[0] + t * dir[0], c.pos[1] + t * dir[1]) : [120, 120, 120];
+      acc[0] += col[0]; acc[1] += col[1]; acc[2] += col[2];
+    }
+    const light = 0.7 + 0.3 * (px / w); // the LED ring lights one side more
+    for (let ch = 0; ch < 3; ch++) data[(py * w + px) * 4 + ch] = (acc[ch] / 4) * light + (noise ? rand() * 2 * noise : 0);
+    data[(py * w + px) * 4 + 3] = 255;
+  }
+  return { w, h, data };
+}
