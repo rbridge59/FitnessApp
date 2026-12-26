@@ -26,6 +26,7 @@ import { findPlanned, WEEK_PLAN } from './plan/weekPlan';
 import { markDone } from './plans';
 import { CoachFeedback, CoachTips } from './ui/CoachTips';
 import { hrDrift, shapeRow } from './coach/tips';
+import { PlayInGame } from './ui/PlayInGame';
 
 type State = 'idle' | 'rowing' | 'paused' | 'finished';
 type Mode = 'workout' | 'distance' | 'course';
@@ -230,6 +231,7 @@ export function RowPage() {
           <button className="secondary" onClick={useSim}>Use simulator</button>
           <span className={`pill ${hrm ? 'on' : ''}`}>{hrm ? hrm.name : 'No HR'}</span>
           <button onClick={connectHr}>Connect heart rate</button>
+          <PlayInGame kind="row" chosen={mode === 'workout' ? { row: picked } : undefined} />
         </div>
       </header>
       {error && <p className="warn" onClick={() => setError('')}>{error}</p>}

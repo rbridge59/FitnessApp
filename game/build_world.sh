@@ -11,3 +11,4 @@ wait
 python3 scans.py # needs dl.polyhaven.org; without it the painted textures stay
 python3 trees.py /tmp/trees.npz
 python3 place.py
+node london.mjs "${WEB:-../..}" # WEB: a checkout with the web app's Thames route, if this one lacks it

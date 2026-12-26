@@ -1,14 +1,14 @@
 class_name Ride
 extends Node
-## One ride or run: moves along the route, tells the trainer or treadmill the slope, and records it all.
-## A bike turns power into speed. On a treadmill the speed is simply the belt's.
+## One ride, run or row: moves along the route, tells the trainer or treadmill the slope, and records it all.
+## A bike turns power into speed. On a treadmill the speed is simply the belt's, and on a rower it's the split.
 
 signal lap(number: int, seconds: float)
 signal step(text: String) ## the workout has moved on
 
 var route: Route
 var devices: Devices
-var sport := "Ride" ## Ride or Run
+var sport := "Ride" ## Ride, Run or Row
 var riding := false
 var workout: Workout
 var hold_power := true ## the trainer holds a workout's power for you
@@ -71,6 +71,7 @@ func advance(dt: float) -> void:
 	var was := distance
 	var y := route.at(distance).y
 	if sport == "Run": _run(dt)
+	elif sport == "Row": _row(dt)
 	else: _pedal(dt)
 	if speed > 0.3: moving += dt
 	climbed += maxf(0.0, route.at(distance).y - y)
@@ -109,6 +110,17 @@ func _run(dt: float) -> void:
 	devices.set_incline(_tilt)
 
 
+func _row(dt: float) -> void:
+	if demo:
+		power = move_toward(power, demo_watts, 120.0 * dt)
+		cadence = 0.0 if power < 5 else 17.0 + power / 28.0
+	else:
+		power = devices.row_power
+		cadence = devices.row_rate
+	speed = move_toward(speed, Physics.row_speed(power) if demo else devices.row_speed, (0.9 if speed > 0.0 else 1.6) * dt)
+	distance += speed * dt
+
+
 func _pedal(dt: float) -> void:
 	if demo:
 		power = move_toward(power, demo_watts + sin(moving * 0.9) * 6.0, 160.0 * dt)
@@ -141,7 +153,7 @@ func _record() -> void:
 	if _smooth.size() > 3: _smooth.pop_front()
 	if speed < 0.3 and samples.is_empty(): return
 	var ll := route.lat_lon(distance)
-	samples.append({t = int(Time.get_unix_time_from_system()), d = distance, v = speed, alt = route.at(distance).y, lat = ll.x, lon = ll.y, power = roundi(power) if sport == "Ride" else null,
+	samples.append({t = int(Time.get_unix_time_from_system()), d = distance, v = speed, alt = route.at(distance).y, lat = ll.x, lon = ll.y, power = roundi(power) if sport != "Run" else null,
 		cad = roundi(cadence) if cadence > 0 else null, hr = devices.heart_rate if devices and devices.heart_rate > 0 else null})
 
 
@@ -151,12 +163,13 @@ func shown_power() -> int:
 
 
 func average_power() -> int:
-	if samples.is_empty() or sport != "Ride": return 0
+	if samples.is_empty() or sport == "Run": return 0
 	return roundi(samples.reduce(func(a: float, s: Dictionary) -> float: return a + s.power, 0.0) / samples.size())
 
 
-## Rough energy used. A run costs about 1 kcal per kg per km; on a bike 1 kJ at the pedals is about 1 kcal burned.
+## Rough energy used. A row uses Concept2's formula. A run costs about 1 kcal per kg per km; on a bike 1 kJ at the pedals is about 1 kcal burned.
 func calories() -> float:
+	if sport == "Row": return (average_power() * 4.0 * 0.8604 + 300.0) / 3600.0 * samples.size()
 	return rider_kg * distance / 1000.0 if sport == "Run" else average_power() * samples.size() / 1000.0
 
 
@@ -173,7 +186,7 @@ func session() -> Dictionary:
 		return [roundi(v.reduce(func(a: float, b: float) -> float: return a + b, 0.0) / v.size()), v.max()] if v else [null, null]
 	var hr: Array = stat.call("hr")
 	var w: Array = stat.call("power")
-	var sum := {kind = "run" if sport == "Run" else "bike", name = (workout.name + " (British Coast)") if workout else "British Coast", start = Time.get_datetime_string_from_unix_time(t0) + ".000Z",
+	var sum := {kind = {Ride = "bike", Run = "run", Row = "row"}[sport], name = "%s (%s)" % [workout.name, place()] if workout else place(), start = Time.get_datetime_string_from_unix_time(t0) + ".000Z",
 		durationS = secs, distanceM = roundi(samples[-1].d), avgSpeedKmh = snappedf(samples[-1].d / maxf(secs, 1) * 3.6, 0.1), climbM = roundi(climbed), kcal = roundi(calories()),
 		avgHr = hr[0], maxHr = hr[1], avgPower = w[0], maxPower = w[1]}
 	if workout: sum.plannedId = workout.id
@@ -186,12 +199,15 @@ func session() -> Dictionary:
 	return out
 
 
+func place() -> String: return "River Thames" if sport == "Row" else "British Coast"
+
+
 ## Saves to Documents/Pulse Ride and returns the path, or "" if there was nothing to save.
 func save(folder := "") -> String:
 	if samples.size() < 2: return ""
 	if folder == "": folder = OS.get_system_dir(OS.SYSTEM_DIR_DOCUMENTS).path_join("Pulse Ride")
 	DirAccess.make_dir_recursive_absolute(folder)
-	var path := folder.path_join("British Coast %s %s.fit" % [sport.to_lower(), Time.get_datetime_string_from_system().replace("T", " ").replace(":", ".")])
+	var path := folder.path_join("%s %s %s.fit" % [place(), sport.to_lower(), Time.get_datetime_string_from_system().replace("T", " ").replace(":", ".")])
 	var f := FileAccess.open(path, FileAccess.WRITE)
 	if f == null: return ""
 	f.store_buffer(Fit.encode(samples, moving, climbed, sport, calories()))

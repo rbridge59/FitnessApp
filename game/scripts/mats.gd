@@ -26,6 +26,7 @@ static func shader(path: String, params := {}) -> ShaderMaterial:
 
 
 static func _make(name: String) -> Material:
+	if name.begins_with("london_"): return _london(name.trim_prefix("london_"))
 	match name:
 		"rubber": return plain(Color(0.03, 0.03, 0.032), 0.85)
 		"tape": return plain(Color(0.035, 0.035, 0.04), 0.8)
@@ -110,6 +111,27 @@ static func _make(name: String) -> Material:
 		"road": return shader("road", {asphalt_t = Pack.texture("asphalt.png"), asphalt_n = Pack.texture("asphalt_n.png"), noise_t = Pack.texture("noise.png")})
 	push_warning("No material called " + name)
 	return plain(Color.MAGENTA)
+
+
+static func _london(name: String) -> Material:
+	var noise := {noise_t = Pack.texture("noise.png")}
+	match name:
+		"city": return shader("london_city", noise)
+		"trim", "roofing", "cloth":
+			var m := plain(Color.WHITE, 0.65)
+			if name == "cloth": m.cull_mode = BaseMaterial3D.CULL_DISABLED # boat hulls are a single skin
+			return m
+		"paint": return plain(Color.WHITE, 0.42, 0.1)
+		"metal": return plain(Color.WHITE, 0.45, 0.5)
+		"glass": return plain(Color.WHITE, 0.08, 0.4)
+		"lamp":
+			var m := plain(Color.WHITE, 0.4)
+			m.emission_enabled = true
+			m.emission = Color(1, 0.85, 0.63)
+			m.emission_energy_multiplier = 0.6
+			return m
+	noise.kind = {street = 0, lawn = 1, granite = 2, concrete = 3, gothic = 4}.get(name, 5)
+	return shader("london_kit", noise)
 
 
 ## A repeating texture that covers `metres` per repeat, tinted by vertex colour.

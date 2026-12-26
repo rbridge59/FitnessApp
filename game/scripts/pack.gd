@@ -19,6 +19,7 @@ static func meshes(path: String) -> Array[Dictionary]:
 				"pos": a[Mesh.ARRAY_VERTEX] = b.to_vector3_array()
 				"nrm": a[Mesh.ARRAY_NORMAL] = b.to_vector3_array()
 				"uv": a[Mesh.ARRAY_TEX_UV] = b.to_vector2_array()
+				"uv2": a[Mesh.ARRAY_TEX_UV2] = b.to_vector2_array()
 				"col": a[Mesh.ARRAY_COLOR] = b.to_color_array()
 				"idx": a[Mesh.ARRAY_INDEX] = b.to_int32_array()
 				"bones": a[Mesh.ARRAY_BONES] = b.to_int32_array()

@@ -2,6 +2,10 @@ class_name Menu
 extends Control
 ## Start screen, devices and settings. Works with a mouse, keyboard or game controller.
 
+const WORDS := {
+	Ride = {machine = "trainer", name = "trainer", just = "Just ride", start = "Start riding", others = "Other riders", wake = "Pedal, or press a button,"},
+	Run = {machine = "treadmill", name = "treadmill", just = "Just run", start = "Start running", others = "Other runners", wake = "Switch it on, or start the belt,"},
+	Row = {machine = "rower", name = "rowing machine", just = "Just row", start = "Start rowing", others = "Other boats", wake = "Take a few strokes"}}
 signal start_ride(demo: bool, workout: Dictionary)
 signal finish_ride
 signal resume_ride
@@ -125,10 +129,10 @@ func _page_ride() -> void:
 		_button("Carry on", func() -> void: resume_ride.emit(), true).grab_focus()
 		_button("Finish and save", func() -> void: finish_ride.emit())
 	else:
-		_note("British Coast. An 8.4 km loop with 96 m of climbing: harbour, sea front, chalk cliffs, woods and farm lanes.")
-		_choice("What are you doing?", "sport", ["Ride", "Run"])
-		var run: bool = settings.sport == "Run"
-		var machine := "treadmill" if run else "trainer"
+		_note("River Thames, central London. A 10 km loop from Lambeth down to Tower Bridge and back, under the real bridges." if settings.sport == "Row" else "British Coast. An 8.4 km loop with 96 m of climbing: harbour, sea front, chalk cliffs, woods and farm lanes.")
+		_choice("What are you doing?", "sport", ["Ride", "Run", "Row"])
+		var words: Dictionary = WORDS[settings.sport]
+		var machine: String = words.machine
 		var w := link.workout_for(settings.sport)
 		if w:
 			var secs := 0.0
@@ -136,24 +140,24 @@ func _page_ride() -> void:
 			_note("%s: %s, %d minutes." % ["Your workout" if w.chosen else "Planned for today", w.name, roundi(secs / 60.0)], Color.WHITE)
 		if devices.has(machine):
 			if w: _button("Start workout", func() -> void: start_ride.emit(false, w), true).grab_focus()
-			var b := _button("Just run" if w and run else "Just ride" if w else "Start running" if run else "Start riding", func() -> void: start_ride.emit(false, {}), not w)
+			var b := _button(words.just if w else words.start, func() -> void: start_ride.emit(false, {}), not w)
 			if not w: b.grab_focus()
 		else:
-			_button("Connect your " + machine, func() -> void: _show("devices"), true).grab_focus()
-		_button("Run without a treadmill" if run else "Ride without a trainer", func() -> void: start_ride.emit(true, w))
+			_button("Connect your " + words.name, func() -> void: _show("devices"), true).grab_focus()
+		_button("%s without a %s" % [settings.sport, words.name], func() -> void: start_ride.emit(true, w))
 	if settings.sport == "Run": _note("Use the treadmill's own buttons, or its safety key, to start, speed up and stop. Pulse Ride never changes the belt's speed.")
-	_note("Keys: %sC changes the camera, H hides the numbers, Esc opens this menu. Without a %s." % (["", "treadmill, W and S change your speed"] if settings.sport == "Run" else ["+ and − change gear, ", "trainer, W and S change your power"]))
+	_note("Keys: %sC changes the camera, H hides the numbers, Esc opens this menu. Without a %s." % ["+ and − change gear, " if settings.sport == "Ride" else "", "treadmill, W and S change your speed" if settings.sport == "Run" else WORDS[settings.sport].name + ", W and S change your power"])
 	_button("Quit", func() -> void: get_tree().quit())
 
 
 func _page_devices() -> void:
-	var run: bool = settings.sport == "Run"
-	_note("Close any other app that uses your %s first. It only talks to one at a time." % ("treadmill" if run else "trainer, such as Zwift or the Wahoo app,"))
+	var words: Dictionary = WORDS[settings.sport]
+	_note("Close any other app that uses your %s first. It only talks to one at a time." % (words.name + (", such as Zwift or the Wahoo app," if settings.sport == "Ride" else "")))
 	_button("Stop searching" if devices.searching else "Search for devices", func() -> void: devices.search(not devices.searching), true)
-	for kind: Array in [["treadmill", "Treadmill"], ["hr", "Heart rate"]] if run else [["trainer", "Trainer"], ["hr", "Heart rate"], ["controller", "Gear buttons"]]:
+	for kind: Array in [[words.machine, words.name[0].to_upper() + words.name.substr(1)], ["hr", "Heart rate"]] + ([["controller", "Gear buttons"]] if settings.sport == "Ride" else []):
 		var list := devices.known.values().filter(func(d: Dictionary) -> bool: return d.kind == kind[0])
 		_head(kind[1])
-		if list.is_empty(): _note(("Searching. Switch it on, or start the belt, to wake it up." if run else "Searching. Pedal, or press a button, to wake it up.") if devices.searching else "None found yet.")
+		if list.is_empty(): _note("Searching. %s to wake it up." % words.wake if devices.searching else "None found yet.")
 		for d: Dictionary in list:
 			var on: bool = d.state in ["connected", "retrying", "connecting"]
 			var label: String = {"found": "Connect", "connecting": "Connecting", "connected": "Connected", "retrying": "Reconnecting", "lost": "Lost"}[d.state]
@@ -166,17 +170,18 @@ func _page_settings() -> void:
 	if settings.sport == "Run":
 		_choice("Treadmill incline", "hills", ["Stays as you set it", "Follows the hills"])
 		_note("If it follows the hills, the treadmill tilts by itself as the road climbs, half a percent at a time, and goes flat again when you finish.")
-	else: _slider("Bike weight", "bike_kg", 5, 20, 0.5, "%.1f kg")
-	_slider("Hill strength", "difficulty", 0, 100, 5, "%d%%")
-	_note("How much of each hill your treadmill copies, if it follows them." if settings.sport == "Run" else "How much of each hill your trainer and CLIMB copy. It doesn't change your speed.")
-	_slider("Other runners" if settings.sport == "Run" else "Other riders", "bots", 0, 8, 1, "%d")
+	elif settings.sport == "Ride": _slider("Bike weight", "bike_kg", 5, 20, 0.5, "%.1f kg")
+	if settings.sport != "Row":
+		_slider("Hill strength", "difficulty", 0, 100, 5, "%d%%")
+		_note("How much of each hill your treadmill copies, if it follows them." if settings.sport == "Run" else "How much of each hill your trainer and CLIMB copy. It doesn't change your speed.")
+	_slider(WORDS[settings.sport].others, "bots", 0, 8, 1, "%d")
 	if settings.sport == "Ride":
 		_choice("Trainer holds workout power", "hold", ["Yes", "No"])
 	_head("Fitness app")
 	if link.linked():
 		_note("Linked to %s as %s. Finished sessions go to your history.%s" % [link.url.get_slice("://", 1), link.name_, " %d waiting to be sent." % link.waiting() if link.waiting() else ""])
 		_button("Unlink", link.unlink)
-	else: _note("Not linked. On this PC, open your fitness app, go to Bike or Treadmill and press Play in Pulse Ride.")
+	else: _note("Not linked. On this PC, open your fitness app, go to Bike, Treadmill or Rower and press Play in Pulse Ride.")
 	_choice("Weather", "weather", World.WEATHER.keys())
 	_choice("Graphics", "quality", ["Low", "Medium", "High", "Ultra"])
 	_choice("Window", "window", ["Full screen", "Window"])

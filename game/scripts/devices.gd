@@ -18,6 +18,10 @@ var heart_rate := 0
 var belt := 0.0 ## treadmill speed, km/h
 var belt_incline := 0.0
 var _belt_heard := -100.0
+var row_speed := 0.0 ## m/s, from the rower's split
+var row_power := 0.0
+var row_rate := 0.0 ## strokes a minute
+var _row_heard := -100.0
 var _incline := -1.0 ## the last incline we asked for; -1 until we ask
 var last_data := -100.0
 var last_sent: Array = [] ## bytes the pretend trainer received; used by tests
@@ -140,6 +144,10 @@ func _process(dt: float) -> void:
 		power = 0.0 # nothing heard: don't keep riding on the last number
 		cadence = 0.0
 	if _clock - _belt_heard > 4.0: belt = 0.0
+	if _clock - _row_heard > 5.0: # some rowers only speak once a stroke
+		row_speed = 0.0
+		row_power = 0.0
+		row_rate = 0.0
 
 
 func _handle(m: Dictionary) -> void:
@@ -179,6 +187,18 @@ func _handle(m: Dictionary) -> void:
 				belt = maxf(0.0, m.speed)
 				_belt_heard = _clock
 			if m.incline != null: belt_incline = m.incline
+			if m.hr != null and m.hr > 0 and not has("hr"): heart_rate = int(m.hr)
+			return
+		"rower":
+			_row_heard = _clock
+			if m.rate != null: row_rate = m.rate
+			# Rowers send a split, watts or both. Each can be worked out from the other.
+			if m.split != null:
+				row_speed = 500.0 / m.split if m.split > 0 else 0.0
+				row_power = m.power if m.power != null else Physics.row_watts(row_speed)
+			elif m.power != null:
+				row_power = maxf(0.0, m.power)
+				row_speed = Physics.row_speed(row_power)
 			if m.hr != null and m.hr > 0 and not has("hr"): heart_rate = int(m.hr)
 			return
 		"hr":

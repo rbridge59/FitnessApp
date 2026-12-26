@@ -9,7 +9,7 @@ import numpy as np
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 GEN = ROOT / "game/gen"
 GEN.mkdir(exist_ok=True)
-WIDTH = {"pos": 3, "nrm": 3, "uv": 2, "col": 4, "bones": 4, "weights": 4, "idx": 1}
+WIDTH = {"pos": 3, "nrm": 3, "uv": 2, "uv2": 2, "col": 4, "bones": 4, "weights": 4, "idx": 1}
 
 
 def write(path, meshes):

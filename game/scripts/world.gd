@@ -14,7 +14,11 @@ const WEATHER := {
 var sun: DirectionalLight3D
 var env: Environment
 var ocean: MeshInstance3D
+var here := "" ## "coast" or "thames"
+var _places_built := {} ## name -> the Node3D that holds it
+var _into: Node3D ## where new pieces go while building
 var quality := Quality.HIGH
+var weather := "Sunny"
 var _sky: ShaderMaterial
 var _map := {}
 var _sails: Node3D
@@ -30,19 +34,43 @@ func build() -> void:
 	_light()
 	# Before any models exist, so the graphics card prepares its shaders once and not twice.
 	set_quality(quality)
+
+
+## Go to "coast" or "thames", building it the first time.
+func visit(place: String) -> void:
+	if place == here: return
+	here = place
+	for k: String in _places_built: _places_built[k].visible = k == place
+	if not _places_built.has(place):
+		_into = London.new() if place == "thames" else Node3D.new()
+		_places_built[place] = _into
+		add_child(_into)
+		if place == "thames": await _build_thames()
+		else: await _build_coast()
+		_set_detail()
+	set_quality(quality)
+	set_weather(weather)
+	await _say(1.0, "Ready")
+
+
+func _build_thames() -> void:
+	await _say(0.1, "Building London")
+	(_into as London).build()
+	await _say(0.7, "Planting the Embankment")
+	_places(["london_moving.bin", "trees.bin"], "london_places")
+
+
+func _build_coast() -> void:
 	await _say(0.05, "Shaping the coast")
 	_maps()
 	_land()
 	await _say(0.35, "Filling the sea")
 	_sea()
 	await _say(0.45, "Building the village")
-	_places()
+	_places(["buildings.bin", "trees.bin"], "places")
 	await _say(0.85, "Growing the grass. The first start takes longer.")
 	_grow_grass()
 	_make_gulls()
-	_set_detail()
-	set_weather("Sunny")
-	await _say(1.0, "Ready")
 
 
 func _say(part: float, what: String) -> void:
@@ -92,6 +120,7 @@ func _light() -> void:
 
 
 func set_weather(which: String) -> void:
+	weather = which
 	var w: Dictionary = WEATHER[which]
 	sun.rotation_degrees = Vector3(-w.up, w.turn - 90.0 + 25.0, 0)
 	sun.light_color = w.sun
@@ -104,7 +133,8 @@ func set_weather(which: String) -> void:
 	env.ambient_light_energy = w.ambient
 	env.fog_light_color = w.horizon
 	env.fog_density = w.haze
-	ocean.material_override.set_shader_parameter("swell", w.swell)
+	if ocean: ocean.material_override.set_shader_parameter("swell", w.swell)
+	if _places_built.has("thames") and _places_built.thames.water: _places_built.thames.water.material_override.set_shader_parameter("swell", w.swell)
 
 
 ## Everything that costs graphics power, in one place.
@@ -120,7 +150,7 @@ func set_quality(q: Quality) -> void:
 	vp.scaling_3d_scale = [0.67, 0.85, 1.0, 1.0][q]
 	env.ssao_enabled = q >= Quality.MEDIUM
 	env.ssil_enabled = q == Quality.ULTRA
-	env.ssr_enabled = q == Quality.ULTRA
+	env.ssr_enabled = q == Quality.ULTRA or (q == Quality.HIGH and here == "thames") # the river mirrors the banks
 	_set_detail()
 
 
@@ -146,7 +176,7 @@ func _mesh(mesh: Mesh, mat: Material, shadows := true) -> MeshInstance3D:
 	m.mesh = mesh
 	m.material_override = mat
 	if not shadows: m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(m)
+	_into.add_child(m)
 	return m
 
 
@@ -188,14 +218,14 @@ func _sea() -> void:
 	ocean.extra_cull_margin = 16000
 
 
-func _places() -> void:
+func _places(files: Array, list: String) -> void:
 	var models := {}
-	for file: String in ["buildings.bin", "trees.bin"]:
+	for file: String in files:
 		for m in Pack.meshes(file):
 			if not models.has(m.name): models[m.name] = []
 			models[m.name].append(m)
-	var head := Pack.json("places.json")
-	var raw := FileAccess.get_file_as_bytes("res://gen/places.raw").to_float32_array()
+	var head := Pack.json(list + ".json")
+	var raw := FileAccess.get_file_as_bytes("res://gen/%s.raw" % list).to_float32_array()
 	for kind: String in head:
 		var at := int(head[kind][0])
 		var tree: bool = models[kind][0].has("lod")
@@ -224,13 +254,13 @@ func _places() -> void:
 				n.multimesh = mm
 				n.material_override = Mats.get_mat(m.material)
 				n.position = mid
-				add_child(n)
+				_into.add_child(n)
 				if tree:
 					var small: bool = kind in ["hedge", "gorse"]
 					var ends: Array = [45.0, 150.0, 900.0] if small else [70.0, 230.0, 3200.0]
 					var lod := int(m.lod)
 					_trees.append({node = n, lod = lod, begin = 0.0 if lod == 0 else ends[lod - 1], end = ends[lod]})
-				elif kind in ["fence", "marker", "bench", "lamp", "gravestone", "sheep_grazing", "sheep_standing"]: n.visibility_range_end = 700
+				elif kind in ["fence", "marker", "bench", "lamp", "river_lamp", "gravestone", "sheep_grazing", "sheep_standing"]: n.visibility_range_end = 700.0 if kind != "river_lamp" else 1100.0
 				if kind.begins_with("boat"): _boats.append(n)
 				if kind == "windmill_sails":
 					_sails = n
@@ -261,7 +291,7 @@ func _grow_grass() -> void:
 		n.material_override = Mats.shader("grass", p)
 		n.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		n.custom_aabb = AABB(Vector3(-20000, -200, -20000), Vector3(40000, 600, 40000))
-		add_child(n)
+		_into.add_child(n)
 		_grass.append(n)
 
 
@@ -304,11 +334,12 @@ func _make_gulls() -> void:
 	_gulls.multimesh = mm
 	_gulls.material_override = Mats.get_mat("gull")
 	_gulls.custom_aabb = AABB(Vector3(-400, 0, -200), Vector3(4200, 150, 900))
-	add_child(_gulls)
+	_into.add_child(_gulls)
 
 
 func _process(dt: float) -> void:
 	_time += dt
+	if here != "coast": return
 	if _gulls:
 		for i in _gull_paths.size():
 			var g := _gull_paths[i]
