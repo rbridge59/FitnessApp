@@ -66,6 +66,7 @@ export function WorldView(props: ViewProps & { weather: Weather }) {
     let near: THREE.Mesh | null = null, far: THREE.Mesh | null = null, trees: THREE.Group | null = null;
     let nearAt = new THREE.Vector2(1e9, 1e9), farAt = new THREE.Vector2(1e9, 1e9);
     const rebuild = (x: number, z: number) => {
+      if (road.thames) return; // London has its own streets and buildings
       if (Math.hypot(x - nearAt.x, z - nearAt.y) > MOVE) {
         nearAt = new THREE.Vector2(Math.round(x / 50) * 50, Math.round(z / 50) * 50);
         if (near) { scene.remove(near); near.geometry.dispose(); }
@@ -85,7 +86,7 @@ export function WorldView(props: ViewProps & { weather: Weather }) {
     const roadMesh = kind === 'row'
       ? new THREE.Mesh(buildRoadMesh(road, 16), new THREE.MeshStandardMaterial({ color: grey ? 0x5b86a8 : 0x3d8fd6, roughness: 0.12, metalness: 0.15, envMap: lights.env, envMapIntensity: 0.8, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }))
       : new THREE.Mesh(buildRoadMesh(road), new THREE.MeshStandardMaterial({ map: roadTex, roughness: wet ? 0.35 : 0.85, metalness: wet ? 0.1 : 0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
-    roadMesh.receiveShadow = high; scene.add(roadMesh);
+    roadMesh.receiveShadow = high; if (!road.thames) scene.add(roadMesh);
     // The coast's sea, river, village and landmarks (fetched only for that route).
     let coast: ReturnType<typeof import('./world/ultra/coast')['createCoast']> | null = null, coastNoise: THREE.Texture | null = null, clock = 0;
     if (road.coast) {
@@ -97,15 +98,24 @@ export function WorldView(props: ViewProps & { weather: Weather }) {
         coast = c.createCoast(scene, road, { uNoise: { value: coastNoise }, uTime: { value: 0 }, uCloudShade: { value: 0 }, uWet: { value: wet ? 1 : 0 }, uCoast: { value: 1 } }, sun.altitudeDeg < 1);
       }).catch((e) => console.error(e));
     }
-    const boards = kmBoards(road, route.lengthM); scene.add(boards);
+    // London's buildings, bridges and river (also fetched only when needed).
+    let london: ReturnType<typeof import('./world/ultra/london')['createLondon']> | null = null, river: ReturnType<typeof import('./world/ultra/water')['createThames']> | null = null;
+    if (road.thames) void Promise.all([import('./world/ultra/london'), import('./world/ultra/textures'), import('./world/ultra/water'), import('./world/ultra/city').then((c) => c.loadCity())]).then(([l, t, w, city]) => {
+      if (stop) return;
+      coastNoise = t.noiseTexture(); const shared = { uNoise: { value: coastNoise }, uTime: { value: 0 }, uCloudShade: { value: 0 }, uWet: { value: wet ? 1 : 0 }, uCoast: { value: 0 } };
+      scene.environment = lights.env; scene.environmentIntensity = 0.35; flow = shared.uTime;
+      river = w.createThames(scene, shared); london = l.createLondon(scene, city, shared, sun.altitudeDeg < 1); scene.add(l.simpleTrees(city));
+    }).catch((e) => { console.error(e); onFail("London couldn't be loaded. Check your connection, then pick the route again."); });
+    let flow: { value: number } | null = null;
+    const boards = kmBoards(road, route.lengthM); if (!road.thames) scene.add(boards);
     const props3 = skyProps(grey ? 1 : 0.25); scene.add(props3.clouds, props3.peaks);
-    props3.clouds.visible = props3.peaks.visible = weather !== 'fog'; if (road.coast) props3.peaks.visible = false;
+    props3.clouds.visible = props3.peaks.visible = weather !== 'fog'; if (route.world) props3.peaks.visible = false;
     const drops = wet ? rain(high ? 5000 : 2500) : null; if (drops) scene.add(drops.lines);
 
     // Route distance → position on the road.
     const place = (d: number) => roadPlace(road, d);
 
-    const people = createAthletes(scene, kind, lights.env);
+    const people = createAthletes(scene, kind, lights.env, undefined, road.thames);
     if (high) people.me.root.traverse((o) => { o.castShadow = true; });
     const p0 = place(live.current.distance)!; rebuild(p0.pos.x, p0.pos.z);
 
@@ -126,7 +136,7 @@ export function WorldView(props: ViewProps & { weather: Weather }) {
         props3.clouds.position.set(cam.position.x, 0, cam.position.z); props3.clouds.rotation.y += dt * 0.002;
         props3.peaks.position.set(cam.position.x, p.y, cam.position.z);
         drops?.step(dt, cam.position);
-        clock += dt; coast?.update(cam.position, clock);
+        clock += dt; coast?.update(cam.position, clock); london?.update(cam.position, clock); if (flow) flow.value = clock;
       }
       renderer.render(scene, cam); labels.render(scene, cam);
     };
@@ -134,7 +144,7 @@ export function WorldView(props: ViewProps & { weather: Weather }) {
     const ro = new ResizeObserver(() => { renderer.setSize(box.clientWidth, box.clientHeight); labels.setSize(box.clientWidth, box.clientHeight); cam.aspect = box.clientWidth / box.clientHeight; cam.updateProjectionMatrix(); });
     ro.observe(box);
     return () => {
-      stop = true; cancelAnimationFrame(raf); ro.disconnect(); people.dispose(); coast?.dispose(); coastNoise?.dispose();
+      stop = true; cancelAnimationFrame(raf); ro.disconnect(); people.dispose(); coast?.dispose(); london?.dispose(); river?.dispose(); coastNoise?.dispose();
       scene.traverse((o) => { const m = o as THREE.Mesh; m.geometry?.dispose(); });
       roadTex.dispose(); renderer.dispose(); renderer.domElement.remove(); labels.domElement.remove();
     };

@@ -84,7 +84,13 @@ const CELL = 8.5, CHUNK = CELL * 28, REACH = 1700, NEAR_R = 150;
 interface Item { m: THREE.Matrix4; c: THREE.Color; x: number; z: number }
 interface Chunk { gx: number; gz: number; items: Record<Kind, Item[]>; meshes: THREE.InstancedMesh[] }
 
-export function createTrees(scene: THREE.Scene, road: Road, clear: number, shared: Shared) {
+/** Trees that stand at known spots, all on ground of the same height. */
+export interface Planted { spots: { x: number; z: number }[]; y: number }
+
+/** Woods and lone trees made up to suit the landscape, or only those in `planted`. */
+export function createTrees(scene: THREE.Scene, road: Road, clear: number, shared: Shared, planted?: Planted) {
+  const byChunk = new Map<string, { x: number; z: number }[]>();
+  for (const s of planted?.spots ?? []) { const k = `${Math.floor(s.x / CHUNK)},${Math.floor(s.z / CHUNK)}`, a = byChunk.get(k); if (a) a.push(s); else byChunk.set(k, [s]); }
   const lod = { value: new THREE.Vector3(1e9, 1e9, NEAR_R) };
   const maps = { broad: leafAtlas('broad'), pine: leafAtlas('pine') };
   const leafy = (map: THREE.Texture, far: boolean) => patch(new THREE.MeshStandardMaterial({ map, alphaTest: 0.42, vertexColors: true, roughness: 0.8, side: THREE.DoubleSide }), shared, {
@@ -129,7 +135,12 @@ export function createTrees(scene: THREE.Scene, road: Road, clear: number, share
   const chunks = new Map<string, Chunk>(), up = V(0, 1, 0), q = new THREE.Quaternion();
   const make = (cgx: number, cgz: number): Chunk => {
     const items = Object.fromEntries(KINDS.map((k) => [k, [] as Item[]])) as Record<Kind, Item[]>;
-    for (let i = 0; i < 28; i++) for (let j = 0; j < 28; j++) {
+    for (const { x, z } of byChunk.get(`${cgx},${cgz}`) ?? []) {
+      // London plane trees: tall, with a broad crown.
+      const s = 1.05 + rand(x, z) * 0.55, c = new THREE.Color(TINT.oak[Math.floor(rand(z, x) * 4)]).multiplyScalar(0.8 + rand(x + 3, z) * 0.3);
+      q.setFromAxisAngle(up, rand(x + 9, z) * 6.283); items.oak.push({ m: new THREE.Matrix4().compose(V(x, planted!.y - 0.1, z), q, V(s, s * 1.12, s)), c, x, z });
+    }
+    if (!planted) for (let i = 0; i < 28; i++) for (let j = 0; j < 28; j++) {
       const gx = cgx * 28 + i, gz = cgz * 28 + j, x = (gx + rand(gx, gz)) * CELL, z = (gz + rand(gz, gx + 7)) * CELL;
       const forest = woodAt(road, x, z), roll = rand(gx * 3 + 1, gz * 5 + 2);
       const wood = forest > 0.5 ? 0.92 : forest > 0.42 ? 0.3 : road.coast ? 0.016 : 0.035;

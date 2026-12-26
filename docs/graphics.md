@@ -21,7 +21,7 @@ Riders, runners, pace partners and AI racers appear in every view (`src/ui/model
 
 ### Ultra
 
-With Ultra selected the Game world is drawn by `src/ui/world/ultra/` instead (downloaded only when used): a physically based sky that lights the scene, long soft shadows, contact shading, bloom and a filmic finish; grass blades, two levels of tree detail out to 1.7 km, textured tarmac, puddles in the rain; and a skinned rider or runner on a detailed road bike. Rowers still use the simple model.
+With Ultra selected the Game world is drawn by `src/ui/world/ultra/` instead (downloaded only when used): a physically based sky that lights the scene, long soft shadows, contact shading, bloom and a filmic finish; grass blades, two levels of tree detail out to 1.7 km, textured tarmac, puddles in the rain; a skinned runner, a rider on a detailed road bike, and a sculler in a racing boat with a proper stroke, a wake and puddles.
 
 It renders at 1.5x the screen's resolution on ordinary monitors, up to 4K. If frames take longer than about 24 ms it lowers the resolution in two steps, and if that isn't enough it offers to switch to High detail. If it can't start at all it drops to High by itself. A frame is roughly 3 to 4 million triangles. It has not been measured on a real graphics card yet.
 
@@ -36,3 +36,14 @@ An 8.4 km loop with 96 m of climbing, made for the app and listed first under Bi
 - `shared/routes/british-coast.json`: the road, coastline, river, zones and landmarks. The game engine version reads the same file, so change both together.
 - `src/sim/coast.ts`: turns the file into a route and the height of the land around it.
 - `src/ui/world/ultra/coast.ts`: the village, harbour, pier, beach huts, lighthouse, church, windmill, castle, bridges and boats, all built in code.
+
+## River Thames route (rowing)
+
+A 10,000 m loop on the real river through central London, listed first on the Rower page: downstream from Lambeth past Parliament, the London Eye, St Paul's and the Shard, under Tower Bridge, then back up the other side. Always drawn as the Game world, at any quality setting.
+
+- `shared/routes/thames-london.json`: the loop, riverbanks, bridges with their real pier positions, and landmarks. The game engine version reads the same file, so change both together.
+- `public/models/london.bin`: about 9,000 building pieces, 4,450 trees and the parks. The layout is described in the script that makes it.
+- `scripts/routes/overture_london.py` downloads the open map data and `scripts/routes/thames_london.py` makes both files from it. Colours for landmarks are in its `LOOK` table. Map data © OpenStreetMap contributors (ODbL), via Overture Maps; the credit shown over the picture must stay.
+- `src/sim/thames.ts`: the route and bridges for the app.
+- `src/ui/world/ultra/city.ts` builds the buildings (windows are drawn by the shader); `london.ts` adds the river walls, bridges, London Eye, boats and buses.
+- In Ultra the water mirrors the city, which means drawing the scene a second time at half size.

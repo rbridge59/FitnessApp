@@ -56,11 +56,11 @@ export function Flyover({ route, distance, gradePct, mode, cadence, speedMs, kin
   const [notice, setNotice] = useState('');
   const [slow, setSlow] = useState(false);
   const [treeHint, setTreeHint] = useState(false);
-  // The coast isn't a real place, so there are no maps of it.
-  const coast = route.world === 'coast', view: ViewStyle = coast ? 'world' : chosen;
+  // Routes designed for the app are only drawn as the Game world.
+  const designed = !!route.world, view: ViewStyle = designed ? 'world' : chosen;
   const grade = (q: Quality) => { localStorage.setItem('gfx', q); setQuality(q); setSlow(false); };
   const pick = (v: ViewStyle) => { localStorage.setItem('mapLook', v); setView(v); setNotice(''); setTreeHint(false); };
-  const props: ViewProps = { route, distance, gradePct, mode, cadence, speedMs, kind, others, time, quality, onFail: (why) => { if (view === 'world' && quality === 'ultra') { grade('high'); setNotice(why); return; } if (coast) { setNotice(why); return; } const n: ViewStyle = view === 'cartoon' ? 'satellite' : 'cartoon'; localStorage.setItem('mapLook', n); setView(n); setNotice(why); } };
+  const props: ViewProps = { route, distance, gradePct, mode, cadence, speedMs, kind, others, time, quality, onFail: (why) => { if (view === 'world' && quality === 'ultra') { grade('high'); setNotice(why); return; } if (designed) { setNotice(why); return; } const n: ViewStyle = view === 'cartoon' ? 'satellite' : 'cartoon'; localStorage.setItem('mapLook', n); setView(n); setNotice(why); } };
   return (
     <>
       {view === 'photoreal' ? <PhotorealView key="p" {...props} onTreeCover={() => setTreeHint(true)} /> : view === 'world' && quality === 'ultra' && positionAt(route, 0) ? <Suspense fallback={<div className="flyover world ultra" />}><UltraWorldView key="u" {...props} weather={weather} onSlow={() => setSlow(true)} /></Suspense> : view === 'world' ? <WorldView key="w" {...props} weather={weather} /> : <MapView key={view} look={view} {...props} />}
@@ -79,8 +79,9 @@ export function Flyover({ route, distance, gradePct, mode, cadence, speedMs, kin
           <button className="secondary" onClick={() => setTreeHint(false)}>✕</button>
         </div>
       )}
+      {route.world === 'thames' && <a className="map-credit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap contributors</a>}
       <div className="view-controls">
-        <select value={view} disabled={coast} onChange={(e) => pick(e.target.value as ViewStyle)} title={coast ? 'This route is only drawn as the Game world' : 'View'}>{VIEWS.map((v) => <option key={v.id} value={v.id}>{v.label}</option>)}</select>
+        <select value={view} disabled={designed} onChange={(e) => pick(e.target.value as ViewStyle)} title={designed ? 'This route is only drawn as the Game world' : 'View'}>{VIEWS.map((v) => <option key={v.id} value={v.id}>{v.label}</option>)}</select>
         <select value={time} onChange={(e) => { localStorage.setItem('viewTime', e.target.value); setTime(e.target.value as TimeOfDay); }} title="Time of day">{TIMES.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}</select>
         {view === 'world' && <select value={weather} onChange={(e) => { localStorage.setItem('weather', e.target.value); setWeather(e.target.value as Weather); }} title="Weather">{WEATHER.map((w) => <option key={w.id} value={w.id}>{w.label}</option>)}</select>}
         <select value={quality} onChange={(e) => grade(e.target.value as Quality)} title="Graphics quality">{QUALITIES.map((q) => <option key={q.id} value={q.id}>{q.label}</option>)}</select>

@@ -5,13 +5,13 @@ import { patch, type Shared } from './glsl';
 import { ripples } from './textures';
 
 /** Water that reflects the sky, with moving ripples. `depth` is GLSL giving the water depth in metres. */
-function waterMaterial(shared: Shared, normals: THREE.Texture, key: string, o: { head?: string; depth: string; uniforms?: Record<string, { value: unknown }>; vertex?: Record<string, string>; vertexHead?: string; flow: string }) {
+function waterMaterial(shared: Shared, normals: THREE.Texture, key: string, o: { head?: string; depth: string; uniforms?: Record<string, { value: unknown }>; vertex?: Record<string, string>; vertexHead?: string; flow: string; chop?: number; deep?: string; shallow?: string; fragment?: Record<string, string> }) {
   return patch(new THREE.MeshStandardMaterial({ roughness: 0.07, metalness: 0, transparent: true }), shared, {
     key, uniforms: { uRipple: { value: normals }, ...o.uniforms }, vertexHead: o.vertexHead, vertex: o.vertex,
     fragmentHead: `uniform sampler2D uRipple;\n${o.head ?? ''}`,
     fragment: {
       color_fragment: `float depth = ${o.depth}; float foam = 0.0;
-        vec3 deep = vec3(0.004, 0.045, 0.075), shallow = vec3(0.03, 0.20, 0.20);
+        vec3 deep = ${o.deep ?? 'vec3(0.004, 0.045, 0.075)'}, shallow = ${o.shallow ?? 'vec3(0.03, 0.20, 0.20)'};
         diffuseColor.rgb = mix(shallow, deep, smoothstep(0.3, 7.0, depth));
         { // Lines of foam roll in towards the shore.
           float n = texture2D(uNoise, vW.xz / 34.0 + uTime * 0.012).g, n2 = texture2D(uNoise, vW.xz / 7.0 - uTime * 0.03).g;
@@ -23,8 +23,9 @@ function waterMaterial(shared: Shared, normals: THREE.Texture, key: string, o: {
       roughnessmap_fragment: 'float roughnessFactor = mix(0.07 + 0.22 * smoothstep(60.0, 1600.0, length(vViewPosition)), 0.8, foam);',
       normal_fragment_maps: `{ float dv = length(vViewPosition); vec2 fl = ${o.flow};
           vec3 a = texture2D(uRipple, vW.xz / 5.0 + fl * uTime * 0.05).xyz * 2.0 - 1.0, b = texture2D(uRipple, vW.zx / 13.0 - fl * uTime * 0.021 + 0.4).xyz * 2.0 - 1.0, c2 = texture2D(uRipple, vW.xz / 71.0 + fl.yx * uTime * 0.008).xyz * 2.0 - 1.0;
-          vec2 r = a.xy * 0.20 * smoothstep(110.0, 10.0, dv) + b.xy * 0.17 * smoothstep(420.0, 40.0, dv) + c2.xy * 0.10;
-          normal = normalize(normal + (viewMatrix * vec4(r.x, 0.0, r.y, 0.0)).xyz); }`,
+          vec2 r = a.xy * 0.20 * smoothstep(110.0, 10.0, dv) + b.xy * 0.17 * smoothstep(420.0, 40.0, dv) + c2.xy * 0.10;${o.chop ? ' r += (texture2D(uRipple, vW.xz / 1.7 - fl * uTime * 0.09).xy * 2.0 - 1.0) * 0.13 * smoothstep(38.0, 5.0, dv);' : ''}
+          normal = normalize(normal + (viewMatrix * vec4(r.x, 0.0, r.y, 0.0)).xyz * ${(o.chop ?? 1).toFixed(2)}); }`,
+      ...o.fragment,
     },
   });
 }
@@ -73,6 +74,45 @@ export function createRiver(scene: THREE.Scene, path: { x: number; y: number; z:
   mat.side = THREE.DoubleSide;
   const m = new THREE.Mesh(g, mat); m.frustumCulled = false; m.renderOrder = 1; m.receiveShadow = true; scene.add(m);
   return { update() {}, dispose() { normals.dispose(); mat.dispose(); } };
+}
+
+/**
+ * The Thames in London: flat, silty water that mirrors the city. `mirror` draws the scene upside down from below,
+ * so it costs a second, smaller picture each frame.
+ */
+export function createThames(scene: THREE.Scene, shared: Shared, mirror?: { renderer: THREE.WebGLRenderer; cam: THREE.PerspectiveCamera; hide: () => THREE.Object3D[] }): Water {
+  const normals = ripples(), target = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 2 }), size = new THREE.Vector2();
+  const uMirror = { value: target.texture }, uRes = { value: new THREE.Vector2(1, 1) };
+  const mat = waterMaterial(shared, normals, mirror ? 'thames' : 'thames-plain', {
+    head: `#define FOAM 0.0\nuniform sampler2D uMirror; uniform vec2 uRes;`, uniforms: { uMirror, uRes }, depth: '9.0', chop: 1.7, flow: 'vec2(0.8, 0.25)', deep: mirror ? 'vec3(0.105, 0.108, 0.072)' : 'vec3(0.10, 0.155, 0.16)', shallow: 'vec3(0.12, 0.11, 0.07)',
+    fragment: mirror ? { lights_fragment_end: `#include <lights_fragment_end>
+      { vec3 v = normalize(vViewPosition); float away = length(vViewPosition), f = 0.03 + 0.97 * pow(1.0 - clamp(dot(normal, v), 0.0, 1.0), 5.0);
+        vec3 tilt = (vec4(normal, 0.0) * viewMatrix).xyz; vec2 uv = gl_FragCoord.xy / uRes + tilt.xz * vec2(0.10, 0.34) * mix(1.0, 0.35, smoothstep(20.0, 400.0, away));
+        // Ripples stretch reflections downwards, so take a few samples along that line.
+        vec3 c = vec3(0.0); for (int i = 0; i < 5; i++) c += texture2D(uMirror, clamp(uv + vec2(0.0, (float(i) - 2.0) * 0.012), 0.002, 0.998)).rgb;
+        reflectedLight.directSpecular = min(reflectedLight.directSpecular, vec3(1.6)); reflectedLight.indirectSpecular = min(c * 0.2, vec3(6.0)) * clamp(f * 1.15 + 0.02, 0.0, 0.92); }` } : undefined,
+  });
+  mat.transparent = false;
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(12000, 9000).rotateX(-Math.PI / 2), mat); m.position.set(1700, 0, -900); m.renderOrder = 1; m.receiveShadow = true; scene.add(m);
+
+  const eye = new THREE.PerspectiveCamera(), look = new THREE.Vector3(), up = new THREE.Vector3(), plane = new THREE.Plane(), cut = new THREE.Vector4(), q = new THREE.Vector4();
+  return {
+    update(cam) {
+      if (!mirror || cam.y < 0.05) return;
+      const { renderer, cam: main } = mirror; renderer.getDrawingBufferSize(size); uRes.value.copy(size);
+      const w = Math.max(2, size.x >> 1), h = Math.max(2, size.y >> 1); if (target.width !== w || target.height !== h) target.setSize(w, h);
+      // The same view, flipped in the surface of the water.
+      main.updateMatrixWorld(); eye.position.set(main.position.x, -main.position.y, main.position.z); main.getWorldDirection(look); look.y *= -1; up.set(0, 1, 0).applyQuaternion(main.quaternion); up.y *= -1;
+      eye.up.copy(up).negate(); eye.lookAt(look.add(eye.position)); eye.updateMatrixWorld(); eye.projectionMatrix.copy(main.projectionMatrix);
+      // Cut away everything under the water (an oblique near plane).
+      plane.setFromNormalAndCoplanarPoint(up.set(0, 1, 0), look.set(0, -0.02, 0)).applyMatrix4(eye.matrixWorldInverse); cut.set(plane.normal.x, plane.normal.y, plane.normal.z, plane.constant);
+      const e = eye.projectionMatrix.elements; q.set((Math.sign(cut.x) + e[8]) / e[0], (Math.sign(cut.y) + e[9]) / e[5], -1, (1 + e[10]) / e[14]); cut.multiplyScalar(2 / cut.dot(q));
+      e[2] = cut.x; e[6] = cut.y; e[10] = cut.z + 1; e[14] = cut.w; eye.projectionMatrixInverse.copy(eye.projectionMatrix).invert();
+      const gone = [m, ...mirror.hide()], was = gone.map((o) => o.visible), auto = renderer.shadowMap.autoUpdate; gone.forEach((o) => { o.visible = false; });
+      renderer.shadowMap.autoUpdate = false; renderer.setRenderTarget(target); renderer.render(scene, eye); renderer.setRenderTarget(null); renderer.shadowMap.autoUpdate = auto; gone.forEach((o, i) => { o.visible = was[i]; });
+    },
+    dispose() { target.dispose(); normals.dispose(); mat.dispose(); },
+  };
 }
 
 /** Rowing: the route itself is the river. */

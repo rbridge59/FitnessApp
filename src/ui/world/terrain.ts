@@ -10,7 +10,9 @@ const smooth = (a: number, b: number, x: number) => { const t = Math.min(1, Math
 /** The road: points every 4 m in local metres (x east, z south, y up), smoothed. */
 export interface Road { xs: Float32Array; zs: Float32Array; ys: Float32Array; step: number; n: number; grid: Map<number, number[]>; coarse: number[];
   /** The British coast has its own designed landscape instead of the generated hills. */
-  coast: boolean }
+  coast: boolean;
+  /** The Thames through London has real buildings and embankments, and flat water. */
+  thames: boolean }
 
 /** Smooth regional height: inverse-distance blend of road heights, so far-off ground has no steps. */
 function regional(r: Road, x: number, z: number) {
@@ -30,8 +32,8 @@ export function buildRoad(route: Route): Road {
     const d = Math.min(route.lengthM, i * step), p = positionAt(route, d)!;
     rx[i] = (p.lon - p0.lon) * mLon; rz[i] = -(p.lat - p0.lat) * mLat; ry[i] = elevationAt(route, d);
   }
-  // Smooth GPS wobble (±12 m) and height (±24 m) so the road flows. The coast is a loop, so there the ends run into each other.
-  const loop = route.world === 'coast', at = (i: number) => (loop ? (i + n) % n : Math.min(n - 1, Math.max(0, i)));
+  // Smooth GPS wobble (±12 m) and height (±24 m) so the road flows. The designed routes are loops, so there the ends run into each other.
+  const loop = !!route.world, at = (i: number) => (loop ? (i + n) % n : Math.min(n - 1, Math.max(0, i)));
   const sm = (src: Float32Array, k: number) => { const out = new Float32Array(n); let acc = 0; const w = 2 * k + 1;
     for (let i = -k; i <= k; i++) acc += src[at(i)];
     for (let i = 0; i < n; i++) { out[i] = acc / w; acc += src[at(i + k + 1)] - src[at(i - k)]; } return out; };
@@ -40,7 +42,7 @@ export function buildRoad(route: Route): Road {
   const grid = new Map<number, number[]>();
   for (let i = 0; i < n; i++) { const k = cellKey(Math.floor(xs[i] / CELL), Math.floor(zs[i] / CELL)); let a = grid.get(k); if (!a) grid.set(k, (a = [])); a.push(i); }
   const coarse: number[] = []; const cs = Math.max(25, Math.ceil(n / 500)); for (let i = 0; i < n; i += cs) coarse.push(i);
-  return { xs, zs, ys, step, n, grid, coarse, coast: route.world === 'coast' };
+  return { xs, zs, ys, step, n, grid, coarse, coast: route.world === 'coast', thames: route.world === 'thames' };
 }
 
 export interface Nearest { dist: number; h: number; i: number }

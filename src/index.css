@@ -866,3 +866,6 @@ select.effort.e6, select.effort.e7 { color: #6ee7a1; } select.effort.e8 { color:
 .seen-grid figure { margin: 0; }
 .seen-grid figcaption { font-size: 13px; margin-top: 6px; }
 .seen .bp-pic { cursor: default; }
+
+/* Credit for the map data behind the Thames route's buildings. */
+.map-credit { position: absolute; right: 8px; bottom: 6px; z-index: 2; font-size: 11px; color: #fff; opacity: 0.75; text-shadow: 0 1px 2px #000; text-decoration: none; }

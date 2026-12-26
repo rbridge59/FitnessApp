@@ -3,6 +3,7 @@ import { useEffect, useRef } from 'react';
 import type { ViewProps } from '../../Flyover';
 import type { Weather } from '../../WorldView';
 import { loadBody } from './body';
+import { loadCity } from './city';
 import { createUltraWorld } from './world';
 
 export default function UltraWorldView(props: ViewProps & { weather: Weather; onSlow: () => void }) {
@@ -17,10 +18,10 @@ export default function UltraWorldView(props: ViewProps & { weather: Weather; on
     const box = el.current; if (!box) return;
     let stop = false, cleanup = () => {};
     // If the body model can't be fetched, the simpler riders are used.
-    loadBody().catch(() => null).then((body) => {
+    Promise.all([loadBody().catch(() => null), route.world === 'thames' ? loadCity().catch(() => null) : null]).then(([body, city]) => {
       if (stop) return;
       let world: ReturnType<typeof createUltraWorld>;
-      try { world = createUltraWorld(box, { route, kind, time, weather, body, live: () => live.current, onSlow }); }
+      try { world = createUltraWorld(box, { route, kind, time, weather, body, city, live: () => live.current, onSlow }); }
       catch (e) { console.error(e); box.replaceChildren(); onFail("Ultra graphics couldn't start on this device, so this is High detail."); return; }
       let raf = 0, last = performance.now();
       const loop = (now: number) => {

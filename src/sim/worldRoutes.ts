@@ -13,10 +13,17 @@ export const WORLD_ROUTES: WorldRouteInfo[] = [
   ...MAP_ROUTES,
 ];
 
+/** Everything to row: the Thames loop, then the real places drawn as rivers. */
+export const ROW_ROUTES: WorldRouteInfo[] = [
+  { id: 'thames-london', name: 'River Thames, central London (showcase loop)', region: 'Game world', blurb: 'A 10 km loop past Big Ben, the London Eye, St Paul\'s and the Shard, under Tower Bridge and back. Real buildings and bridges. Looks best with Ultra graphics.' },
+  ...MAP_ROUTES,
+];
+
 const cache = new Map<string, Route>();
 
 export async function loadWorldRoute(id: string): Promise<Route> {
   if (id === COAST_ID) return coastRoute();
+  if (id === 'thames-london') return (await import('./thames')).thamesRoute(); // a large file, so only fetched when rowed
   const hit = cache.get(id);
   if (hit) return hit;
   const res = await fetch(`/api/routes/${id}`);

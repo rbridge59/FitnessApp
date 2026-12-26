@@ -2,7 +2,7 @@ export interface RoutePoint { d: number; ele: number; lat?: number; lon?: number
 export interface Route {
   name: string; points: RoutePoint[]; lengthM: number; ascentM: number;
   /** Set for routes that only exist in the game world, which has its own scenery for them. */
-  world?: 'coast';
+  world?: 'coast' | 'thames';
 }
 
 const R_EARTH = 6371000;

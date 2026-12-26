@@ -1,7 +1,8 @@
-// Ultra models: a road bike with a rider, and a runner.
+// Ultra models: a road bike with a rider, a runner, and a sculler in a racing boat.
 import * as THREE from 'three';
 import { mat, rod } from '../../models';
-import type { Model } from '../../scene3d';
+import type { Model, Who } from '../../scene3d';
+import { GHOST_PAINT, myBoatPaint, type BoatPaint } from '../../../sim/rowGame';
 import { createBody, type Body, type BodyData, type Outfit } from './body';
 import type { Shared } from './glsl';
 
@@ -173,4 +174,117 @@ export function ultraRunner(data: BodyData, shared: Shared, id: string): Model {
   }
   pose(0);
   return { root, pose, setSpeed: (v) => { speed = v; } };
+}
+
+const ROWER: Outfit = { ...RIDER, main: 0x0b2a5c, second: 0xf5f7fa, sock: 0xf5f7fa, shoe: 0x20242b, glove: null, sleeve: 0.13, leg: 0.52, bib: true };
+/** The boat's measurements in metres, with the sculler facing -Z (the stern) and the water at y = 0. */
+export const BOAT = { length: 8.0, beam: 0.30, lock: V(0.8, 0.47, -0.25), inboard: 0.88, outboard: 1.98, seatCatch: -0.24, seatFinish: 0.27, hipHeight: 0.345, ankle: V(0.085, 0.30, -0.63) };
+const ease = (a: number, b: number, x: number) => THREE.MathUtils.smoothstep(x, a, b);
+
+/** A racing single: a slim round-bottomed hull, decked over at both ends, with riggers, a sliding seat and shoes. */
+function scull(paint: BoatPaint) {
+  const root = new THREE.Group(), still = new THREE.Group(), L = BOAT.length, OPEN = [-0.95, 0.72], ghost = !!paint.ghost;
+  const hullM = mat(paint.hull, 0.16, 0.05, { clearcoat: 1, clearcoatRoughness: 0.06, side: THREE.DoubleSide }), trim = mat(paint.trim, 0.3, 0.1, { clearcoat: 0.8 }), inside = mat(0xd9dcdf, 0.6, 0, { side: THREE.DoubleSide }), black = mat(0x15171b, 0.5, 0.1), alloy = mat(0xc3c8ce, 0.28, 0.9), deckM = mat(0xf0f2f3, 0.35, 0, { clearcoat: 0.6, side: THREE.DoubleSide });
+  const half = (t: number) => (BOAT.beam / 2) * Math.pow(Math.max(0, 1 - Math.pow(Math.abs(t), 2.6)), 0.85) + 0.004, gun = (t: number) => 0.20 + 0.05 * t * t, keel = (t: number) => -0.105 * Math.pow(Math.max(0, 1 - Math.pow(Math.abs(t), 3)), 0.6) + 0.02 * Math.abs(t);
+  const loft = (fn: (t: number, k: number) => [number, number], n: number, t0: number, t1: number, across: number) => { const pos: number[] = [], idx: number[] = []; for (let i = 0; i <= n; i++) { const t = t0 + ((t1 - t0) * i) / n; for (let k = 0; k <= across; k++) { const [x, y] = fn(t, k / across); pos.push(x, y, (t * L) / 2); if (i && k) { const e = i * (across + 1) + k, d = e - across - 1; idx.push(d - 1, e - 1, d, d, e - 1, e); } } } const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals(); return g; };
+  const add = (g: THREE.BufferGeometry, m: THREE.Material) => { const o = new THREE.Mesh(g, m); still.add(o); return o; };
+  add(loft((t, k) => { const a = (k - 0.5) * Math.PI, w = half(t); return [Math.sin(a) * w, gun(t) + (keel(t) - gun(t)) * Math.pow(Math.cos(a), 0.55)]; }, 90, -1, 1, 24), hullM);
+  // A coloured line just under the gunwale.
+  for (const s of [-1, 1]) add(loft((t, k) => [s * (half(t) + 0.0025), gun(t) - 0.012 - k * 0.028], 90, -0.985, 0.985, 1), trim);
+  const o0 = (OPEN[0] * 2) / L, o1 = (OPEN[1] * 2) / L, deck = (t: number, k: number): [number, number] => { const u = k * 2 - 1; return [u * half(t), gun(t) + 0.035 * (1 - u * u)]; };
+  add(loft(deck, 40, -1, o0, 10), deckM); add(loft(deck, 40, o1, 1, 10), deckM);
+  // The cockpit: a floor above the waterline and raised sides.
+  add(loft((t, k) => { const u = k * 2 - 1, w = half(t) - 0.012; return [Math.sign(u) * Math.min(1, Math.abs(u) * 1.5) * w, Math.abs(u) > 0.66 ? 0.10 + ((Math.abs(u) - 0.66) / 0.34) * (gun(t) - 0.08) : 0.10]; }, 20, o0, o1, 12), inside);
+  for (const s of [-1, 1]) { const g = loft((t, k) => [s * (half(t) - 0.006 + k * 0.012), gun(t) + 0.022], 20, o0, o1, 1); add(g, trim); still.add(rod(V(0.075 * s, 0.17, -0.42), V(0.075 * s, 0.17, 0.5), 0.009, alloy)); }
+  for (const [z, w] of [[OPEN[0], 0.2], [OPEN[1], 0.2]]) { const b = new THREE.Mesh(new THREE.BoxGeometry(w, 0.13, 0.012), inside); b.position.set(0, 0.17, z); still.add(b); }
+  // Foot plate, bow ball, fin, and a wing rigger on each side.
+  const plate = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.30, 0.012), black); plate.position.set(0, 0.265, -0.735); plate.rotation.x = 0.80; still.add(plate); const bow = new THREE.Mesh(new THREE.SphereGeometry(0.022, 16, 12), mat(0xffffff, 0.7)); bow.position.set(0, 0.245, L / 2); still.add(bow);
+  const fin = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.12, 0.09), alloy); fin.position.set(0, -0.14, -2.6); still.add(fin);
+  for (const s of [-1, 1]) {
+    const l = V(BOAT.lock.x * s, BOAT.lock.y, BOAT.lock.z), root0 = V(0.13 * s, 0.235, -0.02), tip = V(l.x, l.y - 0.055, l.z);
+    for (const [a, b, r] of [[root0, tip, 0.017], [V(0.13 * s, 0.235, -0.52), tip, 0.013], [V(0.13 * s, 0.235, 0.32), tip, 0.011]] as const) still.add(rod(a, b, r, alloy, r * 0.8));
+    still.add(rod(V(l.x, l.y - 0.075, l.z), V(l.x, l.y + 0.06, l.z), 0.0075, alloy)); const gate = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.055, 0.05), black); gate.position.set(l.x, l.y, l.z + 0.012); still.add(gate);
+  }
+  root.add(merge(still));
+  const seat = new THREE.Group(), pad = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 12), black); pad.scale.set(0.145, 0.026, 0.125); pad.position.y = 0.252; seat.add(pad); for (const x of [-0.075, 0.075]) for (const z of [-0.07, 0.07]) { const w = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.012, 14).rotateZ(Math.PI / 2), alloy); w.position.set(x, 0.198, z); seat.add(w); } root.add(seat);
+
+  // Oars lie along local +X, from the handle at -inboard to the blade at +outboard, turning about the lock.
+  const shaft = mat(0x1a1c20, 0.3, 0.2, { clearcoat: 0.8 }), bladeM = mat(paint.blade, 0.32, 0, { clearcoat: 0.7, side: THREE.DoubleSide }), grip = mat(0x2f8f6b, 0.85), collar = mat(0xe8e8e4, 0.5);
+  const oars = [-1, 1].map((s) => {
+    const o = new THREE.Group(), g = new THREE.Group(), tube = (a: number, b: number, r: number, m: THREE.Material, r2 = r) => g.add(rod(V(a, 0, 0), V(b, 0, 0), r, m, r2));
+    tube(-BOAT.inboard + 0.13, BOAT.outboard - 0.36, 0.0195, shaft, 0.0155); tube(-BOAT.inboard - 0.012, -BOAT.inboard + 0.135, 0.0165, grip); tube(-0.045, 0.16, 0.024, black); tube(-0.055, -0.04, 0.036, collar);
+    // A cleaver blade: short, wide, dropped below the shaft and slightly spooned.
+    const pts = [[0, 0.018], [0.10, 0.075], [0.22, 0.088], [0.44, 0.082], [0.455, 0.05], [0.455, -0.13], [0.43, -0.158], [0.20, -0.128], [0.08, -0.06], [0, -0.018]].map(([x, y]) => new THREE.Vector2(x, y)), bg = new THREE.ExtrudeGeometry(new THREE.Shape(pts), { depth: 0.006, bevelEnabled: true, bevelSize: 0.003, bevelThickness: 0.002, bevelSegments: 1 }), p = bg.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < p.count; i++) { const u = p.getX(i) / 0.455; p.setZ(i, p.getZ(i) - 0.035 * u * u); } bg.computeVertexNormals(); const b = new THREE.Mesh(bg, bladeM); b.position.x = BOAT.outboard - 0.43; g.add(b);
+    const rib = rod(V(BOAT.outboard - 0.38, 0, 0), V(BOAT.outboard - 0.12, 0, -0.012), 0.0145, shaft, 0.004); g.add(rib);
+    const all = merge(g); o.add(all); o.rotation.order = 'YZX'; o.position.set(BOAT.lock.x * s, BOAT.lock.y, BOAT.lock.z); root.add(o); return { o, s };
+  });
+  if (ghost) root.traverse((x) => { const m = (x as THREE.Mesh).material as THREE.Material | undefined; if (m) { m.transparent = true; m.opacity = 0.42; } });
+  return { root, seat, oars };
+}
+
+/** Where everything is at one moment of the stroke. `t` runs 0 (blades go in) to 1; the drive takes the first 40%. */
+export function strokeAt(t: number) {
+  const DRIVE = 0.4, drive = t < DRIVE, d = drive ? t / DRIVE : 0, r = drive ? 0 : (t - DRIVE) / (1 - DRIVE);
+  // Driving: legs, then back, then arms. Coming back: arms, then body, then up the slide.
+  return {
+    legs: drive ? ease(0, 0.72, d) : 1 - ease(0.34, 1, r), back: drive ? ease(0.28, 0.9, d) : 1 - ease(0.10, 0.46, r), arms: drive ? ease(0.58, 1, d) : 1 - ease(0, 0.26, r),
+    /** 0 with the blade buried, 1 clear of the water. */
+    lift: drive ? 1 - ease(-0.06, 0.05, d) + ease(0.965, 1.0, d) * 0.45 : Math.max(0, 0.45 + 0.55 * ease(0, 0.10, r) - ease(0.95, 1, r) * 0.55),
+    /** 0 with the blade upright, 1 lying flat. */
+    feather: drive ? 0 : ease(0.0, 0.10, r) * (1 - ease(0.78, 0.93, r)),
+  };
+}
+
+export function ultraRower(data: BodyData, shared: Shared, id: string, who: Who): Model {
+  const L = look(ROWER, id), paint: BoatPaint = who === 'me' ? myBoatPaint() : who === 'ghost' ? GHOST_PAINT : { hull: 0xf4f5f6, trim: L.outfit.main, blade: L.outfit.main };
+  const b = createBody(data, L.outfit, shared), boat = scull(paint), root = new THREE.Group(), turned = new THREE.Group(); root.add(turned); turned.rotation.y = Math.PI; turned.add(boat.root, b.root); shoes(b, L.outfit);
+  const capM = new THREE.MeshStandardMaterial({ color: L.outfit.second, roughness: 0.7, side: THREE.DoubleSide }), dome = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 16, 0, Math.PI * 2, 0, Math.PI * 0.5), capM); dome.scale.set(0.086, 0.092, 0.112); dome.position.set(0, 1.735, -0.036); dome.rotation.x = -0.08;
+  const peak = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 8, 0, Math.PI * 2, 0, Math.PI * 0.5), capM); peak.scale.set(0.068, 0.014, 0.075); peak.position.set(0, 1.737, -0.13); peak.rotation.x = 0.12; const shades = glasses(); shades.position.z -= 0.012; shades.position.y -= 0.004; shades.scale.multiplyScalar(1.05); b.bone.head.add(dome, peak, shades); dome.castShadow = peak.castShadow = true;
+  const hips = V(0, 0, 0), ankle = V(0, 0, 0), handle = V(0, 0, 0), along = V(0, 0, 0), wrist = V(0, 0, 0), up = V(0, 0, 0), wash = wake(shared); root.add(wash.mesh);
+  const FOOT = -0.80;
+  function pose(phase: number) {
+    const t = ((phase / (Math.PI * 2)) % 1 + 1) % 1, k = strokeAt(t), surge = Math.sin(phase) * 0.012;
+    // The boat dips a touch as the weight comes forward.
+    turned.position.y = -0.012 * (1 - k.legs) + surge * 0.4; turned.rotation.x = (k.legs - 0.5) * 0.006;
+    const lean = 0.46 - 0.86 * k.back; hips.set(0, BOAT.hipHeight, BOAT.seatCatch + (BOAT.seatFinish - BOAT.seatCatch) * k.legs); boat.seat.position.z = hips.z + 0.01;
+    spine(b, hips, [lean * 0.62, lean * 0.9 + 0.08, lean + 0.14, lean * 0.45 + 0.08, 0.04]);
+    const shoulder = b.follow('chest', 'shoulder.R'), reach = shoulder.z - 0.565, drawn = shoulder.z - 0.10, handleZ = reach + (drawn - reach) * k.arms;
+    const swing = Math.asin(THREE.MathUtils.clamp((handleZ - BOAT.lock.z) / BOAT.inboard, -0.94, 0.94)), bladeY = -0.05 + 0.25 * k.lift, dip = Math.asin((bladeY - BOAT.lock.y) / BOAT.outboard);
+    for (const { o, s } of boat.oars) {
+      // Out along ±X, swept so that the handle is at handleZ and the blade as far the other way; dipped to its height.
+      const flat = Math.cos(dip); along.set(s * Math.cos(swing) * flat, Math.sin(dip), -Math.sin(swing) * flat); // from the lock to the blade
+      up.set(0, 1, 0); const zz = along.clone().cross(up).normalize(), yy = zz.clone().cross(along).normalize(), m = new THREE.Matrix4().makeBasis(along, yy, zz);
+      // The hollow side of the blade faces the way it pushes the water: towards the stern.
+      const turn = (k.feather * (Math.PI / 2) * 0.96 + 0.05) * (s > 0 ? -1 : 1); o.quaternion.setFromRotationMatrix(m).multiply(new THREE.Quaternion().setFromAxisAngle(V(1, 0, 0), turn + (s > 0 ? 0 : 0)));
+      const side = s > 0 ? 'R' : 'L'; handle.copy(o.position).addScaledVector(along, -(BOAT.inboard - 0.06)); handle.y += side === 'L' ? 0.012 : -0.012;
+      wrist.copy(handle).add(V(0.012 * s, 0.036 + 0.03 * k.feather, 0.088)); const sh = b.follow('chest', `shoulder.${side}`);
+      b.limb('arm', side, sh, wrist, V(0.62 * s, -0.55 - 0.2 * k.arms, 0.55 * k.arms + 0.05)); b.hand(side, wrist, V(-0.04 * s, -0.12 - 0.25 * k.feather, -1), V(-s, 0.12, 0.02), 1.15, 1.35);
+      ankle.set(BOAT.ankle.x * s, BOAT.ankle.y, BOAT.ankle.z + 0.03 * k.legs); const lifted = FOOT + 0.22 * (1 - k.legs) * 0.5; // heels rise at the catch
+      b.lean(`foot.${side}`, `ankle.${side}`, lifted, ankle); b.limb('leg', side, b.follow('pelvis', `hip.${side}`), ankle, V(0.16 * s, 1, -0.15));
+    }
+    wash.stroke(t);
+  }
+  pose(0);
+  if (who === 'ghost') b.root.traverse((x) => { const m = (x as THREE.Mesh).material as THREE.Material | undefined; if (m) { m.transparent = true; m.opacity = 0.5; } });
+  return { root, pose, setSpeed: (v) => wash.speed(v) };
+}
+
+/** Marks left on the water: a narrow wake behind the boat, and a pair of fading puddles from every stroke. */
+function wake(shared: Shared) {
+  const u = { uSpeed: { value: 0 }, uStroke: { value: 0 }, uNoise: shared.uNoise, uTime: shared.uTime };
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(9, 34, 1, 1).rotateX(-Math.PI / 2).translate(0, 0.012, 12), new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, uniforms: u, vertexShader: 'varying vec2 vP; void main() { vP = position.xz; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: `uniform float uSpeed, uStroke, uTime; uniform sampler2D uNoise; varying vec2 vP;
+      void main() { float back = vP.y + 3.4, n = texture2D(uNoise, vec2(vP.x * 0.35, vP.y * 0.12 - uTime * uSpeed * 0.12)).g, a = 0.0;
+        // Two thin lines spreading from the bow, and churned water straight behind.
+        float arm = 0.14 + back * 0.085; a += smoothstep(0.05 + back * 0.006, 0.0, abs(abs(vP.x) - arm)) * step(0.0, back) * exp(-back * 0.17) * smoothstep(0.3, 0.75, n) * 0.4;
+        a += smoothstep(0.28 + back * 0.02, 0.0, abs(vP.x)) * smoothstep(7.0, 8.2, back) * exp(-(back - 7.0) * 0.16) * smoothstep(0.35, 0.7, n) * 0.4;
+        // Puddles, drifting back one stroke's run at a time.
+        float run = max(3.0, uSpeed * 2.5); for (int i = 0; i < 4; i++) { float age = fract(uStroke - 0.4) + float(i), z = 0.5 + age * run; vec2 q = vec2(abs(vP.x) - 2.35, vP.y - z); float r = length(q), R = 0.24 + age * 0.16, sw = texture2D(uNoise, q * 0.5 + float(i) * 0.31).g;
+          a += (smoothstep(0.09, 0.0, abs(r - R)) * 0.8 + smoothstep(R, 0.0, r) * smoothstep(0.42, 0.66, sw) * 0.8) * exp(-age * 0.85) * 0.75; }
+        gl_FragColor = vec4(vec3(0.72, 0.78, 0.78), clamp(a, 0.0, 0.8) * clamp(uSpeed / 2.2, 0.0, 1.0) * smoothstep(29.0, 15.0, vP.y)); }`,
+  }));
+  mesh.renderOrder = 3; mesh.castShadow = false;
+  return { mesh, stroke(t: number) { u.uStroke.value = t; }, speed(v: number) { u.uSpeed.value = v; } };
 }
