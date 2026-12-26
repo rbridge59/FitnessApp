@@ -38,14 +38,43 @@ func _initialize() -> void:
 	d.shifted.connect(func(s: int) -> void: shifts.append(s))
 	d.search()
 	await create_timer(1.5).timeout
-	check("finds devices", d.known.size() == 3, d.known)
+	check("finds devices", d.known.size() == 5, d.known)
 	for id: String in d.known: d.connect_to(id)
 	for id: String in d.known: d.connect_to(id) # asking twice must not leave it stuck on Connecting
 	for k in 50:
 		await create_timer(0.1).timeout
-		if d.has("trainer") and d.has("hr") and d.has("controller") and d.heart_rate > 0 and d.cadence > 0: break
+		if d.belt > 0 and d.has("trainer") and d.has("hr") and d.has("controller") and d.heart_rate > 0 and d.cadence > 0: break
 	check("connects", d.has("trainer") and d.has("hr") and d.has("controller"), d.known)
 	check("reads power and heart rate", d.power > 150 and d.cadence == 88 and d.heart_rate > 120, [d.power, d.cadence, d.heart_rate])
+	check("reads the treadmill", d.has("treadmill") and absf(d.belt - 10.0) < 0.5, d.belt)
+	var run := Ride.new()
+	run.route = r
+	run.devices = d
+	run.sport = "Run"
+	root.add_child(run)
+	run.start()
+	run.distance = 1400
+	for k in 40: run.advance(0.1)
+	check("runs at the belt's speed", absf(run.speed * 3.6 - d.belt) < 0.3, [run.speed * 3.6, d.belt])
+	await create_timer(1.2).timeout
+	check("leaves the incline alone unless asked", d._incline == -1.0 and d.belt_incline == 0.0, d.belt_incline)
+	run.follow_hills = true
+	run.difficulty = 1.0
+	for k in 40: run.advance(0.1)
+	await create_timer(1.5).timeout
+	check("tilts half a percent at a time", d.belt_incline > 0.0 and d.belt_incline <= 1.0, d.belt_incline)
+	d.level()
+	await create_timer(1.5).timeout
+	check("goes flat again", d.belt_incline == 0.0, d.belt_incline)
+	run.demo = true
+	run.demo_kmh = 12.0
+	for k in 1200: run.advance(0.5)
+	for k in run.samples.size(): run.samples[k].t = 1798200000 + k
+	check("a run records pace, not power", run.samples.size() > 500 and run.samples[-1].power == null and absf(run.samples[-1].v - 3.333) < 0.01)
+	print("FIT ", run.save("/tmp/pulse-test" if OS.get_name() != "Windows" else "user://test"))
+	var walker := Runner.new(Color.RED, Color.BLUE, Color.WHITE)
+	for v: float in [1.3, 3.0, 4.5]: check("the foot on the ground stays put at %.1f m/s" % v, _slip(walker, v) < 0.02, _slip(walker, v))
+	walker.free()
 	var ride := Ride.new()
 	ride.route = r
 	ride.devices = d
@@ -82,3 +111,18 @@ func _initialize() -> void:
 	await create_timer(0.3).timeout
 	print("all passed" if failed == 0 else "%d failed" % failed)
 	quit(1 if failed else 0)
+
+
+## How far a planted foot drifts over the road while it carries the runner's weight.
+func _slip(r: Runner, v: float) -> float:
+	var lo := 1e9
+	var hi := -1e9
+	var rate := Runner.stride_rate(v) / 60.0
+	for k in 7:
+		var p := 0.06 + k * 0.01
+		r.phase = p
+		r.animate(0.0, v)
+		var z := r.follow("foot.R", "ball.R").z - p / rate * v # the road moves backwards (+z) under the runner
+		lo = minf(lo, z)
+		hi = maxf(hi, z)
+	return hi - lo

@@ -146,7 +146,22 @@ def helmet_and_glasses(c, top):
     return hel, join([lens, back]), join(arm + straps)
 
 
-def rider():
+def cap_and_glasses(c, top):
+    """A running cap: a dome that hugs the skull, and a curved peak."""
+    u = np.linspace(0, 1, 14); th = np.linspace(0, 2 * np.pi, 40, endpoint=False); rows = []
+    for k in u:
+        a = k * 1.62; r, y = np.sin(a), np.cos(a)
+        rows.append(np.column_stack([c[0] + .090 * r * np.sin(th), c[1] + .020 + .098 * y - .012 * k * np.cos(th), c[2] + (.118 * np.where(np.cos(th) > 0, 1.03, .97)) * r * np.cos(th)]))
+    dome = grid(np.array(rows), closed_v=True)
+    if (dome["nrm"] * (dome["pos"] - c)).sum() < 0: dome = grid(np.array(rows), closed_v=True, flip=True)
+    t = np.linspace(-1.05, 1.05, 24); peak = []
+    for k in np.linspace(0, 1, 6): peak.append(np.column_stack([c[0] + .088 * np.sin(t), np.full(24, c[1] + .030) - .010 * k - .030 * np.sin(t) ** 2 * (.4 + .6 * k), c[2] - .112 * np.cos(t) - .070 * k * np.cos(t) ** .6]))
+    peak = np.array(peak); g = join([grid(peak), grid(peak - [0, .004, 0], flip=True)])
+    return [("cap", "cap", join([dome, g])), ("glasses", "lens", helmet_and_glasses(c, top)[1])]
+
+
+def rider(stand=False):
+    """The cyclist, or with `stand` a standing athlete whose whole skeleton the game can move (runner and rower)."""
     meta, a, v = person({"macrodetails/caucasian-male-young": 1, "macrodetails/universal-male-young-averagemuscle-averageweight": .55, "macrodetails/universal-male-young-averagemuscle-minweight": .45})
     P = Pose(meta, a, v); X = (1, 0, 0)
     quads = a["faceVerts"].reshape(-1, 4).astype(int); quv = a["faceUVs"].reshape(-1, 4).astype(int); uvs = a["uvs"].reshape(-1, 2)
@@ -188,34 +203,43 @@ def rider():
     vj = relax(v, jersey & (deg > 0), 10) + nr * .008; vb = relax(v, bib & (deg > 0), 4) + nr * .0045
     vs = v + nr * .003
 
-    # Riding position.
-    P.turn("root", X, -30)
-    for n, dg in (("spine05", 5), ("spine04", 6), ("spine03", 7), ("spine02", 6), ("spine01", 3)): P.turn(n, X, -dg)
-    for n, dg in (("neck01", 14), ("neck02", 12), ("neck03", 8), ("head", 12)): P.turn(n, X, dg)
-    hip = (P.at("upperleg01.L") + P.at("upperleg01.R")) / 2
-    want_hip = SADDLE + [0, .082, -.012]; shift = want_hip - hip
-    rest = {}
-    for s, side in ((-1, "L"), (1, "R")):
-        sh = P.at("upperarm01." + side); w = HOOD * [s, 1, 1] + [-s * .004, .034, .078] - shift
-        l1 = np.linalg.norm(P.head["lowerarm01." + side] - P.head["upperarm01." + side]); l2 = np.linalg.norm(P.head["wrist." + side] - P.head["lowerarm01." + side])
-        P.aim("upperarm01." + side, "lowerarm01." + side, "head", two_bone(sh, w, l1, l2, np.array([s * .75, -1., .25])))
-        P.aim("lowerarm01." + side, "wrist." + side, "head", w)
-        # hand lies along the hood, palm inwards-down, fingers wrapped
-        k1, k0 = P.at(f"finger3-1.{side}"), P.at("wrist." + side)
-        P.aim("wrist." + side, f"finger3-1.{side}", "head", k0 + np.array([-s * .10, -.24, -1.]))
-        f = P.at(f"finger3-1.{side}") - P.at("wrist." + side); f /= np.linalg.norm(f)
-        across = P.at(f"finger2-1.{side}") - P.at(f"finger5-1.{side}"); across -= f * (across @ f); goal = np.array([-s * .75, .66, 0.]); goal -= f * (goal @ f)
-        ang = np.degrees(np.arctan2(np.cross(across, goal) @ f, across @ goal)); P.turn("wrist." + side, f, ang)
-        pin = P.at(f"finger2-1.{side}") - P.at(f"finger5-1.{side}"); pin /= np.linalg.norm(pin)
-        for j, dg in ((1, 38), (2, 48), (3, 30)):
-            for q in range(2, 6): P.turn(f"finger{q}-{j}.{side}", pin, dg * s)
-        lh = P.at("upperleg01." + side); L1 = np.linalg.norm(P.head["lowerleg01." + side] - P.head["upperleg01." + side]); L2 = np.linalg.norm(P.head["foot." + side] - P.head["lowerleg01." + side])
-        toe0 = P.head["toe2-1." + side] - P.head["foot." + side]; yaw = np.arctan2(toe0[0], -toe0[2]) - s * .06  # nearly straight ahead
-        ank = np.array([s * PEDAL_X, BB[1] + .100, BB[2] - CRANK + np.hypot(toe0[0], toe0[2]) - .012]) - shift
-        knee = two_bone(lh, ank, L1, L2, np.array([s * .05, 0, -1.]))
-        P.aim("upperleg01." + side, "lowerleg01." + side, "head", knee); P.aim("lowerleg01." + side, "foot." + side, "head", ank)
-        P.rot["foot." + side] = P.world(P.parent["foot." + side])[:3, :3].T @ axis_rot((0, 1, 0), yaw)  # sole level
-        rest[side] = {"hip": (lh + shift).tolist(), "knee": (P.at("lowerleg01." + side) + shift).tolist(), "ankle": (P.at("foot." + side) + shift).tolist(), "thigh": L1, "shin": L2}
+    if not stand:
+        # Riding position.
+        P.turn("root", X, -30)
+        for n, dg in (("spine05", 5), ("spine04", 6), ("spine03", 7), ("spine02", 6), ("spine01", 3)): P.turn(n, X, -dg)
+        for n, dg in (("neck01", 14), ("neck02", 12), ("neck03", 8), ("head", 12)): P.turn(n, X, dg)
+        hip = (P.at("upperleg01.L") + P.at("upperleg01.R")) / 2
+        want_hip = SADDLE + [0, .082, -.012]; shift = want_hip - hip
+        rest = {}
+        for s, side in ((-1, "L"), (1, "R")):
+            sh = P.at("upperarm01." + side); w = HOOD * [s, 1, 1] + [-s * .004, .034, .078] - shift
+            l1 = np.linalg.norm(P.head["lowerarm01." + side] - P.head["upperarm01." + side]); l2 = np.linalg.norm(P.head["wrist." + side] - P.head["lowerarm01." + side])
+            P.aim("upperarm01." + side, "lowerarm01." + side, "head", two_bone(sh, w, l1, l2, np.array([s * .75, -1., .25])))
+            P.aim("lowerarm01." + side, "wrist." + side, "head", w)
+            # hand lies along the hood, palm inwards-down, fingers wrapped
+            k1, k0 = P.at(f"finger3-1.{side}"), P.at("wrist." + side)
+            P.aim("wrist." + side, f"finger3-1.{side}", "head", k0 + np.array([-s * .10, -.24, -1.]))
+            f = P.at(f"finger3-1.{side}") - P.at("wrist." + side); f /= np.linalg.norm(f)
+            across = P.at(f"finger2-1.{side}") - P.at(f"finger5-1.{side}"); across -= f * (across @ f); goal = np.array([-s * .75, .66, 0.]); goal -= f * (goal @ f)
+            ang = np.degrees(np.arctan2(np.cross(across, goal) @ f, across @ goal)); P.turn("wrist." + side, f, ang)
+            pin = P.at(f"finger2-1.{side}") - P.at(f"finger5-1.{side}"); pin /= np.linalg.norm(pin)
+            for j, dg in ((1, 38), (2, 48), (3, 30)):
+                for q in range(2, 6): P.turn(f"finger{q}-{j}.{side}", pin, dg * s)
+            lh = P.at("upperleg01." + side); L1 = np.linalg.norm(P.head["lowerleg01." + side] - P.head["upperleg01." + side]); L2 = np.linalg.norm(P.head["foot." + side] - P.head["lowerleg01." + side])
+            toe0 = P.head["toe2-1." + side] - P.head["foot." + side]; yaw = np.arctan2(toe0[0], -toe0[2]) - s * .06  # nearly straight ahead
+            ank = np.array([s * PEDAL_X, BB[1] + .100, BB[2] - CRANK + np.hypot(toe0[0], toe0[2]) - .012]) - shift
+            knee = two_bone(lh, ank, L1, L2, np.array([s * .05, 0, -1.]))
+            P.aim("upperleg01." + side, "lowerleg01." + side, "head", knee); P.aim("lowerleg01." + side, "foot." + side, "head", ank)
+            P.rot["foot." + side] = P.world(P.parent["foot." + side])[:3, :3].T @ axis_rot((0, 1, 0), yaw)  # sole level
+            rest[side] = {"hip": (lh + shift).tolist(), "knee": (P.at("lowerleg01." + side) + shift).tolist(), "ankle": (P.at("foot." + side) + shift).tolist(), "thigh": L1, "shin": L2}
+    else:
+        shift = np.zeros(3)
+        for s, side in ((-1, "L"), (1, "R")):
+            pin = P.at(f"finger2-1.{side}") - P.at(f"finger5-1.{side}"); pin /= np.linalg.norm(pin)
+            for j, dg in ((1, 42), (2, 55), (3, 35)):
+                for q in range(2, 6): P.turn(f"finger{q}-{j}.{side}", pin, dg * s)
+            toe0 = P.head["toe2-1." + side] - P.head["foot." + side]
+            P.rot["foot." + side] = axis_rot((0, 1, 0), np.arctan2(toe0[0], -toe0[2]) - s * .06)
     pose = lambda p: P.skin(p) + shift
 
     # Small skeleton: 0 body, then thigh, shin, foot for left and right.
@@ -225,6 +249,14 @@ def rider():
         side = 0 if n.endswith(".L") else 3
         g = 1 + side if n.startswith("upperleg") else 2 + side if n.startswith("lowerleg") else 3 + side if n.startswith(("foot", "toe")) else 0
         G[:, g] += W[:, i]
+    if stand:
+        start = {"root": "pelvis", "spine05": "pelvis", "spine04": "spine", "spine03": "spine", "spine02": "chest", "neck01": "neck", "head": "head"}
+        for q in "LR": start |= {f"upperarm01.{q}": f"upperarm.{q}", f"lowerarm01.{q}": f"forearm.{q}", f"wrist.{q}": f"hand.{q}", f"upperleg01.{q}": f"thigh.{q}", f"lowerleg01.{q}": f"shin.{q}", f"foot.{q}": f"foot.{q}"}
+        bones = ["pelvis", "spine", "chest", "neck", "head"] + [f"{b}.{q}" for q in "LR" for b in ("upperarm", "forearm", "hand", "thigh", "shin", "foot")]
+        G = np.zeros((len(v), len(bones)), np.float32)
+        for i, n in enumerate(P.names):
+            while n not in start: n = P.parent[n]
+            G[:, bones.index(start[n])] += W[:, i]
     def pick(G):
         b = np.argsort(-G, 1)[:, :4]; w = np.take_along_axis(G, b, 1); return b, w / w.sum(1, keepdims=True)
 
@@ -251,10 +283,13 @@ def rider():
         return np.column_stack([u, 1 - (p[:, 1] - .1) / .6])
 
     drop = np.zeros(len(v), bool); sm, sa = mhp("proxies/shoes_shoes05.pack"); drop[sa["deleteVerts"].astype(int)] = True
-    show = skin & ~drop & ~(jersey & ((armside & (t_arm < .6)) | (~armside & ((v[:, 1] < .62) | (np.abs(v[:, 0]) > .10))))) & ~(bib & (t_thigh < .70)) & ~(sock & (t_shin > .76))
+    # Skin under the kit is left out so it can't poke through. Standing up straight, the back of the shirt lies closer to it.
+    back = stand & (v[:, 2] > 0); tuck_y = np.where(back, .665, .62); tuck_x = np.where(back, .08, .10)
+    if stand: drop &= foot > .9  # the trainers are lower than the shoes this list was made for
+    show = skin & ~drop & ~(jersey & ((armside & (t_arm < .6)) | (~armside & ((v[:, 1] < tuck_y) | (np.abs(v[:, 0]) > tuck_x))))) & ~(bib & (t_thigh < .70)) & ~(sock & (t_shin > (.90 if stand else .76)))
     part("skin", "skin", v, show, need=3)
     part("jersey", "jersey", vj, jersey, "flat"); part("bib", "bib", vb, bib, "flat")
-    part("sock", "sock", vs, sock & ~(foot > .9), "flat", 3); part("glove", "glove", vs, glove, "flat", 3)
+    part("sock", "sock", vs, sock & ~(foot > .9), "flat", 3); stand or part("glove", "glove", vs, glove, "flat", 3)
 
     # Shoes follow the body mesh through three reference points per vertex.
     ref = sa["refs"].reshape(-1, 3).astype(int); rw = sa["weights"].reshape(-1, 3)
@@ -268,12 +303,31 @@ def rider():
     g = mesh(sp[vid], tr, su[uniq % 100000] * [1, -1] + [0, 1])
     ctr = np.where(sp[vid][:, :1] < 0, sp[sp[:, 0] < 0].mean(0), sp[sp[:, 0] > 0].mean(0))
     if (g["nrm"] * (g["pos"] - ctr)).sum() < 0: g = mesh(sp[vid], tr[:, ::-1], g["uv"])
-    b = np.zeros((len(vid), 4), int); b[:, 0] = np.where(sp[vid][:, 0] < 0, 3, 6); w = np.zeros((len(vid), 4)); w[:, 0] = 1
-    out.append({"name": "shoe", "material": "shoe", "extra": {"skinned": True}, **g, "bones": b, "weights": w})
+    b = np.zeros((len(vid), 4), int); b[:, 0] = np.where(sp[vid][:, 0] < 0, bones.index("foot.L"), bones.index("foot.R")); w = np.zeros((len(vid), 4)); w[:, 0] = 1
+    if stand:
+        # Trainers: cut the shoe down to below the ankle, sloping up towards the heel, and give it a white sole.
+        ground = g["pos"][:, 1].min(); y = g["pos"][:, 1] - ground; toe, heel = g["pos"][:, 2].min(), g["pos"][:, 2].max()
+        cut = .078 + .022 * (g["pos"][:, 2] - toe) / (heel - toe)
+        tr = g["idx"].reshape(-1, 3); keep = (y - cut)[tr].mean(1) < 0; sole = y[tr].mean(1) < .024
+        g["pos"][:, 1] = np.minimum(y, cut) + ground
+        for nm, sel in (("shoe", keep & ~sole), ("sole", keep & sole)): out.append({"name": nm, "material": nm, "extra": {"skinned": True}, **g, "idx": tr[sel].ravel(), "bones": b, "weights": w})
+    else: out.append({"name": "shoe", "material": "shoe", "extra": {"skinned": True}, **g, "bones": b, "weights": w})
 
     headv = v[:13380][(group(["head"])[:13380] > .5)]
     top = headv[:, 1].max(); c = np.array([0, top - .105, (headv[headv[:, 1] > top - .12][:, 2].min() + headv[headv[:, 1] > top - .12][:, 2].max()) / 2])
     H = P.world("head")
+    if stand:
+        at = lambda n: (P.at(n) + shift).tolist()
+        joints = {"pelvis": ((P.at("upperleg01.L") + P.at("upperleg01.R")) / 2 + shift).tolist(), "spine": at("spine04"), "chest": at("spine02"), "neck": at("neck01"), "head": at("head")}
+        for q in "LR":
+            joints |= {f"upperarm.{q}": at(f"upperarm01.{q}"), f"forearm.{q}": at(f"lowerarm01.{q}"), f"hand.{q}": at(f"wrist.{q}"), f"thigh.{q}": at(f"upperleg01.{q}"), f"shin.{q}": at(f"lowerleg01.{q}"),
+                       f"foot.{q}": at(f"foot.{q}"), f"knuckle.{q}": at(f"finger3-1.{q}"), f"index.{q}": at(f"finger2-1.{q}"), f"little.{q}": at(f"finger5-1.{q}"), f"ball.{q}": at(f"toe2-1.{q}")}
+        ground = min(p["pos"][:, 1].min() for p in out)
+        for p in out: p["pos"] = p["pos"] - [0, ground, 0]
+        joints = {k: [j[0], j[1] - ground, j[2]] for k, j in joints.items()}
+        for nm, mat, g in cap_and_glasses(c, top): out.append(m(nm, mat, move(g, [0, -ground, 0])))
+        json.dump({"bones": bones, "joints": joints}, open(GEN / "athlete.json", "w"))
+        return out
     for nm, mat, g in zip(("helmet", "glasses", "straps"), ("helmet", "lens", "black_plastic"), helmet_and_glasses(c, top)):
         g = move(g, H[:3, 3] + shift, rot=H[:3, :3]); out.append(m(nm, mat, g))
     info = {"bones": bones, "legs": rest, "bb": BB.tolist(), "crank": CRANK, "pedal_x": PEDAL_X, "wheel_radius": R, "hub_r": REAR.tolist(), "hub_f": FRONT.tolist(), "steer": [HEAD_B.tolist(), HEAD_T.tolist()]}
@@ -297,5 +351,5 @@ def jersey_texture():
 
 
 if __name__ == "__main__":
-    write("rider.bin", bike() + rider()); jersey_texture()
+    write("rider.bin", bike() + rider()); write("athlete.bin", rider(stand=True)); jersey_texture()
     shutil.copy(ARA / "web/textures/skin_young_caucasian_male.jpg", GEN / "skin.jpg.bin")

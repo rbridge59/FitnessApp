@@ -83,6 +83,10 @@ static func clock(s: float) -> String:
 	return "%d:%02d:%02d" % [t / 3600, t / 60 % 60, t % 60] if t >= 3600 else "%02d:%02d" % [t / 60, t % 60]
 
 
+## Minutes and seconds per km at a speed in m/s.
+static func pace(v: float) -> String: return "%d:%02d" % [int(roundf(1000.0 / v)) / 60, int(roundf(1000.0 / v)) % 60] if v > 0.4 else "–"
+
+
 static func zone_colour(watts: float, ftp := 200.0) -> Color:
 	var r := watts / ftp
 	for z: Array in [[0.6, "9aa7b5"], [0.76, "3d9be9"], [0.9, "43b86a"], [1.05, "f2c230"], [1.19, "f28a1d"]]: if r < z[0]: return Color(z[1] as String)
@@ -98,14 +102,18 @@ func _draw() -> void:
 	var w := size.x
 	var h := size.y
 	# Power, cadence, heart rate, gear
+	var run := ride.sport == "Run"
 	var watts := ride.shown_power()
 	_box(Rect2(28, 28, 300, 208))
-	_box(Rect2(28, 28, 8, 208), zone_colour(watts), 4)
-	var x := 56.0 + _text(Vector2(56, 124), str(watts), 84, Color.WHITE, 0, true)
-	_text(Vector2(x + 8, 122), "W", 34, SOFT)
-	_text(Vector2(312, 60), "%.1f W/kg" % (watts / ride.rider_kg), 20, SOFT, HORIZONTAL_ALIGNMENT_RIGHT)
+	_box(Rect2(28, 28, 8, 208), Color("43b86a") if run else zone_colour(watts), 4)
+	var x := 56.0 + _text(Vector2(56, 124), pace(ride.speed) if run else str(watts), 84, Color.WHITE, 0, true)
+	_text(Vector2(x + 8, 122), "/km" if run else "W", 34, SOFT)
+	if not run: _text(Vector2(312, 60), "%.1f W/kg" % (watts / ride.rider_kg), 20, SOFT, HORIZONTAL_ALIGNMENT_RIGHT)
 	var hr := ride.devices.heart_rate if ride.devices else 0
-	for c: Array in [[56, str(roundi(ride.cadence)) if ride.cadence > 0 else "–", "rpm"], [146, str(hr) if hr > 0 else "–", "bpm"], [236, str(ride.gear), "gear"]]:
+	var beats := [146, str(hr) if hr > 0 else "–", "bpm"]
+	var cells := [[56, str(roundi(ride.cadence)) if ride.cadence > 0 else "–", "rpm"], beats, [236, str(ride.gear), "gear"]]
+	if run: cells = [[56, "%.1f" % ride.devices.belt_incline if ride.devices.has("treadmill") else "–", "incline"], beats, [236, str(roundi(ride.calories())), "kcal"]]
+	for c: Array in cells:
 		_text(Vector2(c[0], 184), c[1], 40, Color.WHITE, 0, true)
 		_text(Vector2(c[0], 214), c[2], 19, SOFT)
 	# Speed, distance, height gained, time
@@ -143,8 +151,8 @@ func _draw_map(r: Rect2) -> void:
 
 func _draw_riders(at: Vector2) -> void:
 	if bots.is_empty(): return
-	var rows := bots.map(func(b: Dictionary) -> Dictionary: return {name = b.name, gap = b.d - ride.distance, w = b.watts})
-	rows.append({name = "You", gap = 0.0, w = ride.shown_power(), me = true})
+	var rows := bots.map(func(b: Dictionary) -> Dictionary: return {name = b.name, gap = b.d - ride.distance, v = b.v, w = b.watts})
+	rows.append({name = "You", gap = 0.0, v = ride.speed, w = ride.shown_power(), me = true})
 	rows.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.gap > b.gap)
 	_box(Rect2(at, Vector2(320, 16 + rows.size() * 34)))
 	for i in rows.size():
@@ -152,7 +160,7 @@ func _draw_riders(at: Vector2) -> void:
 		var me: bool = rows[i].has("me")
 		if me: _box(Rect2(at.x + 8, y - 25, 304, 34), ORANGE, 8)
 		_text(Vector2(at.x + 20, y), rows[i].name, 20, Color.WHITE, 0, me)
-		_text(Vector2(at.x + 210, y), "%d W" % rows[i].w, 18, Color.WHITE if me else SOFT, HORIZONTAL_ALIGNMENT_RIGHT)
+		_text(Vector2(at.x + 210, y), pace(rows[i].v) if ride.sport == "Run" else "%d W" % rows[i].w, 18, Color.WHITE if me else SOFT, HORIZONTAL_ALIGNMENT_RIGHT)
 		if not me:
 			var g: float = rows[i].gap
 			_text(Vector2(at.x + 302, y), ("%+d m" % roundi(g)) if absf(g) < 1000 else "%+.1f km" % (g / 1000), 18, SOFT, HORIZONTAL_ALIGNMENT_RIGHT)

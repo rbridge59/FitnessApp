@@ -30,6 +30,7 @@ func _initialize() -> void:
 				m.devices.search(); await create_timer(1.5).timeout
 				for id: String in m.devices.known: m.devices.connect_to(id)
 				await create_timer(1.5).timeout; m.menu._show("devices")
+			"sport": m.settings.sport = p[1]; m._apply("sport"); continue
 			"finish": m.finish()
 			"look": # look,x,y,z,to x,to y,to z
 				m._ready_to_ride = false; m.menu.visible = false; m.hud.visible = false

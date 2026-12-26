@@ -55,6 +55,65 @@ pub fn encode_erg(watts: f64) -> Vec<u8> {
     vec![0x05, lo, hi]
 }
 
+/// What an FTMS device says it is in its advert: bit 0 treadmill, 4 rower, 5 bike.
+pub fn ftms_kind(service_data: &[u8]) -> Option<&'static str> {
+    let bits = u16::from_le_bytes([*service_data.get(1)?, *service_data.get(2)?]);
+    if bits & 1 != 0 { Some("treadmill") } else if bits & 16 != 0 { Some("rower") } else if bits & 32 != 0 { Some("trainer") } else { None }
+}
+
+#[derive(Debug, Default, PartialEq)]
+pub struct TreadmillData { pub speed_kmh: Option<f64>, pub incline: Option<f64>, pub heart_rate: Option<u8> }
+
+/// Treadmill Data (0x2ACD). Some treadmills split it over several messages, so a value can be missing.
+pub fn parse_treadmill(b: &[u8]) -> Option<TreadmillData> {
+    let mut r = Reader(b);
+    let f = r.u16()?;
+    let has = |bit: u16| f & (1 << bit) != 0;
+    let mut d = TreadmillData::default();
+    if !has(0) { d.speed_kmh = Some(r.u16()? as f64 / 100.0); }
+    if has(1) { r.skip(2)?; }
+    if has(2) { r.skip(3)?; }
+    if has(3) { d.incline = Some(r.u16()? as i16 as f64 / 10.0); r.skip(2)?; }
+    for (bit, n) in [(4, 4), (5, 1), (6, 1), (7, 5)] { if has(bit) { r.skip(n)?; } }
+    if has(8) { d.heart_rate = Some(r.u8()?); }
+    Some(d)
+}
+
+#[derive(Debug, Default, PartialEq)]
+pub struct RowerData { pub rate: Option<f64>, pub split_s: Option<f64>, pub power: Option<i16>, pub heart_rate: Option<u8> }
+
+/// Rower Data (0x2AD1).
+pub fn parse_rower(b: &[u8]) -> Option<RowerData> {
+    let mut r = Reader(b);
+    let f = r.u16()?;
+    let has = |bit: u16| f & (1 << bit) != 0;
+    let mut d = RowerData::default();
+    if !has(0) { d.rate = Some(r.u8()? as f64 / 2.0); r.skip(2)?; }
+    if has(1) { r.skip(1)?; }
+    if has(2) { r.skip(3)?; }
+    if has(3) { d.split_s = Some(r.u16()?).filter(|s| *s != 0xffff).map(f64::from); }
+    if has(4) { r.skip(2)?; }
+    if has(5) { d.power = Some(r.u16()? as i16); }
+    for (bit, n) in [(6, 2), (7, 2), (8, 5)] { if has(bit) { r.skip(n)?; } }
+    if has(9) { d.heart_rate = Some(r.u8()?); }
+    Some(d)
+}
+
+/// Concept2 PM5, "additional status 1": stroke rate, heart rate and the current pace.
+pub fn parse_pm5_status(b: &[u8]) -> Option<RowerData> {
+    let mut r = Reader(b);
+    r.skip(5)?;
+    let rate = r.u8()?;
+    let hr = r.u8()?;
+    Some(RowerData { rate: Some(rate as f64), split_s: Some(r.u16()? as f64 / 100.0), power: None, heart_rate: Some(hr).filter(|h| *h != 255) })
+}
+
+/// "Set Target Inclination" (op 0x03).
+pub fn encode_incline(pct: f64) -> Vec<u8> {
+    let [lo, hi] = ((pct * 10.0).round() as i16).to_le_bytes();
+    vec![0x03, lo, hi]
+}
+
 /// Varint fields of a protobuf message (all the controller buttons use these).
 fn varints(b: &[u8]) -> Option<Vec<(u64, u64)>> {
     let mut i = 0;
@@ -135,6 +194,30 @@ mod tests {
         assert_eq!(parse_heart_rate(&[0, 72]), Some(72));
         assert_eq!(parse_heart_rate(&[1, 0x2c, 1]), Some(300));
         assert_eq!(parse_heart_rate(&[0]), None);
+    }
+
+    #[test]
+    fn treadmill() {
+        // 10.00 km/h, distance, incline 2.5 %, heart rate 140
+        let d = parse_treadmill(&[0x0c, 0x01, 0xe8, 3, 1, 0, 0, 25, 0, 0, 0, 140]).unwrap();
+        assert_eq!(d, TreadmillData { speed_kmh: Some(10.0), incline: Some(2.5), heart_rate: Some(140) });
+        assert_eq!(parse_treadmill(&[0x01, 0]), Some(TreadmillData::default())); // speed comes in another message
+        assert_eq!(parse_treadmill(&[0, 0, 1]), None);
+        assert_eq!(encode_incline(2.5), [3, 25, 0]);
+        assert_eq!(ftms_kind(&[1, 1, 0]), Some("treadmill"));
+        assert_eq!(ftms_kind(&[1, 16, 0]), Some("rower"));
+        assert_eq!(ftms_kind(&[1, 32, 0]), Some("trainer"));
+        assert_eq!(ftms_kind(&[1]), None);
+    }
+
+    #[test]
+    fn rower() {
+        // 24 strokes a minute, split 2:05, 180 W
+        let d = parse_rower(&[0x28, 0, 48, 10, 0, 125, 0, 180, 0]).unwrap();
+        assert_eq!(d, RowerData { rate: Some(24.0), split_s: Some(125.0), power: Some(180), heart_rate: None });
+        assert_eq!(parse_rower(&[0x08, 0, 0, 0, 0, 0xff, 0xff]).unwrap().split_s, None);
+        let d = parse_pm5_status(&[0, 0, 0, 0, 0, 26, 255, 0xd4, 0x30]).unwrap();
+        assert_eq!(d, RowerData { rate: Some(26.0), split_s: Some(125.0), power: None, heart_rate: None });
     }
 
     #[test]

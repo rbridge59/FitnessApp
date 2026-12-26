@@ -15,6 +15,10 @@ var known := {} ## id -> {id, name, kind, state, msg}
 var power := 0.0
 var cadence := 0.0
 var heart_rate := 0
+var belt := 0.0 ## treadmill speed, km/h
+var belt_incline := 0.0
+var _belt_heard := -100.0
+var _incline := -1.0 ## the last incline we asked for; -1 until we ask
 var last_data := -100.0
 var last_sent: Array = [] ## bytes the pretend trainer received; used by tests
 var _server := TCPServer.new()
@@ -86,6 +90,15 @@ func set_load(l: Dictionary) -> void:
 	if key != _load_key and _send(m): _load_key = key
 
 
+## Tilts the treadmill. Its speed is only ever changed by the person on it.
+func set_incline(pct: float) -> void:
+	if not is_equal_approx(pct, _incline) and has("treadmill") and _send({cmd = "incline", pct = pct}): _incline = pct
+
+
+## Puts the treadmill flat again, if we were the ones who tilted it.
+func level() -> void: if _incline > 0.0: set_incline(0.0)
+
+
 func _send(m: Dictionary) -> bool:
 	if not ready_ or _peer == null: return false
 	return _peer.put_data((JSON.stringify(m) + "\n").to_utf8_buffer()) == OK
@@ -120,6 +133,7 @@ func _process(dt: float) -> void:
 	if _clock - last_data > 4.0:
 		power = 0.0 # nothing heard: don't keep riding on the last number
 		cadence = 0.0
+	if _clock - _belt_heard > 4.0: belt = 0.0
 
 
 func _handle(m: Dictionary) -> void:
@@ -136,6 +150,8 @@ func _handle(m: Dictionary) -> void:
 		"connected":
 			if not known.has(m.id): return
 			known[m.id].state = "connected"
+			known[m.id].kind = m.kind # the machine itself knows best
+			if m.kind == "treadmill": _incline = -1.0
 			known[m.id].msg = "" if m.kind != "trainer" or m.control else "Shows power, but can't set resistance"
 			_remembered[m.id] = m.name
 			_store()
@@ -150,6 +166,13 @@ func _handle(m: Dictionary) -> void:
 			last_data = _clock
 			if m.power != null: power = maxf(0.0, m.power)
 			cadence = m.cadence if m.cadence != null else 0.0
+			if m.hr != null and m.hr > 0 and not has("hr"): heart_rate = int(m.hr)
+			return
+		"treadmill":
+			if m.speed != null:
+				belt = maxf(0.0, m.speed)
+				_belt_heard = _clock
+			if m.incline != null: belt_incline = m.incline
 			if m.hr != null and m.hr > 0 and not has("hr"): heart_rate = int(m.hr)
 			return
 		"hr":

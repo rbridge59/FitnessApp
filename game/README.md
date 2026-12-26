@@ -1,12 +1,14 @@
 # Pulse Ride for Windows
 
-A separate PC program for virtual rides, made in Godot 4.8. The first route is British Coast, the same 8.4 km loop the web app uses (`shared/routes/british-coast.json`).
+A separate PC program for virtual rides and treadmill runs, made in Godot 4.8. The first route is British Coast, the same 8.4 km loop the web app uses (`shared/routes/british-coast.json`).
 
 ## Using it
 
-Unzip the folder, keep `PulseRide.exe` and `ride-bridge.exe` together, and run `PulseRide.exe`. Windows may warn that the program is from an unknown publisher, because it isn't signed. Close Zwift, the Wahoo app and the web app first, since a trainer only listens to one at a time.
+Unzip the folder, keep `PulseRide.exe` and `ride-bridge.exe` together, and run `PulseRide.exe`. Windows may warn that the program is from an unknown publisher, because it isn't signed. Close Zwift, the Wahoo app and the web app first, since a trainer or treadmill only listens to one at a time.
 
-Rides are saved as FIT files in `Documents/Pulse Ride`.
+Choose Ride or Run on the start page. On a run your speed is the treadmill's own belt speed, and the game never starts, stops or changes the belt. It can tilt the treadmill with the hills, but only if you choose "Follows the hills" in Settings.
+
+Rides and runs are saved as FIT files in `Documents/Pulse Ride`.
 
 | Key | Does |
 |---|---|
@@ -14,7 +16,7 @@ Rides are saved as FIT files in `Documents/Pulse Ride`.
 | C | Camera: behind, side, rider's eyes, high |
 | H | Hide the numbers |
 | Esc | Menu |
-| W and S | More or less power, when riding without a trainer |
+| W and S | More or less power or speed, without a trainer or treadmill |
 
 ## Building
 
@@ -30,7 +32,7 @@ godot --headless --path game --export-release Windows   # then copy ride-bridge.
 ```
 
 - `tools/`: Python and Blender scripts that make the land, road, textures, rider, trees and buildings into `gen/`.
-- `scripts/`: the game. `main.gd` starts it, `ride.gd` is the ride, `devices.gd` talks to `../bridge`.
+- `scripts/`: the game. `main.gd` starts it, `ride.gd` is the ride, `runner.gd` moves the runner's body, `devices.gd` talks to `../bridge`.
 - `look_ui.gd`: takes screenshots of the real game without a monitor.
 
 Physics and gears must stay in step with `src/sim/physics.ts` and `src/sim/gears.ts`.

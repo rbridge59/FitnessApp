@@ -1,10 +1,11 @@
 class_name Fit
-## Writes a ride as a .FIT file that Garmin Connect, Strava and the web app accept.
+## Writes a ride or run as a .FIT file that Garmin Connect, Strava and the web app accept.
 
 const EPOCH := 631065600 # seconds from 1970 to the FIT start date, 31 Dec 1989
 const SIZE := {0x00: 1, 0x02: 1, 0x84: 2, 0x85: 4, 0x86: 4, 0x8C: 4, 0x83: 2}
 const CRC := [0x0000, 0xCC01, 0xD801, 0x1400, 0xF001, 0x3C00, 0x2800, 0xE401, 0xA001, 0x6C00, 0x7800, 0xB401, 0x5000, 0x9C01, 0x8801, 0x4400]
 
+const SPORT := {"Ride": 2, "Run": 1}
 static var _b: StreamPeerBuffer
 
 
@@ -51,7 +52,7 @@ static func _data(local: int, fields: Array) -> void:
 
 
 ## samples: [{t (unix), d, v, alt, lat, lon, power, cad, hr}] one per second
-static func encode(samples: Array, moving_s: float, ascent: float) -> PackedByteArray:
+static func encode(samples: Array, moving_s: float, ascent: float, sport: String, kcal: float) -> PackedByteArray:
 	_b = StreamPeerBuffer.new()
 	var t0: int = samples[0].t - EPOCH
 	var t1: int = samples[-1].t - EPOCH
@@ -74,9 +75,8 @@ static func encode(samples: Array, moving_s: float, ascent: float) -> PackedByte
 	var c: Array = stat.call("cad")
 	var dist: float = samples[-1].d * 100.0
 	var gone := (t1 - t0) * 1000.0
-	var kcal: Variant = null if p[0] == null else p[0] * samples.size() / 1000.0 # 1 kJ at the pedals is about 1 kcal burned
-	_message(3, 19, [[253, 0x86, t1], [2, 0x86, t0], [7, 0x86, gone], [8, 0x86, moving_s * 1000.0], [9, 0x86, dist], [254, 0x84, 0], [11, 0x84, kcal], [13, 0x84, dist / 100.0 / maxf(moving_s, 1) * 1000.0], [15, 0x02, h[0]], [16, 0x02, h[1]], [17, 0x02, c[0]], [19, 0x84, p[0]], [20, 0x84, p[1]], [21, 0x84, ascent], [25, 0x00, 2]])
-	_message(4, 18, [[253, 0x86, t1], [2, 0x86, t0], [7, 0x86, gone], [8, 0x86, moving_s * 1000.0], [9, 0x86, dist], [254, 0x84, 0], [11, 0x84, kcal], [14, 0x84, dist / 100.0 / maxf(moving_s, 1) * 1000.0], [16, 0x02, h[0]], [17, 0x02, h[1]], [18, 0x02, c[0]], [20, 0x84, p[0]], [21, 0x84, p[1]], [22, 0x84, ascent], [25, 0x84, 0], [26, 0x84, 1], [5, 0x00, 2], [6, 0x00, 58]]) # cycling, virtual
+	_message(3, 19, [[253, 0x86, t1], [2, 0x86, t0], [7, 0x86, gone], [8, 0x86, moving_s * 1000.0], [9, 0x86, dist], [254, 0x84, 0], [11, 0x84, kcal], [13, 0x84, dist / 100.0 / maxf(moving_s, 1) * 1000.0], [15, 0x02, h[0]], [16, 0x02, h[1]], [17, 0x02, c[0]], [19, 0x84, p[0]], [20, 0x84, p[1]], [21, 0x84, ascent], [25, 0x00, SPORT[sport]]])
+	_message(4, 18, [[253, 0x86, t1], [2, 0x86, t0], [7, 0x86, gone], [8, 0x86, moving_s * 1000.0], [9, 0x86, dist], [254, 0x84, 0], [11, 0x84, kcal], [14, 0x84, dist / 100.0 / maxf(moving_s, 1) * 1000.0], [16, 0x02, h[0]], [17, 0x02, h[1]], [18, 0x02, c[0]], [20, 0x84, p[0]], [21, 0x84, p[1]], [22, 0x84, ascent], [25, 0x84, 0], [26, 0x84, 1], [5, 0x00, SPORT[sport]], [6, 0x00, 58]]) # 58: virtual
 	_message(5, 34, [[253, 0x86, t1], [0, 0x86, moving_s * 1000.0], [1, 0x84, 1], [2, 0x00, 0], [3, 0x00, 26], [4, 0x00, 1]])
 	var body := _b.data_array
 	var h2 := StreamPeerBuffer.new()

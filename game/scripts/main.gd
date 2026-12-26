@@ -4,12 +4,14 @@ extends Node3D
 const SAVE := "user://settings.json"
 const SIDE := -1.7 ## keep left
 const CLIFF_TOP := 2250.0
-var settings := {rider_kg = 75.0, bike_kg = 9.0, difficulty = 50.0, bots = 5.0, weather = "Sunny", quality = "High", window = "Full screen"}
+var settings := {sport = "Ride", hills = "Stays as you set it", rider_kg = 75.0, bike_kg = 9.0, difficulty = 50.0, bots = 5.0, weather = "Sunny", quality = "High", window = "Full screen"}
 var world := World.new()
 var route: Route
 var ride := Ride.new()
 var devices := Devices.new()
 var rider: Rider
+var runner: Runner
+var body: Node3D ## whichever of the two is in use
 var bots := Bots.new()
 var camera := Camera3D.new()
 var hud := Hud.new()
@@ -47,6 +49,9 @@ func _ready() -> void:
 	add_child(ride)
 	rider = Rider.new()
 	add_child(rider)
+	runner = Runner.new(Color("1464d2"), Color("0b1a3a"), Color("f4f6f8"))
+	add_child(runner)
+	body = rider
 	add_child(bots)
 	var ui := CanvasLayer.new()
 	add_child(ui)
@@ -96,7 +101,8 @@ func start(demo: bool) -> void:
 	bots.restart()
 	menu.visible = false
 	hud.visible = true
-	hud.say("Keep pedalling" if not demo else "W and S change your power", 5.0)
+	if ride.sport == "Run": hud.say("W and S change your speed" if demo else "Start the belt when you're ready", 6.0)
+	else: hud.say("Keep pedalling" if not demo else "W and S change your power", 5.0)
 
 
 func _resume() -> void:
@@ -106,15 +112,19 @@ func _resume() -> void:
 
 func finish() -> void:
 	ride.riding = false
+	devices.level()
 	var path := ride.save()
-	var s := "%.2f km in %s, %d m climbed, average %d W." % [ride.distance / 1000.0, Hud.clock(ride.moving), roundi(ride.climbed), ride.average_power()]
+	var s := "%.2f km in %s, %d m climbed, average %s." % [ride.distance / 1000.0, Hud.clock(ride.moving), roundi(ride.climbed),
+		Hud.pace(ride.distance / maxf(ride.moving, 1.0)) + " a km" if ride.sport == "Run" else "%d W" % ride.average_power()]
+	if ride.sport == "Run" and devices.belt > 0.0: s = "The belt is still moving. Stop it on the treadmill.\n\n" + s
 	if path != "": s += "\n\nSaved to %s. You can upload that file to Garmin Connect or Strava." % path
-	elif ride.samples.size() > 1: s += "\n\nThe ride file couldn't be saved to your Documents folder."
+	elif ride.samples.size() > 1: s += "\n\nThe file couldn't be saved to your Documents folder."
 	hud.visible = false
 	menu.open("done", s)
 
 
 func _shift(by: int) -> void:
+	if ride.sport != "Ride": return
 	ride.shift(by)
 	hud.say("Gear %d" % ride.gear, 1.2)
 
@@ -128,6 +138,16 @@ func _option(key: String, value: Variant) -> void:
 
 func _apply(key: String) -> void:
 	match key:
+		"sport":
+			ride.sport = settings.sport
+			body = runner if settings.sport == "Run" else rider
+			rider.visible = body == rider
+			runner.visible = body == runner
+			bots.set_sport(settings.sport, ride.distance)
+			hud.bots = bots.list
+		"hills":
+			ride.follow_hills = settings.hills == "Follows the hills"
+			if not ride.follow_hills: devices.level()
 		"rider_kg": ride.rider_kg = settings.rider_kg
 		"bike_kg": ride.bike_kg = settings.bike_kg
 		"difficulty": ride.difficulty = settings.difficulty / 100.0
@@ -154,8 +174,10 @@ func _unhandled_key_input(e: InputEvent) -> void:
 		KEY_MINUS, KEY_KP_SUBTRACT, KEY_DOWN: if not menu.visible: _shift(-1)
 		KEY_C: view = (view + 1) % 4
 		KEY_H: hud.visible = not hud.visible
-		KEY_W: ride.demo_watts = minf(ride.demo_watts + 10, 1000)
-		KEY_S: ride.demo_watts = maxf(ride.demo_watts - 10, 0)
+		KEY_W, KEY_S:
+			var up := 1.0 if e.keycode == KEY_W else -1.0
+			if ride.sport == "Run": ride.demo_kmh = clampf(ride.demo_kmh + 0.5 * up, 0, 22)
+			else: ride.demo_watts = clampf(ride.demo_watts + 10 * up, 0, 1000)
 
 
 func _process(dt: float) -> void:
@@ -163,16 +185,20 @@ func _process(dt: float) -> void:
 	_time += dt
 	var before := ride.distance
 	ride.draft = 1.0
-	for b in bots.list: if b.d - ride.distance > 0.8 and b.d - ride.distance < 6.0: ride.draft = 0.75
+	if ride.sport == "Ride": for b in bots.list: if b.d - ride.distance > 0.8 and b.d - ride.distance < 6.0: ride.draft = 0.75
 	ride.advance(dt)
 	bots.advance(dt, ride.riding, ride.distance, SIDE)
 	# Behind the start menu the rider waits on the cliff top; the ride itself starts in the village.
 	var d := CLIFF_TOP if menu.visible and menu._mode != "paused" else ride.distance
 	var f := route.heading(d)
 	var right := f.cross(Vector3.UP).normalized()
-	rider.position = route.at(d) + right * SIDE + Vector3(0, 0.005, 0)
-	rider.basis = Basis.looking_at(f, Vector3.UP)
+	body.position = route.at(d) + right * SIDE + Vector3(0, 0.005, 0)
+	body.basis = Basis.looking_at(f, Vector3.UP)
 	_lean = lerpf(_lean, clampf(ride.speed * ride.speed * route.bend(d) / 9.81, -0.5, 0.5), 1.0 - exp(-3.0 * dt))
+	if body == runner:
+		runner.animate(dt if ride.riding else 0.0, ride.speed if ride.riding or menu._mode == "paused" else 0.0, route.grade(d) / 100.0)
+		_move_camera(dt, f, right)
+		return
 	# A trainer that doesn't report cadence still gets moving legs.
 	var legs := ride.cadence if ride.cadence > 0 else (80.0 if ride.power > 15 else 0.0)
 	rider.animate(dt, ride.distance - before, legs if ride.riding else 0.0, _lean, clampf(ride.power / 500.0, 0, 1))
@@ -180,7 +206,8 @@ func _process(dt: float) -> void:
 
 
 func _move_camera(dt: float, f: Vector3, right: Vector3) -> void:
-	var p := rider.position
+	var p := body.position
+	var on_foot := body == runner
 	var eye: Vector3
 	var aim: Vector3
 	if menu.visible and menu._mode != "paused":
@@ -192,7 +219,7 @@ func _move_camera(dt: float, f: Vector3, right: Vector3) -> void:
 	else:
 		match view:
 			0:
-				eye = p - f * 5.0 + right * 0.55 + Vector3(0, 2.25, 0)
+				eye = p - f * (3.9 if on_foot else 5.0) + right * 0.55 + Vector3(0, 2.25, 0)
 				aim = p + route.heading(ride.distance + 14.0) * 7.0 + Vector3(0, 1.0, 0)
 			1:
 				eye = p + right * 4.0 + f * 1.6 + Vector3(0, 1.15, 0)
@@ -204,6 +231,7 @@ func _move_camera(dt: float, f: Vector3, right: Vector3) -> void:
 				eye = p - f * 10.0 + right * 3.5 + Vector3(0, 4.6, 0)
 				aim = p + f * 7.0
 	rider._upper.visible = menu.visible or view != 2
+	runner.visible = on_foot and (menu.visible or view != 2)
 	var k := 1.0 if _eye == Vector3.ZERO or eye.distance_to(_eye) > 40.0 else 1.0 - exp(-(6.0 if view != 2 else 40.0) * dt)
 	# Ease the offset from the rider, not the camera itself, so it never falls behind at speed.
 	_eye = p + (_eye - _last_p).lerp(eye - p, k) if _eye != Vector3.ZERO else eye

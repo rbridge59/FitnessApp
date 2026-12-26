@@ -38,7 +38,7 @@ func _ready() -> void:
 	var tabs := HBoxContainer.new()
 	tabs.add_theme_constant_override("separation", 10)
 	col.add_child(tabs)
-	for p: Array in [["ride", "Ride"], ["devices", "Devices"], ["settings", "Settings"]]:
+	for p: Array in [["ride", "Start"], ["devices", "Devices"], ["settings", "Settings"]]:
 		var b := Button.new()
 		b.text = p[1]
 		b.toggle_mode = true
@@ -71,7 +71,7 @@ func _show(page: String) -> void:
 	var focus := get_viewport().gui_get_focus_owner()
 	var had: String = (focus as Button).text if focus is Button and _body.is_ancestor_of(focus) else ""
 	_page = page
-	_title.text = {"start": "Pulse Ride", "paused": "Paused", "done": "Ride finished"}[_mode]
+	_title.text = {"start": "Pulse Ride", "paused": "Paused", "done": settings.sport + " finished"}[_mode]
 	for b: Button in _side.get_child(1).get_children(): b.set_pressed_no_signal(b.name == page)
 	for c in _body.get_children():
 		_body.remove_child(c)
@@ -83,26 +83,32 @@ func _show(page: String) -> void:
 func _page_ride() -> void:
 	if _summary != "": _note(_summary, Color.WHITE)
 	if _mode == "paused":
+		if settings.sport == "Run" and devices.belt > 0: _note("The belt keeps moving until you stop it on the treadmill.", Color("ffc9a8"))
 		_button("Carry on", func() -> void: resume_ride.emit(), true).grab_focus()
 		_button("Finish and save", func() -> void: finish_ride.emit())
 	else:
 		_note("British Coast. An 8.4 km loop with 96 m of climbing: harbour, sea front, chalk cliffs, woods and farm lanes.")
-		if devices.has("trainer"):
-			_button("Start riding", func() -> void: start_ride.emit(false), true).grab_focus()
+		_choice("What are you doing?", "sport", ["Ride", "Run"])
+		var run: bool = settings.sport == "Run"
+		var machine := "treadmill" if run else "trainer"
+		if devices.has(machine):
+			_button("Start running" if run else "Start riding", func() -> void: start_ride.emit(false), true).grab_focus()
 		else:
-			_button("Connect your trainer", func() -> void: _show("devices"), true).grab_focus()
-		_button("Ride without a trainer", func() -> void: start_ride.emit(true))
-	_note("Keys: + and − change gear, C changes the camera, H hides the numbers, Esc opens this menu. Without a trainer, W and S change your power.")
+			_button("Connect your " + machine, func() -> void: _show("devices"), true).grab_focus()
+		_button("Run without a treadmill" if run else "Ride without a trainer", func() -> void: start_ride.emit(true))
+	if settings.sport == "Run": _note("Use the treadmill's own buttons, or its safety key, to start, speed up and stop. Pulse Ride never changes the belt's speed.")
+	_note("Keys: %sC changes the camera, H hides the numbers, Esc opens this menu. Without a %s." % (["", "treadmill, W and S change your speed"] if settings.sport == "Run" else ["+ and − change gear, ", "trainer, W and S change your power"]))
 	_button("Quit", func() -> void: get_tree().quit())
 
 
 func _page_devices() -> void:
-	_note("Close Zwift and the Wahoo app first. A trainer only listens to one app at a time.")
+	var run: bool = settings.sport == "Run"
+	_note("Close any other app that uses your %s first. It only talks to one at a time." % ("treadmill" if run else "trainer, such as Zwift or the Wahoo app,"))
 	_button("Stop searching" if devices.searching else "Search for devices", func() -> void: devices.search(not devices.searching), true)
-	for kind: Array in [["trainer", "Trainer"], ["hr", "Heart rate"], ["controller", "Gear buttons"]]:
+	for kind: Array in [["treadmill", "Treadmill"], ["hr", "Heart rate"]] if run else [["trainer", "Trainer"], ["hr", "Heart rate"], ["controller", "Gear buttons"]]:
 		var list := devices.known.values().filter(func(d: Dictionary) -> bool: return d.kind == kind[0])
 		_head(kind[1])
-		if list.is_empty(): _note("Searching. Pedal, or press a button, to wake it up." if devices.searching else "None found yet.")
+		if list.is_empty(): _note(("Searching. Switch it on, or start the belt, to wake it up." if run else "Searching. Pedal, or press a button, to wake it up.") if devices.searching else "None found yet.")
 		for d: Dictionary in list:
 			var on: bool = d.state in ["connected", "retrying", "connecting"]
 			var label: String = {"found": "Connect", "connecting": "Connecting", "connected": "Connected", "retrying": "Reconnecting", "lost": "Lost"}[d.state]
@@ -112,10 +118,13 @@ func _page_devices() -> void:
 
 func _page_settings() -> void:
 	_slider("Your weight", "rider_kg", 40, 140, 1, "%d kg")
-	_slider("Bike weight", "bike_kg", 5, 20, 0.5, "%.1f kg")
-	_slider("Trainer difficulty", "difficulty", 0, 100, 5, "%d%%")
-	_note("How much of each hill your trainer and CLIMB copy. It doesn't change your speed.")
-	_slider("Other riders", "bots", 0, 8, 1, "%d")
+	if settings.sport == "Run":
+		_choice("Treadmill incline", "hills", ["Stays as you set it", "Follows the hills"])
+		_note("If it follows the hills, the treadmill tilts by itself as the road climbs, half a percent at a time, and goes flat again when you finish.")
+	else: _slider("Bike weight", "bike_kg", 5, 20, 0.5, "%.1f kg")
+	_slider("Hill strength", "difficulty", 0, 100, 5, "%d%%")
+	_note("How much of each hill your treadmill copies, if it follows them." if settings.sport == "Run" else "How much of each hill your trainer and CLIMB copy. It doesn't change your speed.")
+	_slider("Other runners" if settings.sport == "Run" else "Other riders", "bots", 0, 8, 1, "%d")
 	_choice("Weather", "weather", World.WEATHER.keys())
 	_choice("Graphics", "quality", ["Low", "Medium", "High", "Ultra"])
 	_choice("Window", "window", ["Full screen", "Window"])
