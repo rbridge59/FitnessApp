@@ -14,6 +14,7 @@ import { als, makeAuth, tooMany, checkPassword } from './auth.mjs';
 import { pickSensors, pickScoreSensors, dailyScores, readiness, goalProgress, adaptGoal, weekSummary, dueAlerts, illnessCheck, calorieTarget, toCsv, GOAL_TYPES, ALERTS, weekStart, dayKey } from './wellbeing.mjs';
 import { aiConfigured, weeklyReview, mealFromPhoto, labelFromPhoto, planEdit, readLabReport, healthReport, doctorChat, recipeEstimate, translateStrings, voiceCoachLines } from './ai.mjs';
 import { makeExtras } from './extras.mjs';
+import { makeGame } from './game.mjs';
 import { medsSummary } from './meds.mjs';
 import { cleanReport, markerTrends, healthContext, redFlag } from './labs.mjs';
 import { adaptPlan, undoAdapt, weeklyReport, reportWeek } from './planadapt.mjs';
@@ -445,6 +446,7 @@ const extras = makeExtras({
   notify: (service, title, message) => hass.notify(service, title, message),
   aiConfigured, recipeEstimate, translateStrings, tooMany, clientIp, checkPassword,
 });
+const game = makeGame({ auth, als, loadDoc, saveDoc, jsonBody, send });
 // Medicine reminders and "fast complete" every 5 minutes; other wearables with the Garmin/Withings sync.
 setInterval(() => forEveryone(() => extras.runReminders()).catch((e) => console.error('Reminders:', e.message)), 5 * 60_000);
 setInterval(() => forEveryone(() => extras.syncWearables()).catch((e) => console.error('Wearable sync:', e.message)), 2 * 3600_000);
@@ -477,6 +479,7 @@ async function handle(req, res, who) {
   const isAdmin = !!who && !who.viewer && (who.owner || who.user?.role === 'admin');
   try {
     if (await extras.handle(req, res, url, who, isAdmin)) return;
+    if (await game.handle(req, res, url, who)) return;
     if (url.pathname.startsWith('/api/auth/') || url.pathname.startsWith('/api/users')) return await authRoutes(req, res, url, who, isAdmin);
     if (url.pathname === '/api/health') return send(res, 200, { ok: true });
 
