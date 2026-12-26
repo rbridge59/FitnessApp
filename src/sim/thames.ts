@@ -12,6 +12,7 @@ export interface Bridge { key: BridgeKey; name: string; deck: number; width: num
 
 export const THAMES = {
   lengthM: data.lengthM, land: data.landLevel,
+  line: data.points.map((p): Spot => at([p.x, p.y])),
   banks: data.river.outline.map(at),
   bridges: data.bridges.map((b): Bridge => ({ key: b.key as BridgeKey, name: b.name, deck: b.deckM, width: b.widthM, left: at(b.left), right: at(b.right), piers: b.piers.map(at), passedAt: b.passedAt })),
   piers: data.piers.map((p) => p.outline.map(at)),

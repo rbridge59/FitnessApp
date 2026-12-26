@@ -2,6 +2,7 @@
 // with you, the others and the AI bots riding or running through it. No map tiles needed.
 import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
+import { laneRoom } from '../sim/thamesLanes';
 import { CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
 import { positionAt } from '../sim/route';
 import { sunFor } from './sun';
@@ -115,7 +116,7 @@ export function WorldView(props: ViewProps & { weather: Weather }) {
     // Route distance → position on the road.
     const place = (d: number) => roadPlace(road, d);
 
-    const people = createAthletes(scene, kind, lights.env, undefined, road.thames);
+    const people = createAthletes(scene, kind, lights.env, undefined, road.thames ? laneRoom : undefined);
     if (high) people.me.root.traverse((o) => { o.castShadow = true; });
     const p0 = place(live.current.distance)!; rebuild(p0.pos.x, p0.pos.z);
 

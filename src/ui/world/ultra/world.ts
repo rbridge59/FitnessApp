@@ -1,5 +1,6 @@
 // Puts the Ultra game world together: ground, grass, trees, water, sky, road, riders and finishing effects.
 import * as THREE from 'three';
+import { laneRoom } from '../../../sim/thamesLanes';
 import { CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
 import { positionAt } from '../../../sim/route';
 import { RIVER } from '../../../sim/coast';
@@ -54,7 +55,7 @@ export function createUltraWorld(box: HTMLElement, o: Pick<ViewProps, 'route' | 
   const drops = o.weather === 'rain' ? rain(9000) : null; if (drops) scene.add(drops.lines);
 
   const make: ModelMaker | undefined = o.body ? (k, who, id) => (k === 'bike' ? ultraRider(o.body!, shared, id) : k === 'run' ? ultraRunner(o.body!, shared, id) : ultraRower(o.body!, shared, id, who)) : undefined;
-  const people = createAthletes(scene, kind, scene.environment, make, road.thames);
+  const people = createAthletes(scene, kind, scene.environment, make, road.thames ? laneRoom : undefined);
   people.me.root.traverse((x) => { x.castShadow = !((x as THREE.Mesh).material instanceof THREE.ShaderMaterial); });
   let lamp: THREE.SpotLight | null = null;
   if (sky.dark && kind !== 'row') { lamp = new THREE.SpotLight(0xfff1d6, 420, 90, 0.58, 0.8, 1.7); scene.add(lamp, lamp.target); }

@@ -154,21 +154,35 @@ function cruiser(p: Pile, i: number) {
 function bus(p: Pile) { const r = 0xc4161c; p.box('paint', r, 0, 2.35, 0, 2.5, 4.0, 11); for (const y of [1.75, 3.5]) { for (const x of [-1.26, 1.26]) p.box('glass', 0x141a20, x, y, 0, 0.04, 0.95, 9.8); for (const z of [-5.51, 5.51]) p.box('glass', 0x141a20, 0, y, z, 2.1, 1.05, 0.04); } for (let z = -4.2; z < 5; z += 1.4) for (const x of [-1.27, 1.27]) p.box('paint', r, x, 2.6, z, 0.05, 3, 0.16); p.box('paint', 0xf4f4f0, 0, 4.38, 0, 2.3, 0.1, 10.6); for (const z of [-3.4, 3.4]) for (const x of [-1.1, 1.1]) p.add('metal', new THREE.CylinderGeometry(0.5, 0.5, 0.35, 14).rotateZ(Math.PI / 2), 0x15171a, new THREE.Matrix4().makeTranslation(x, 0.5, z)); p.box('lamp', 0xfff1d8, -0.8, 0.95, 5.53, 0.3, 0.2, 0.04); p.box('lamp', 0xfff1d8, 0.8, 0.95, 5.53, 0.3, 0.2, 0.04); }
 function cab(p: Pile) { p.box('paint', 0x14161a, 0, 0.75, 0, 1.8, 0.85, 4.5); p.box('glass', 0x1b232b, 0, 1.42, -0.3, 1.6, 0.6, 2.6); p.box('paint', 0x14161a, 0, 1.75, -0.3, 1.55, 0.1, 2.4); p.box('lamp', 0xffb648, 0, 1.86, 0.5, 0.5, 0.14, 0.18); for (const z of [-1.4, 1.4]) for (const x of [-0.8, 0.8]) p.add('metal', new THREE.CylinderGeometry(0.33, 0.33, 0.25, 12).rotateZ(Math.PI / 2), 0x101113, new THREE.Matrix4().makeTranslation(x, 0.33, z)); }
 
+/** How far a spot is from the rowing line. */
+export const offLine = (x: number, z: number) => Math.min(...THAMES.line.map((q) => Math.hypot(q.x - x, q.z - z)));
+
+/** Closest a moored boat's middle may be to the rowing line: the outer lane, an oar, and half a boat lying askew. */
+export const MOORING_CLEAR = 24;
+
+/** Where boats are moored: between the bridges on both sides, nearer the bank where the rowing line comes close. */
+export function moorings() {
+  const route = THAMES.bridges.map((b) => ({ x: (b.left.x + b.right.x) / 2, z: (b.left.z + b.right.z) / 2, b })), out: { x: number; z: number; yaw: number; cruiser: boolean; look: number }[] = [];
+  for (let i = 0; i < route.length - 1; i++) {
+    const a = route[i], c = route[i + 1], l = len(a, c), n = Math.floor(l / 150); if (l < 260) continue;
+    for (const side of ['left', 'right'] as const) for (let k = 0; k < n; k++) {
+      const t = (k + 0.5 + (rand(i, k + 3) - 0.5) * 0.4) / n, bankX = a.b[side].x + (c.b[side].x - a.b[side].x) * t, bankZ = a.b[side].z + (c.b[side].z - a.b[side].z) * t, midX = a.x + (c.x - a.x) * t, midZ = a.z + (c.z - a.z) * t;
+      const spot = [0.36, 0.3, 0.24, 0.18, 0.12].map((q) => ({ x: bankX + (midX - bankX) * q, z: bankZ + (midZ - bankZ) * q })).find(({ x, z }) => Math.hypot(x - 2855, z + 1262) >= 170 && wet(x, z, 14) && offLine(x, z) >= MOORING_CLEAR); // leave room round HMS Belfast
+      if (!spot) continue;
+      const cruiser = rand(i * 7, k) < 0.62;
+      out.push({ ...spot, cruiser, look: cruiser ? i * 3 + k : i + k, yaw: cruiser ? Math.atan2(c.x - a.x, c.z - a.z) + (rand(i, k) < 0.5 ? Math.PI : 0) + (rand(k, i) - 0.5) * 0.2 : rand(k, i + 4) * 6 });
+    }
+  }
+  return out;
+}
+
 export function createLondon(scene: THREE.Scene, city: City, shared: Shared, dark: boolean) {
   const mats = materials(shared, dark), p = new Pile(), ground = banks(scene, city, shared, dark), walls = createCity(scene, city, shared, dark);
   for (const b of THAMES.bridges) bridge(p, b, dark);
 
   // Floating piers with a gangway roof, and boats moored where the river is widest.
   for (const o of THAMES.piers) { const s = new THREE.Shape(o.map((q) => new THREE.Vector2(q.x, -q.z))), c = o[0]; if (o.length < 3) continue; p.place(V(c.x, 0, c.z)); p.add('concrete', new THREE.ExtrudeGeometry(s, { depth: 1.4, bevelEnabled: false }).rotateX(-Math.PI / 2).translate(-c.x, 0, -c.z), 0x8d9296, new THREE.Matrix4().makeTranslation(0, -0.2, 0)); }
-  const route = THAMES.bridges.map((b) => ({ x: (b.left.x + b.right.x) / 2, z: (b.left.z + b.right.z) / 2, b }));
-  for (let i = 0; i < route.length - 1; i++) {
-    const a = route[i], c = route[i + 1], l = len(a, c); if (l < 260) continue;
-    for (const side of ['left', 'right'] as const) for (let k = 0; k < Math.floor(l / 150); k++) {
-      const t = (k + 0.5 + (rand(i, k + 3) - 0.5) * 0.4) / Math.floor(l / 150), bankX = a.b[side].x + (c.b[side].x - a.b[side].x) * t, bankZ = a.b[side].z + (c.b[side].z - a.b[side].z) * t, midX = a.x + (c.x - a.x) * t, midZ = a.z + (c.z - a.z) * t, q = 0.36;
-      const x = bankX + (midX - bankX) * q, z = bankZ + (midZ - bankZ) * q; if (Math.hypot(x - 2855, z + 1262) < 170 || !wet(x, z, 14)) continue; // leave room round HMS Belfast
-      p.place(V(x, 0, z), Math.atan2(c.x - a.x, c.z - a.z) + (rand(i, k) < 0.5 ? Math.PI : 0) + (rand(k, i) - 0.5) * 0.2); if (rand(i * 7, k) < 0.62) cruiser(p, i * 3 + k); else { p.place(V(x, 0.1, z), rand(k, i + 4) * 6); boat(p, i + k, true); }
-    }
-  }
+  for (const m of moorings()) { p.place(V(m.x, m.cruiser ? 0 : 0.1, m.z), m.yaw); if (m.cruiser) cruiser(p, m.look); else boat(p, m.look, true); }
   p.finish(scene, mats); const turnEye = eye(scene, mats);
 
   // Buses and cabs crossing the road bridges.

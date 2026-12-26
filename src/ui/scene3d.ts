@@ -53,9 +53,10 @@ export interface Placement { pos: THREE.Vector3; fwd: THREE.Vector3 }
 
 /**
  * You and the others on the route. `place(distance)` turns a distance along the route into a scene position
- * (on the ground) and a forward direction. `wide` water has room for more lanes of boats.
+ * (on the ground) and a forward direction. On `wide` water there are more lanes
+ * of boats, and it says how far out they may go at each distance.
  */
-export function createAthletes(scene: THREE.Scene, kind: AthleteKind, env: THREE.Texture | null, make: ModelMaker = defaultModel, wide = false) {
+export function createAthletes(scene: THREE.Scene, kind: AthleteKind, env: THREE.Texture | null, make: ModelMaker = defaultModel, wide?: (distance: number) => number) {
   const me = make(kind, 'me', 'me'); scene.add(me.root);
   const all = new Map<string, { m: Model; shown: number; yaw: number | null; phase: number; tag: CSS2DObject; wheel: number }>();
   let myShown = 0, myYaw: number | null = null, crank = 0, wheel = 0;
@@ -97,7 +98,7 @@ export function createAthletes(scene: THREE.Scene, kind: AthleteKind, env: THREE
         x.yaw = ease(x.yaw, yawOf(q.fwd), Math.min(1, dt * 2.5));
         const cad = o.speedMs < 0.3 ? 0 : o.kind === 'bike' ? 85 : o.kind === 'row' ? 24 : 70 + o.speedMs * 2;
         x.phase += (cad / 60) * Math.PI * 2 * dt; x.wheel += (o.speedMs / 0.34) * dt;
-        x.m.root.position.copy(q.pos); if (o.kind === 'row') { const side = LANES[L.others.indexOf(o) % (wide ? 4 : 2)]; x.m.root.position.x -= q.fwd.z * side; x.m.root.position.z += q.fwd.x * side; }
+        x.m.root.position.copy(q.pos); if (o.kind === 'row') { const lane = LANES[L.others.indexOf(o) % (wide ? 4 : 2)], side = wide ? Math.sign(lane) * Math.min(Math.abs(lane), wide(((x.shown % lengthM) + lengthM) % lengthM)) : lane; x.m.root.position.x -= q.fwd.z * side; x.m.root.position.z += q.fwd.x * side; }
         x.m.root.rotation.y = x.yaw;
         x.m.setSpeed?.(o.speedMs); x.m.pose(x.phase); x.m.spin?.(x.wheel);
       }
