@@ -18,17 +18,10 @@ import * as THREE from 'three';
 import { Pile } from '${ULTRA}/props.ts';
 import { createLondon } from '${ULTRA}/london.ts';
 import { readCity } from '${ULTRA}/city.ts';
-import { THAMES } from '${WEB}/src/sim/thames.ts';
-import lane from '${WEB}/shared/routes/thames-london.json';
 import { scull, BOAT } from '${ULTRA}/people.ts';
 // Remember which kind of surface each shape has.
 const finish = Pile.prototype.finish;
 Pile.prototype.finish = function (scene, mats) { for (const [k, m] of Object.entries(mats)) m.name = k; return finish.call(this, scene, mats); };
-// Boats are moored in a few places where other scullers row in the game, so leave those out.
-const { place, add } = Pile.prototype, fixed = [...THAMES.bridges.map((b) => [(b.left.x + b.right.x) / 2, (b.left.z + b.right.z) / 2]), ...THAMES.piers.map((o) => [o[0].x, o[0].z])];
-Pile.prototype.place = function (p, yaw, roll) { this.skip = p.lengthSq() > 0 && !fixed.some(([x, z]) => Math.hypot(x - p.x, z - p.z) < 0.01) && LANE.some((q) => Math.hypot(q.x - p.x, q.y + p.z) < 20); return place.call(this, p, yaw, roll); };
-Pile.prototype.add = function (...a) { return this.skip ? this : add.apply(this, a); };
-const LANE = lane.points;
 export { THREE, createLondon, readCity, scull, BOAT };`;
 const out = path.join(fs.mkdtempSync('/tmp/london-'), 'web.mjs');
 await build({

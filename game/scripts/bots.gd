@@ -8,6 +8,9 @@ const KITS := [["d8342c", "3a0d0d", "f4f4f4"], ["f0b81e", "20242c", "20242c"], [
 const PACES := [9.4, 11.2, 6.2, 8.0, 12.6, 5.2, 10.2, 7.1] ## km/h
 const SPLITS := [138, 129, 146, 124, 134, 152, 119, 142] ## seconds per 500 m
 const LANES := [-5.6, 5.6, -11.4, 11.4] ## metres right of you, on the river
+## Tight spots under bridges: from, to (metres round the loop) and how far out a boat may row there.
+## The same numbers as src/sim/thamesLanes.ts in the web app.
+const TIGHT := [[600.0, 640.0, 11.0], [3570.0, 3630.0, 10.0], [4470.0, 4540.0, 7.2], [5230.0, 5300.0, 7.2], [9280.0, 9320.0, 10.8]]
 var sport := "Ride"
 var route: Route
 var list: Array[Dictionary] = []
@@ -60,17 +63,30 @@ func advance(dt: float, moving: bool, me: float, me_x: float) -> void:
 		_place(b, dt if moving else 0.0)
 
 
+## How far from the rowing line a boat may be, steering in over the 80 m before a tight spot.
+static func lane_room(d: float) -> float:
+	var room := 11.4
+	for t: Array in TIGHT: room = minf(room, lerpf(t[2], 11.4, smoothstep(0.0, 80.0, maxf(0.0, maxf(t[0] - d, d - t[1])))))
+	return room
+
+
 ## Boats keep to lanes either side of you, and move to a clear one to pass.
 func _scull(b: Dictionary, dt: float) -> void:
 	b.t += dt
 	b.v = b.pace / 3.6 * (1.0 + 0.03 * sin(b.t * 0.11))
+	var here := fposmod(b.d, route.length)
+	# There's only room for one boat each side through a tight spot, so the one behind eases off well before it.
+	if minf(lane_room(here), lane_room(here + 150.0)) < 9.0:
+		for o in list:
+			if not is_same(o, b) and o.x * b.x > 0.0 and (o.d > b.d or (o.d == b.d and o.lane < b.lane)) and o.d - b.d < 12.0: b.v = minf(b.v, o.v * 0.75)
 	b.d += b.v * dt
 	var clear := func(lane: int) -> bool:
 		return not list.any(func(o: Dictionary) -> bool: return not is_same(o, b) and (o.lane == lane or absf(o.x - LANES[lane]) < 5.0) and o.d - b.d > -11.0 and o.d - b.d < (26.0 if o.v < b.v else 11.0))
-	if absf(b.x - LANES[b.lane]) < 0.1 and not clear.call(b.lane):
+	if (absf(b.x - LANES[b.lane]) < 0.1 or lane_room(here) < 11.4) and not clear.call(b.lane):
 		var near: int = (b.lane + 2) % 4 # the other lane on the same side, so nobody crosses your bow
 		if clear.call(near): b.lane = near
-	b.x = move_toward(b.x, LANES[b.lane], dt * 1.1)
+	var room := lane_room(here)
+	b.x = move_toward(b.x, clampf(LANES[b.lane], -room, room), dt * 1.1)
 	_place(b, dt)
 
 

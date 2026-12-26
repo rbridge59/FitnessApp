@@ -109,6 +109,27 @@ func _initialize() -> void:
 			reach = maxf(reach, grip.distance_to(sculler.follow("forearm." + side, "hand." + side)))
 	check("hands stay on the oars", reach < 0.13, reach)
 	sculler.free()
+	var crews := Bots.new()
+	root.add_child(crews)
+	crews.route = river
+	crews.sport = "Row"
+	crews.set_count(8, 0.0)
+	crews.restart()
+	var piers := []
+	for bridge: Dictionary in river.bridges: for q: Array in bridge.piers: piers.append(Vector2(q[0], -q[1]))
+	var near_pier := 1e9
+	var bumps := 0
+	var wide := true
+	for k in 28000: # most of a loop, a tenth of a second at a time
+		crews.advance(0.1, true, -500.0, 0.0)
+		for m in crews.list.size():
+			var c: Dictionary = crews.list[m]
+			wide = wide and absf(c.x) <= Bots.lane_room(fposmod(c.d, river.length)) + 0.6
+			if k % 10 == 0: for q: Vector2 in piers: near_pier = minf(near_pier, q.distance_to(Vector2(c.node.position.x, c.node.position.z)))
+			for o: Dictionary in crews.list.slice(m + 1): if absf(o.d - c.d) < 8.0 and absf(o.x - c.x) < 3.0: bumps += 1
+	check("other boats keep off the bridge piers", wide and near_pier > 5.0, near_pier)
+	check("other boats don't run into each other", bumps == 0, bumps)
+	crews.free()
 	var ride := Ride.new()
 	ride.route = r
 	ride.devices = d
