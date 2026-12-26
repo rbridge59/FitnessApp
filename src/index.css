@@ -568,6 +568,8 @@ td.warn { color: #ffb36b; font-weight: 600; }
 .view-controls { position: absolute; top: 10px; right: 10px; display: flex; gap: 6px; z-index: 3; flex-wrap: wrap; justify-content: flex-end; }
 .view-controls select { font-size: 12px; padding: 4px 6px; background: #000a; color: #fff; border: 1px solid #ffffff33; border-radius: 8px; }
 .duel-map .view-controls { top: auto; bottom: 30px; right: 8px; }
+.flyover.ultra { position: relative; overflow: hidden; height: min(72vh, 1200px); }
+.duel-map .flyover.ultra { position: absolute; height: 100%; }
 .flyover.photoreal { position: relative; overflow: hidden; }
 .flyover.photoreal canvas { display: block; width: 100%; height: 100%; }
 .tile-credits { position: absolute; left: 6px; bottom: 4px; font-size: 10px; color: #fff; text-shadow: 0 0 3px #000; z-index: 2; max-width: 70%; }
@@ -864,3 +866,6 @@ select.effort.e6, select.effort.e7 { color: #6ee7a1; } select.effort.e8 { color:
 .seen-grid figure { margin: 0; }
 .seen-grid figcaption { font-size: 13px; margin-top: 6px; }
 .seen .bp-pic { cursor: default; }
+
+/* Credit for the map data behind the Thames route's buildings. */
+.map-credit { position: absolute; right: 8px; bottom: 6px; z-index: 2; font-size: 11px; color: #fff; opacity: 0.75; text-shadow: 0 1px 2px #000; text-decoration: none; }

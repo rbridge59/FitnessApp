@@ -40,18 +40,24 @@ export function addLights(scene: THREE.Scene, renderer: THREE.WebGLRenderer, sun
   return { hemi, light, env, night: k.night };
 }
 
-type Model = { root: THREE.Object3D; pose(a: number): void; spin?(a: number): void; setSpeed?(v: number): void };
+export type Model = { root: THREE.Object3D; pose(a: number): void; spin?(a: number): void; setSpeed?(v: number): void };
 export type AthleteKind = 'bike' | 'run' | 'row';
-const makeModel = (kind: AthleteKind, who: 'me' | 'ghost' | 'other' = 'other'): Model => (kind === 'bike' ? buildRider() : kind === 'run' ? buildRunner() : buildRower(undefined, who === 'me' ? myBoatPaint() : who === 'ghost' ? GHOST_PAINT : undefined));
+export type Who = 'me' | 'ghost' | 'other';
+/** Builds the model for one athlete; `id` tells the others apart. */
+export type ModelMaker = (kind: AthleteKind, who: Who, id: string) => Model;
+export const defaultModel = (kind: AthleteKind, who: Who = 'other'): Model => (kind === 'bike' ? buildRider() : kind === 'run' ? buildRunner() : buildRower(undefined, who === 'me' ? myBoatPaint() : who === 'ghost' ? GHOST_PAINT : undefined));
 
+/** Other boats keep to their own lanes beside yours, so that oars don't touch. Metres to the right. */
+const LANES = [5.6, -5.6, 11.4, -11.4];
 export interface Placement { pos: THREE.Vector3; fwd: THREE.Vector3 }
 
 /**
  * You and the others on the route. `place(distance)` turns a distance along the route into a scene position
- * (on the ground) and a forward direction.
+ * (on the ground) and a forward direction. On `wide` water there are more lanes
+ * of boats, and it says how far out they may go at each distance.
  */
-export function createAthletes(scene: THREE.Scene, kind: AthleteKind, env: THREE.Texture | null) {
-  const me = makeModel(kind, 'me'); scene.add(me.root);
+export function createAthletes(scene: THREE.Scene, kind: AthleteKind, env: THREE.Texture | null, make: ModelMaker = defaultModel, wide?: (distance: number) => number) {
+  const me = make(kind, 'me', 'me'); scene.add(me.root);
   const all = new Map<string, { m: Model; shown: number; yaw: number | null; phase: number; tag: CSS2DObject; wheel: number }>();
   let myShown = 0, myYaw: number | null = null, crank = 0, wheel = 0;
   const applyEnv = (o: THREE.Object3D) => o.traverse((c) => { const mm = (c as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined; if (mm && 'envMap' in mm && env) { mm.envMap = env; mm.envMapIntensity = 0.6; } });
@@ -78,7 +84,7 @@ export function createAthletes(scene: THREE.Scene, kind: AthleteKind, env: THREE
       for (const o of L.others) {
         let x = all.get(o.id);
         if (!x) {
-          const m = makeModel(o.kind, o.id === 'ghost' ? 'ghost' : 'other'); applyEnv(m.root); scene.add(m.root);
+          const m = make(o.kind, o.id === 'ghost' ? 'ghost' : 'other', o.id); applyEnv(m.root); scene.add(m.root);
           const el = document.createElement('div'); el.className = `map-tag ${o.kind}`;
           const tag = new CSS2DObject(el); tag.position.set(0, 2.3, 0); m.root.add(tag);
           x = { m, shown: o.distance, yaw: null, phase: Math.random() * 6, tag, wheel: 0 };
@@ -87,11 +93,13 @@ export function createAthletes(scene: THREE.Scene, kind: AthleteKind, env: THREE
         (x.tag.element as HTMLElement).textContent = o.label;
         const t = Math.min(lengthM, o.distance + o.speedMs * Math.min(0.5, (now - L.at) / 1000));
         x.shown += (t - x.shown) * Math.min(1, dt * 6);
+        if (Math.abs(t - x.shown) > 200) x.shown = t; // a new lap
         const q = place(x.shown); if (!q) continue;
         x.yaw = ease(x.yaw, yawOf(q.fwd), Math.min(1, dt * 2.5));
         const cad = o.speedMs < 0.3 ? 0 : o.kind === 'bike' ? 85 : o.kind === 'row' ? 24 : 70 + o.speedMs * 2;
         x.phase += (cad / 60) * Math.PI * 2 * dt; x.wheel += (o.speedMs / 0.34) * dt;
-        x.m.root.position.copy(q.pos); x.m.root.rotation.y = x.yaw;
+        x.m.root.position.copy(q.pos); if (o.kind === 'row') { const lane = LANES[L.others.indexOf(o) % (wide ? 4 : 2)], side = wide ? Math.sign(lane) * Math.min(Math.abs(lane), wide(((x.shown % lengthM) + lengthM) % lengthM)) : lane; x.m.root.position.x -= q.fwd.z * side; x.m.root.position.z += q.fwd.x * side; }
+        x.m.root.rotation.y = x.yaw;
         x.m.setSpeed?.(o.speedMs); x.m.pose(x.phase); x.m.spin?.(x.wheel);
       }
       return { shown: myShown, place: p, yaw: myYaw ?? 0 };

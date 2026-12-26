@@ -1,21 +1,18 @@
 // The game world's ground: an original, stylised landscape built around the route's real shape and hills.
 import * as THREE from 'three';
 import { elevationAt, positionAt, type Route } from '../../sim/route';
+import { fbm, rand } from '../../sim/noise';
+import { landHeight, woodland } from '../../sim/coast';
 
-// ---------- Noise ----------
-const hash2 = (x: number, y: number) => { const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return s - Math.floor(s); };
-function vnoise(x: number, y: number) {
-  const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi;
-  const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
-  const a = hash2(xi, yi), b = hash2(xi + 1, yi), c = hash2(xi, yi + 1), d = hash2(xi + 1, yi + 1);
-  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
-}
-export function fbm(x: number, y: number, oct = 4) { let s = 0, a = 0.5, f = 1; for (let i = 0; i < oct; i++) { s += a * vnoise(x * f, y * f); f *= 2.03; a *= 0.5; } return s / 0.9375; }
-export const rand = hash2;
+export { fbm, rand };
 const smooth = (a: number, b: number, x: number) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
 /** The road: points every 4 m in local metres (x east, z south, y up), smoothed. */
-export interface Road { xs: Float32Array; zs: Float32Array; ys: Float32Array; step: number; n: number; grid: Map<string, number[]>; coarse: number[] }
+export interface Road { xs: Float32Array; zs: Float32Array; ys: Float32Array; step: number; n: number; grid: Map<number, number[]>; coarse: number[];
+  /** The British coast has its own designed landscape instead of the generated hills. */
+  coast: boolean;
+  /** The Thames through London has real buildings and embankments, and flat water. */
+  thames: boolean }
 
 /** Smooth regional height: inverse-distance blend of road heights, so far-off ground has no steps. */
 function regional(r: Road, x: number, z: number) {
@@ -24,6 +21,7 @@ function regional(r: Road, x: number, z: number) {
   return sh / sw;
 }
 const CELL = 50;
+const cellKey = (x: number, z: number) => x * 65536 + z;
 
 export function buildRoad(route: Route): Road {
   const step = 4, n = Math.max(2, Math.floor(route.lengthM / step) + 1);
@@ -34,25 +32,34 @@ export function buildRoad(route: Route): Road {
     const d = Math.min(route.lengthM, i * step), p = positionAt(route, d)!;
     rx[i] = (p.lon - p0.lon) * mLon; rz[i] = -(p.lat - p0.lat) * mLat; ry[i] = elevationAt(route, d);
   }
-  // Smooth GPS wobble (±12 m) and height (±24 m) so the road flows.
+  // Smooth GPS wobble (±12 m) and height (±24 m) so the road flows. The designed routes are loops, so there the ends run into each other.
+  const loop = !!route.world, at = (i: number) => (loop ? (i + n) % n : Math.min(n - 1, Math.max(0, i)));
   const sm = (src: Float32Array, k: number) => { const out = new Float32Array(n); let acc = 0; const w = 2 * k + 1;
-    for (let i = -k; i <= k; i++) acc += src[Math.min(n - 1, Math.max(0, i))];
-    for (let i = 0; i < n; i++) { out[i] = acc / w; acc += src[Math.min(n - 1, i + k + 1)] - src[Math.max(0, i - k)]; } return out; };
+    for (let i = -k; i <= k; i++) acc += src[at(i)];
+    for (let i = 0; i < n; i++) { out[i] = acc / w; acc += src[at(i + k + 1)] - src[at(i - k)]; } return out; };
   const xs = sm(rx, 3), zs = sm(rz, 3), ys = sm(ry, 6);
-  const grid = new Map<string, number[]>();
-  for (let i = 0; i < n; i++) { const k = `${Math.floor(xs[i] / CELL)},${Math.floor(zs[i] / CELL)}`; let a = grid.get(k); if (!a) grid.set(k, (a = [])); a.push(i); }
+  if (loop) for (const a of [xs, zs, ys]) a[n - 1] = a[0];
+  const grid = new Map<number, number[]>();
+  for (let i = 0; i < n; i++) { const k = cellKey(Math.floor(xs[i] / CELL), Math.floor(zs[i] / CELL)); let a = grid.get(k); if (!a) grid.set(k, (a = [])); a.push(i); }
   const coarse: number[] = []; const cs = Math.max(25, Math.ceil(n / 500)); for (let i = 0; i < n; i += cs) coarse.push(i);
-  return { xs, zs, ys, step, n, grid, coarse };
+  return { xs, zs, ys, step, n, grid, coarse, coast: route.world === 'coast', thames: route.world === 'thames' };
 }
 
+export interface Nearest { dist: number; h: number; i: number }
+// Height and woodland are usually asked for at the same spot, one after the other.
+let lastRoad: Road | null = null, lastX = 0, lastZ = 0, last: Nearest = { dist: 0, h: 0, i: 0 };
 /** Nearest road point to (x, z): distance and road height there. */
-export function nearest(r: Road, x: number, z: number): { dist: number; h: number; i: number } {
+export function nearest(r: Road, x: number, z: number): Nearest {
+  if (r !== lastRoad || x !== lastX || z !== lastZ) { last = search(r, x, z); lastRoad = r; lastX = x; lastZ = z; }
+  return last;
+}
+function search(r: Road, x: number, z: number): Nearest {
   const cx = Math.floor(x / CELL), cz = Math.floor(z / CELL);
   let best = Infinity, bi = 0;
   for (let ring = 0; ring <= 6; ring++) {
     for (let gx = cx - ring; gx <= cx + ring; gx++) for (let gz = cz - ring; gz <= cz + ring; gz++) {
       if (ring && Math.abs(gx - cx) !== ring && Math.abs(gz - cz) !== ring) continue;
-      const a = r.grid.get(`${gx},${gz}`); if (!a) continue;
+      const a = r.grid.get(cellKey(gx, gz)); if (!a) continue;
       for (const i of a) { const dx = r.xs[i] - x, dz = r.zs[i] - z, d = dx * dx + dz * dz; if (d < best) { best = d; bi = i; } }
     }
     if (best < (ring * CELL) ** 2) break;
@@ -64,11 +71,30 @@ export function nearest(r: Road, x: number, z: number): { dist: number; h: numbe
 /** Ground height: flat at the road, rolling hills and valleys further out. */
 export function heightAt(r: Road, x: number, z: number) {
   const n = nearest(r, x, z);
+  if (r.coast) {
+    const h = landHeight(x, z, { dist: n.dist, h: n.h, around: n.dist > 40 ? regional(r, x, z) : n.h });
+    return { h, dist: n.dist, road: h };
+  }
   const w = smooth(7, 50, n.dist);
   const base = n.dist < 40 ? n.h : n.h + (regional(r, x, z) - n.h) * smooth(40, 220, n.dist);
   const amp = Math.min(110, 6 + n.dist * 0.3);
   const hills = (fbm(x / 700, z / 700) - 0.45) * amp + (fbm(x / 90, z / 90, 2) - 0.5) * 6 * w;
   return { h: base - 0.3 + w * hills, dist: n.dist, road: base };
+}
+
+/** How wooded a spot is, 0 to 1. */
+export function woodAt(r: Road, x: number, z: number) {
+  if (!r.coast) return fbm(x / 260 + 3, z / 260 - 5, 3);
+  const n = nearest(r, x, z);
+  return woodland(x, z, n.i * r.step, n.dist);
+}
+
+/** Turns a distance along the route into a spot on the road and the direction of travel. */
+export function roadPlace(road: Road, d: number) {
+  const f = Math.max(0, Math.min(road.n - 1.001, d / road.step)), i = Math.floor(f), t = f - i;
+  const pos = new THREE.Vector3(road.xs[i] + (road.xs[i + 1] - road.xs[i]) * t, road.ys[i] + (road.ys[i + 1] - road.ys[i]) * t + 0.06, road.zs[i] + (road.zs[i + 1] - road.zs[i]) * t);
+  const a = Math.max(0, i - 2), b = Math.min(road.n - 1, i + 3);
+  return { pos, fwd: new THREE.Vector3(road.xs[b] - road.xs[a], 0, road.zs[b] - road.zs[a]).normalize() };
 }
 
 const C = (h: number) => new THREE.Color(h);
@@ -86,6 +112,7 @@ export function buildPatch(r: Road, cx: number, cz: number, size: number, res: n
     pos.setXYZ(i, x, t.h - drop, z);
     const rel = t.h - t.road, n = fbm(x / 140, z / 140, 3);
     c.copy(GRASS_A).lerp(GRASS_B, n).lerp(DRY, Math.max(0, fbm(x / 400 + 9, z / 400, 2) - 0.6) * 1.5);
+    if (r.coast && t.h < 3) c.copy(SAND);
     if (t.dist < 7.5 && t.dist > 3.8) c.copy(VERGE);
     if (rel < -18) c.lerp(SAND, Math.min(1, (-rel - 18) / 10));
     if (rel > 55) c.lerp(ROCK, Math.min(1, (rel - 55) / 25));

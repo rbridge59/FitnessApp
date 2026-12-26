@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import * as maplibregl from 'maplibre-gl';
 import type { GeoJSONSource } from 'maplibre-gl';
 import { styleFor, type MapLook } from './mapStyle';
@@ -13,6 +13,9 @@ import * as THREE from 'three';
 import { PhotorealView } from './PhotorealView';
 import { WorldView, type Weather } from './WorldView';
 
+// Ultra graphics are only downloaded by devices that use them.
+const UltraWorldView = lazy(() => import('./world/ultra/UltraWorldView'));
+
 // The bundler moves files around, so tell MapLibre where its background worker ended up.
 maplibregl.setWorkerUrl(workerUrl);
 
@@ -26,7 +29,7 @@ interface Live { distance: number; speedMs: number; at: number; cadence: number;
 export interface Other { id: string; kind: 'bike' | 'run' | 'row'; distance: number; speedMs: number; label: string }
 
 export type ViewStyle = MapLook | 'photoreal' | 'world';
-export type Quality = 'high' | 'balanced';
+export type Quality = 'ultra' | 'high' | 'balanced';
 export interface ViewProps { route: Route; distance: number; gradePct: number; mode: CameraMode; cadence: number; speedMs: number; kind: 'bike' | 'run' | 'row'; others: Other[]; time: TimeOfDay; quality: Quality; onFail: (why: string) => void }
 
 const VIEWS: { id: ViewStyle; label: string }[] = [
@@ -34,6 +37,7 @@ const VIEWS: { id: ViewStyle; label: string }[] = [
   { id: 'photoreal', label: 'Photoreal 3D (Google)' }, { id: 'world', label: 'Game world' },
 ];
 const WEATHER: { id: Weather; label: string }[] = [{ id: 'clear', label: 'Sunny' }, { id: 'cloudy', label: 'Cloudy' }, { id: 'rain', label: 'Rain' }, { id: 'fog', label: 'Fog' }];
+const QUALITIES: { id: Quality; label: string }[] = [{ id: 'ultra', label: 'Ultra (graphics card)' }, { id: 'high', label: 'High detail' }, { id: 'balanced', label: 'Balanced (faster)' }];
 const TIMES: { id: TimeOfDay; label: string }[] = [{ id: 'now', label: 'Real time' }, { id: 'morning', label: 'Morning' }, { id: 'midday', label: 'Midday' }, { id: 'evening', label: 'Golden hour' }, { id: 'night', label: 'Night' }];
 const stored = <T extends string>(k: string, ok: readonly T[], d: T): T => { const v = localStorage.getItem(k) as T; return ok.includes(v) ? v : d; };
 
@@ -45,18 +49,29 @@ export function sunVector(az: number, alt: number) {
 
 /** 3D view that follows the rider along a real-world route, in one of several styles. */
 export function Flyover({ route, distance, gradePct, mode, cadence, speedMs, kind = 'bike', others = [] }: { route: Route; distance: number; gradePct: number; mode: CameraMode; cadence: number; speedMs: number; kind?: 'bike' | 'run' | 'row'; others?: Other[] }) {
-  const [view, setView] = useState<ViewStyle>(() => stored('mapLook', ['cartoon', 'satellite', 'photoreal', 'world'] as const, 'cartoon'));
+  const [chosen, setView] = useState<ViewStyle>(() => stored('mapLook', ['cartoon', 'satellite', 'photoreal', 'world'] as const, 'cartoon'));
   const [time, setTime] = useState<TimeOfDay>(() => stored('viewTime', ['now', 'morning', 'midday', 'evening', 'night'] as const, 'midday'));
-  const [quality, setQuality] = useState<Quality>(() => stored('gfx', ['high', 'balanced'] as const, 'high'));
+  const [quality, setQuality] = useState<Quality>(() => stored('gfx', ['ultra', 'high', 'balanced'] as const, 'high'));
   const [weather, setWeather] = useState<Weather>(() => stored('weather', ['clear', 'cloudy', 'rain', 'fog'] as const, 'clear'));
   const [notice, setNotice] = useState('');
+  const [slow, setSlow] = useState(false);
   const [treeHint, setTreeHint] = useState(false);
+  // Routes designed for the app are only drawn as the Game world.
+  const designed = !!route.world, view: ViewStyle = designed ? 'world' : chosen;
+  const grade = (q: Quality) => { localStorage.setItem('gfx', q); setQuality(q); setSlow(false); };
   const pick = (v: ViewStyle) => { localStorage.setItem('mapLook', v); setView(v); setNotice(''); setTreeHint(false); };
-  const props: ViewProps = { route, distance, gradePct, mode, cadence, speedMs, kind, others, time, quality, onFail: (why) => { const n: ViewStyle = view === 'cartoon' ? 'satellite' : 'cartoon'; localStorage.setItem('mapLook', n); setView(n); setNotice(why); } };
+  const props: ViewProps = { route, distance, gradePct, mode, cadence, speedMs, kind, others, time, quality, onFail: (why) => { if (view === 'world' && quality === 'ultra') { grade('high'); setNotice(why); return; } if (designed) { setNotice(why); return; } const n: ViewStyle = view === 'cartoon' ? 'satellite' : 'cartoon'; localStorage.setItem('mapLook', n); setView(n); setNotice(why); } };
   return (
     <>
-      {view === 'photoreal' ? <PhotorealView key="p" {...props} onTreeCover={() => setTreeHint(true)} /> : view === 'world' ? <WorldView key="w" {...props} weather={weather} /> : <MapView key={view} look={view} {...props} />}
+      {view === 'photoreal' ? <PhotorealView key="p" {...props} onTreeCover={() => setTreeHint(true)} /> : view === 'world' && quality === 'ultra' && positionAt(route, 0) ? <Suspense fallback={<div className="flyover world ultra" />}><UltraWorldView key="u" {...props} weather={weather} onSlow={() => setSlow(true)} /></Suspense> : view === 'world' ? <WorldView key="w" {...props} weather={weather} /> : <MapView key={view} look={view} {...props} />}
       {notice && <div className="map-notice" onClick={() => setNotice('')}>{notice}</div>}
+      {slow && quality === 'ultra' && view === 'world' && (
+        <div className="map-notice">
+          Ultra graphics are running slowly on this device.{' '}
+          <button className="secondary" onClick={() => grade('high')}>Switch to High detail</button>{' '}
+          <button className="secondary" onClick={() => setSlow(false)}>✕</button>
+        </div>
+      )}
       {treeHint && view === 'photoreal' && (
         <div className="map-notice">
           Trees cover this path in Google's 3D, so the ground under them can't be shown.{' '}
@@ -64,11 +79,12 @@ export function Flyover({ route, distance, gradePct, mode, cadence, speedMs, kin
           <button className="secondary" onClick={() => setTreeHint(false)}>✕</button>
         </div>
       )}
+      {route.world === 'thames' && <a className="map-credit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap contributors</a>}
       <div className="view-controls">
-        <select value={view} onChange={(e) => pick(e.target.value as ViewStyle)} title="View">{VIEWS.map((v) => <option key={v.id} value={v.id}>{v.label}</option>)}</select>
+        <select value={view} disabled={designed} onChange={(e) => pick(e.target.value as ViewStyle)} title={designed ? 'This route is only drawn as the Game world' : 'View'}>{VIEWS.map((v) => <option key={v.id} value={v.id}>{v.label}</option>)}</select>
         <select value={time} onChange={(e) => { localStorage.setItem('viewTime', e.target.value); setTime(e.target.value as TimeOfDay); }} title="Time of day">{TIMES.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}</select>
         {view === 'world' && <select value={weather} onChange={(e) => { localStorage.setItem('weather', e.target.value); setWeather(e.target.value as Weather); }} title="Weather">{WEATHER.map((w) => <option key={w.id} value={w.id}>{w.label}</option>)}</select>}
-        <select value={quality} onChange={(e) => { localStorage.setItem('gfx', e.target.value); setQuality(e.target.value as Quality); }} title="Graphics quality"><option value="high">High detail</option><option value="balanced">Balanced (faster)</option></select>
+        <select value={quality} onChange={(e) => grade(e.target.value as Quality)} title="Graphics quality">{QUALITIES.map((q) => <option key={q.id} value={q.id}>{q.label}</option>)}</select>
       </div>
     </>
   );
@@ -91,12 +107,12 @@ function MapView({ look, route, distance, gradePct, mode, cadence, speedMs, kind
     const m = new maplibregl.Map({
       container: el.current, style: styleFor(look, sun), center: [start.lon, start.lat], zoom: 18, pitch: 75,
       maxPitch: 85, maxZoom: 22, attributionControl: { compact: true }, interactive: false,
-      canvasContextAttributes: { antialias: quality === 'high' }, pixelRatio: quality === 'high' ? Math.min(2, devicePixelRatio) : 1,
+      canvasContextAttributes: { antialias: quality !== 'balanced' }, pixelRatio: quality === 'ultra' ? Math.max(1.5, devicePixelRatio) : quality === 'high' ? Math.min(2, devicePixelRatio) : 1,
     });
     const sunDir = sunVector(sun.azimuthDeg, sun.altitudeDeg);
     const rider = createRiderLayer(kind);
     rider.setSun(sunDir, sky.sunColor, sky.sunIntensity, sky.ambient);
-    const trees = createTreeLayer(quality === 'high' ? 6000 : 2000);
+    const trees = createTreeLayer(quality === 'ultra' ? 15000 : quality === 'high' ? 6000 : 2000);
     trees.setSun(sunDir, sky.sunColor, sky.sunIntensity, sky.ambient);
     let treeTick = 0;
     let raf = 0, ready = false, shown = live.current.distance, heading: number | null = null, last = performance.now();
