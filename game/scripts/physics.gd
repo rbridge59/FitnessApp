@@ -26,3 +26,10 @@ static func trainer_load(grade: float, gear: int) -> Dictionary:
 	var k := gear_factor(gear)
 	var s := sin(atan(grade / 100.0))
 	return {grade = grade, crr = clampf(k * 0.004 + (k - 1.0) * maxf(0.0, s), 0.0, 0.0255), cw = clampf(k * 0.51, 0.0, 2.55)}
+
+
+## Rowing machines all use this: watts = 2.8 / pace³, with pace in seconds per metre.
+static func row_watts(v: float) -> float: return 2.8 * v * v * v
+
+
+static func row_speed(watts: float) -> float: return pow(maxf(0.0, watts) / 2.8, 1.0 / 3.0)

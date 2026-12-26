@@ -9,6 +9,7 @@ import { als, makeAuth } from '../../server/auth.mjs';
 import { gameWorkout } from '../game';
 import { BIKE_WORKOUTS } from '../sim/bikeWorkouts';
 import { WORKOUTS } from '../sim/workouts';
+import { ROW_WORKOUTS } from '../sim/rowWorkouts';
 
 async function setup() {
   const auth = makeAuth(await mkdtemp(join(tmpdir(), 'game-')), false);
@@ -25,6 +26,16 @@ async function setup() {
   return { auth, a, b, docs, call };
 }
 const hand = { date: '2026-12-26', profile: { riderKg: 80, ftp: 250 }, workouts: [{ id: 'wk-1', kind: 'bike', name: 'Tempo', plan: 'week', steps: [{ label: 'Go', seconds: 60, watts: 200 }] }] };
+
+describe('Pulse Ride rows', () => {
+  it('works out a split and stroke rate for every step', () => {
+    for (const row of ROW_WORKOUTS.slice(0, 20)) {
+      const w = gameWorkout({ row }, { ftp: 200, split2kS: 120 } as never)!;
+      expect(w.kind).toBe('row'); expect(w.steps).toHaveLength(row.steps.length);
+      for (const s of w.steps) { expect(s.split).toBeGreaterThan(80); expect(s.split).toBeLessThan(260); expect(s.spm).toBeGreaterThan(9); expect(s.seconds).toBeGreaterThan(0); }
+    }
+  });
+});
 
 describe('Pulse Ride link', () => {
   it('swaps a code for a key once, and hands over the profile and workout', async () => {

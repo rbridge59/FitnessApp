@@ -1,22 +1,30 @@
 class_name Route
-## The shared route file (shared/routes/british-coast.json), looked up by distance ridden.
+## A shared route file (shared/routes/*.json), looked up by distance covered.
 
 var name: String
 var length: float
 var ascent: float
 var zones: Array
+var bridges: Array ## {name, key, passedAt: [metres]}; only on the river
+var water := false
+var credit := ""
+var _origin := Vector2(50.76, 0.15)
 var _p := PackedVector3Array()
 var _step: float
 
 const PLACES := {"village": "Village", "beach": "Sea front", "cliffs": "Chalk cliffs", "downs": "The downs", "woods": "Woods", "river": "River bridge", "farmland": "Farm lanes"}
 
 
-func _init() -> void:
-	var r: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://gen/route.json"))
+func _init(file := "route.json") -> void:
+	var r: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://gen/" + file))
 	name = r.name
 	length = r.lengthM
 	ascent = r.ascentM
-	zones = r.zones
+	zones = r.get("zones", [])
+	bridges = r.bridges if r.has("waterLevel") else []
+	water = r.has("waterLevel")
+	credit = r.get("credit", "")
+	if r.has("origin"): _origin = Vector2(r.origin.lat, r.origin.lon)
 	for p: Dictionary in r.points: _p.append(Vector3(p.x, p.z, -p.y))
 	_p.remove_at(_p.size() - 1) # the last point repeats the first
 	_step = length / _p.size()
@@ -49,11 +57,24 @@ func bend(d: float) -> float:
 
 func place(d: float) -> String:
 	d = fposmod(d, length)
+	if water: return _nearest_bridge(d)
 	for z: Dictionary in zones:
 		if (d >= z.from and d < z.to) or (z.from > z.to and (d >= z.from or d < z.to)): return PLACES.get(z.type, z.type)
 	return ""
 
 
+func _nearest_bridge(d: float) -> String:
+	var best := ""
+	var near := 1e9
+	for b: Dictionary in bridges:
+		for p: float in b.passedAt if b.passedAt else [0.0]: # the loop starts just past Lambeth Bridge
+			var gap := absf(wrapf(d - p, -length / 2, length / 2))
+			if gap < near:
+				near = gap
+				best = b.name
+	return best
+
+
 func lat_lon(d: float) -> Vector2:
 	var p := at(d)
-	return Vector2(50.76 - p.z / 111320.0, 0.15 + p.x / (111320.0 * cos(deg_to_rad(50.76))))
+	return Vector2(_origin.x - p.z / 111320.0, _origin.y + p.x / (111320.0 * cos(deg_to_rad(_origin.x))))

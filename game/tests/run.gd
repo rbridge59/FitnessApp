@@ -75,6 +75,40 @@ func _initialize() -> void:
 	var walker := Runner.new(Color.RED, Color.BLUE, Color.WHITE)
 	for v: float in [1.3, 3.0, 4.5]: check("the foot on the ground stays put at %.1f m/s" % v, _slip(walker, v) < 0.02, _slip(walker, v))
 	walker.free()
+	var river := Route.new("thames.json")
+	check("the river is 10 km and flat", absf(river.length - 10000) < 1 and river.water and river.grade(3000) == 0.0 and river.credit.contains("OpenStreetMap"), river.length)
+	check("bridges are named", river.place(4500) == "Tower Bridge" and river.place(640) == "Westminster Bridge" and river.place(20) == "Lambeth Bridge", river.place(20))
+	var where := river.lat_lon(4505)
+	check("Tower Bridge is where it should be", where.distance_to(Vector2(51.5055, -0.0754)) < 0.002, where)
+	var row := Ride.new()
+	row.route = river
+	row.devices = d
+	row.sport = "Row"
+	root.add_child(row)
+	row.start()
+	for k in 80: row.advance(0.1)
+	check("rows at the machine's split", absf(500.0 / row.speed - 125.0) < 3.0 and row.cadence == 24.0 and absf(row.power - 180) < 20, [row.speed, row.cadence, row.power])
+	check("watts and split agree", absf(Physics.row_speed(Physics.row_watts(4.0)) - 4.0) < 0.001 and absf(Physics.row_watts(4.0) - 179.2) < 0.1)
+	row.reset()
+	row.demo = true
+	row.workout = Workout.new({id = "w", name = "Steady", steps = [{label = "Row", seconds = 300.0, split = 125.0, spm = 20.0}]})
+	row.start()
+	for k in 700: row.advance(0.5)
+	for k in row.samples.size(): row.samples[k].t = 1798200000 + k
+	check("a row keeps watts and stroke rate", row.samples[-1].power == 180 and row.samples[-1].cad == 23, row.samples[-1])
+	check("a row goes to the app as a row", row.session().summary.kind == "row" and row.session().summary.name == "Steady (River Thames)", row.session().summary)
+	check("targets read as a split", Workout.target_text(row.workout.steps[0]) == "2:05 /500 m at 20", Workout.target_text(row.workout.steps[0]))
+	print("FIT ", row.save("/tmp/pulse-test" if OS.get_name() != "Windows" else "user://test"))
+	var sculler := Rower.new()
+	var reach := 0.0
+	for k in 40:
+		sculler.phase = k / 40.0
+		sculler.animate(0.0, 0.0, 0.0)
+		for side: String in ["L", "R"]:
+			var grip: Vector3 = sculler._oars[side].position - sculler._oars[side].basis.x * (Rower._size.inboard - Rower.HANDS)
+			reach = maxf(reach, grip.distance_to(sculler.follow("forearm." + side, "hand." + side)))
+	check("hands stay on the oars", reach < 0.13, reach)
+	sculler.free()
 	var ride := Ride.new()
 	ride.route = r
 	ride.devices = d

@@ -11,7 +11,7 @@ signal problem(text: String)
 const SAVE := "user://app.json"
 const OUTBOX := "user://outbox"
 const PORT := 47811 ## a second copy hands its link to the one already running
-const KINDS := {bike = "Ride", run = "Run"}
+const KINDS := {bike = "Ride", run = "Run", row = "Row"}
 var url := ""
 var key := ""
 var name_ := ""

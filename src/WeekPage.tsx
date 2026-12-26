@@ -177,7 +177,7 @@ export function WeekPage({ go }: { go: (p: Page) => void }) {
             <h2>{next.title}</h2>
             <p>{next.description}</p>
             <button onClick={() => start(next)}>Start</button>{' '}
-            {(next.bike || next.run) && <PlayInGame kind={next.bike ? 'bike' : 'run'} chosen={next} />}
+            {(next.bike || next.run || next.row) && <PlayInGame kind={next.bike ? 'bike' : next.run ? 'run' : 'row'} chosen={next} />}
           </div>
         </section>
       )}
