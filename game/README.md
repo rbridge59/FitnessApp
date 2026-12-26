@@ -18,7 +18,7 @@ Rides are saved as FIT files in `Documents/Pulse Ride`.
 
 ## Building
 
-The world is made by scripts, so nothing large is stored in git.
+The world is made by scripts, so nothing large is stored in git. Surface textures are photo scans from Poly Haven (CC0), downloaded by `tools/scans.py`.
 
 ```
 npm pack ara3d-data@1.4.0        # CC0 MakeHuman body; unpack it somewhere

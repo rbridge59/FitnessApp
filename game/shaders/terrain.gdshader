@@ -28,7 +28,7 @@ void fragment() {
 	// Turf and fields: detail around mid-grey, tinted by the ground colour map, blended at two sizes to hide the repeat.
 	vec3 g = mix(texture(grass_t, wp.xz / 2.2).rgb, texture(grass_t, wp.zx / 9.7).rgb, 0.45);
 	float gl = dot(g, vec3(0.333)) / 0.215;
-	vec3 col = tint * mix(gl, 1.0, smoothstep(30.0, 260.0, dist) * 0.7) * (0.80 + 0.40 * big.r) * (0.9 + 0.2 * mid.g);
+	vec3 col = tint * vec3(0.86, 0.90, 0.90) * mix(gl, 1.0, smoothstep(30.0, 260.0, dist) * 0.7) * (0.80 + 0.40 * big.r) * (0.9 + 0.2 * mid.g);
 	col = mix(col, col * vec3(1.18, 1.06, 0.75), smoothstep(0.52, 0.75, big.b) * 0.7);
 	vec2 nt = (texture(grass_n, wp.xz / 2.2).xy - 0.5) * (1.0 - smoothstep(10.0, 60.0, dist));
 	float rough = 0.95;
@@ -44,8 +44,8 @@ void fragment() {
 	// Chalk on anything steep near the sea; bare earth on steep banks inland.
 	float steep = smoothstep(0.80, 0.62, wn.y + (mid.r - 0.5) * 0.22);
 	vec3 bw = pow(abs(wn), vec3(4.0)); bw /= bw.x + bw.z + 0.001;
-	vec3 ch = texture(chalk_t, wp.zy * vec2(1.0, -1.0) / 11.0).rgb * bw.x + texture(chalk_t, wp.xy * vec2(1.0, -1.0) / 11.0).rgb * bw.z;
-	vec3 chn = texture(chalk_n, wp.zy * vec2(1.0, -1.0) / 11.0).rgb * bw.x + texture(chalk_n, wp.xy * vec2(1.0, -1.0) / 11.0).rgb * bw.z;
+	vec3 ch = texture(chalk_t, wp.zy * vec2(1.0, -1.0) / 19.0).rgb * bw.x + texture(chalk_t, wp.xy * vec2(1.0, -1.0) / 19.0).rgb * bw.z;
+	vec3 chn = texture(chalk_n, wp.zy * vec2(1.0, -1.0) / 19.0).rgb * bw.x + texture(chalk_n, wp.xy * vec2(1.0, -1.0) / 19.0).rgb * bw.z;
 	float foot = 1.0 - smoothstep(0.6, 4.0, wp.y + (mid.g - 0.5) * 3.0); // green weed at the waterline
 	ch = pow(ch, vec3(1.35)) * vec3(0.74, 0.735, 0.72);
 	float ledge = texture(noise_t, vec2((wp.x + wp.z) / 60.0, wp.y / 9.0)).r;

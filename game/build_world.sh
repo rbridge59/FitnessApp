@@ -8,5 +8,6 @@ cp ../../shared/routes/british-coast.json ../gen/route.json
 python3 terrain.py & python3 textures.py & python3 rider.py & python3 buildings.py &
 blender -b -P trees_blender.py -- /tmp/trees.npz > /dev/null
 wait
+python3 scans.py # needs dl.polyhaven.org; without it the painted textures stay
 python3 trees.py /tmp/trees.npz
 python3 place.py

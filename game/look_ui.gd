@@ -31,6 +31,9 @@ func _initialize() -> void:
 				for id: String in m.devices.known: m.devices.connect_to(id)
 				await create_timer(1.5).timeout; m.menu._show("devices")
 			"finish": m.finish()
+			"look": # look,x,y,z,to x,to y,to z
+				m._ready_to_ride = false; m.menu.visible = false; m.hud.visible = false
+				m.camera.look_at_from_position(Vector3(float(p[1]), float(p[2]), float(p[3])), Vector3(float(p[4]), float(p[5]), float(p[6])))
 			"ride":
 				m.start(true); m.ride.demo_watts = 215; m.world.set_weather(p[3]); m.ride.distance = float(p[1]); m.view = int(p[2]); m._eye = Vector3.ZERO; m._aim = Vector3.ZERO
 				for i in m.bots.list.size(): m.bots.list[i].d = float(p[1]) + [9, 22, -7, 60, -40, 130, 4, 30][i]

@@ -54,7 +54,7 @@ void fragment() {
 	float lace = smoothstep(2.0, 0.0, depth) * 0.75;
 	float edge = smoothstep(0.35, 0.05, depth + 0.16 * sin(TIME * 0.5 + chop * 9.0));
 	float f = clamp(crest * (0.55 + wash) + lace * smoothstep(0.35, 0.85, wash * 0.7 + wash2 * 0.5) + edge * 0.6, 0.0, 1.0) * (1.0 - river);
-	f += smoothstep(0.74, 0.84, texture(noise_t, q / vec2(26.0, 11.0) + vec2(0.01, 0.03) * TIME).r) * wash * wash * smoothstep(4.0, 12.0, depth) * 0.8 * (1.0 - smoothstep(300.0, 1500.0, dist)); // white horses
+	f += smoothstep(0.74, 0.84, texture(noise_t, q / vec2(26.0, 11.0) + vec2(0.01, 0.03) * TIME).r) * wash * wash * smoothstep(4.0, 12.0, depth) * 0.45 * (1.0 - smoothstep(300.0, 1500.0, dist)); // white horses
 	ALBEDO = mix(c, vec3(0.86, 0.89, 0.88), f);
 	NORMAL = normalize((VIEW_MATRIX * vec4(nw, 0.0)).xyz);
 	ROUGHNESS = mix(mix(0.07, 0.24, smoothstep(50.0, 2500.0, dist)), 0.85, f);
