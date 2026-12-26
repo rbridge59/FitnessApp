@@ -110,6 +110,13 @@ export function makeAuth(dataDir, secureCookies) {
       u.deviceKeys = (u.deviceKeys ?? []).filter((k) => k.id !== keyId);
       await saveUsers();
     },
+    /** Forget a key by its own value, for a device that signs itself out. */
+    async removeRawKey(uid, key) {
+      await loadUsers();
+      const u = users.find((x) => x.id === uid); if (!u || typeof key !== 'string') return;
+      u.deviceKeys = (u.deviceKeys ?? []).filter((k) => k.hash !== sha(key));
+      await saveUsers();
+    },
     async userFromDeviceKey(key) {
       if (typeof key !== 'string' || !key.startsWith('pk_')) return null;
       const h = sha(key);

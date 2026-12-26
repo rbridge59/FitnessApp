@@ -2,12 +2,13 @@ class_name Menu
 extends Control
 ## Start screen, devices and settings. Works with a mouse, keyboard or game controller.
 
-signal start_ride(demo: bool)
+signal start_ride(demo: bool, workout: Dictionary)
 signal finish_ride
 signal resume_ride
 signal option(name: String, value: Variant)
 
 var devices: Devices
+var link: AppLink
 var settings: Dictionary
 var _side: VBoxContainer
 var _body: VBoxContainer
@@ -15,6 +16,8 @@ var _title: Label
 var _mode := "start" ## start, paused or done
 var _page := "ride"
 var _summary := ""
+var _asking := "" ## address of an app that wants to link
+var _told := ""
 
 
 func _ready() -> void:
@@ -57,14 +60,35 @@ func _ready() -> void:
 	scroll.add_child(_body)
 	devices.changed.connect(func() -> void: if visible and _page in ["devices", "ride"]: _show(_page))
 	devices.found.connect(func(_d: Dictionary) -> void: if visible and _page == "devices": _show(_page))
+	link.changed.connect(reload)
 	open("start")
 
 
 func open(mode: String, summary := "") -> void:
 	_mode = mode
 	_summary = summary
+	_told = ""
 	visible = true
 	_show("ride")
+
+
+func reload() -> void: if visible and _page != "devices": _show(_page)
+
+
+func tell(t: String) -> void:
+	_told = t
+	reload()
+
+
+func finish_note(old: String, new: String) -> void:
+	_summary = _summary.replace(old, new)
+	reload()
+
+
+func ask_link(host: String) -> void:
+	_asking = host
+	if not visible: open("start")
+	else: _show("ride")
 
 
 func _show(page: String) -> void:
@@ -81,6 +105,20 @@ func _show(page: String) -> void:
 
 
 func _page_ride() -> void:
+	if _asking != "":
+		_head("Link to your fitness app?")
+		_note("%s wants to link with Pulse Ride. It will get the sessions you finish here, and send your profile and workouts." % _asking, Color.WHITE)
+		_note("Only say yes if that's your own fitness app and you just pressed Play in Pulse Ride.")
+		_button("Yes, link it", func() -> void:
+			_asking = ""
+			link.allow()
+			_show("ride"), true)
+		_button("No", func() -> void:
+			_asking = ""
+			link.refuse()
+			_show("ride")).grab_focus()
+		return
+	if _told != "": _note(_told, Color("ffc9a8"))
 	if _summary != "": _note(_summary, Color.WHITE)
 	if _mode == "paused":
 		if settings.sport == "Run" and devices.belt > 0: _note("The belt keeps moving until you stop it on the treadmill.", Color("ffc9a8"))
@@ -91,11 +129,18 @@ func _page_ride() -> void:
 		_choice("What are you doing?", "sport", ["Ride", "Run"])
 		var run: bool = settings.sport == "Run"
 		var machine := "treadmill" if run else "trainer"
+		var w := link.workout_for(settings.sport)
+		if w:
+			var secs := 0.0
+			for s: Dictionary in w.steps: secs += s.seconds
+			_note("%s: %s, %d minutes." % ["Your workout" if w.chosen else "Planned for today", w.name, roundi(secs / 60.0)], Color.WHITE)
 		if devices.has(machine):
-			_button("Start running" if run else "Start riding", func() -> void: start_ride.emit(false), true).grab_focus()
+			if w: _button("Start workout", func() -> void: start_ride.emit(false, w), true).grab_focus()
+			var b := _button("Just run" if w and run else "Just ride" if w else "Start running" if run else "Start riding", func() -> void: start_ride.emit(false, {}), not w)
+			if not w: b.grab_focus()
 		else:
 			_button("Connect your " + machine, func() -> void: _show("devices"), true).grab_focus()
-		_button("Run without a treadmill" if run else "Ride without a trainer", func() -> void: start_ride.emit(true))
+		_button("Run without a treadmill" if run else "Ride without a trainer", func() -> void: start_ride.emit(true, w))
 	if settings.sport == "Run": _note("Use the treadmill's own buttons, or its safety key, to start, speed up and stop. Pulse Ride never changes the belt's speed.")
 	_note("Keys: %sC changes the camera, H hides the numbers, Esc opens this menu. Without a %s." % (["", "treadmill, W and S change your speed"] if settings.sport == "Run" else ["+ and − change gear, ", "trainer, W and S change your power"]))
 	_button("Quit", func() -> void: get_tree().quit())
@@ -125,6 +170,13 @@ func _page_settings() -> void:
 	_slider("Hill strength", "difficulty", 0, 100, 5, "%d%%")
 	_note("How much of each hill your treadmill copies, if it follows them." if settings.sport == "Run" else "How much of each hill your trainer and CLIMB copy. It doesn't change your speed.")
 	_slider("Other runners" if settings.sport == "Run" else "Other riders", "bots", 0, 8, 1, "%d")
+	if settings.sport == "Ride":
+		_choice("Trainer holds workout power", "hold", ["Yes", "No"])
+	_head("Fitness app")
+	if link.linked():
+		_note("Linked to %s as %s. Finished sessions go to your history.%s" % [link.url.get_slice("://", 1), link.name_, " %d waiting to be sent." % link.waiting() if link.waiting() else ""])
+		_button("Unlink", link.unlink)
+	else: _note("Not linked. On this PC, open your fitness app, go to Bike or Treadmill and press Play in Pulse Ride.")
 	_choice("Weather", "weather", World.WEATHER.keys())
 	_choice("Graphics", "quality", ["Low", "Medium", "High", "Ultra"])
 	_choice("Window", "window", ["Full screen", "Window"])

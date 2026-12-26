@@ -31,6 +31,7 @@ import { FastingPage } from './FastingPage.tsx';
 import { CyclePage } from './CyclePage.tsx';
 import { FamilyPage, ViewingBanner } from './FamilyPage.tsx';
 import { startTranslation } from './i18n.ts';
+import { refreshGame } from './game.ts';
 
 function FeatureOff({ page, go }: { page: Page; go: (p: Page) => void }) {
   return <div className="panel"><h3>This part of the app is turned off</h3><p className="muted">“{NAV.find(([p]) => p === page)?.[1] ?? page}” is switched off in Settings › Features. Turning it back on brings everything back as it was.</p><button className="primary" onClick={() => go('settings')}>Open Settings</button></div>;
@@ -43,7 +44,7 @@ const fromHash = (): Page => { const p = location.hash.replace('#/', '') as Page
 
 function Root() {
   useFeatures();
-  useEffect(() => { loadFeatures().catch(() => {}); void startTranslation(); }, []);
+  useEffect(() => { loadFeatures().catch(() => {}); void startTranslation(); refreshGame(); }, []);
   const [page, setPage] = useState<Page>(fromHash);
   useEffect(() => { const f = () => setPage(fromHash()); window.addEventListener('hashchange', f); return () => window.removeEventListener('hashchange', f); }, []);
   const go = (p: Page) => { location.hash = `/${p}`; };

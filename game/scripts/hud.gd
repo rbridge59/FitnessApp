@@ -8,7 +8,7 @@ const ORANGE := Color("f26b1d")
 
 var ride: Ride
 var bots: Array = []
-var my_offset := 0.0
+var ftp := 200.0
 var _font: Font
 var _bold: Font
 var _profile := PackedVector2Array()
@@ -105,7 +105,7 @@ func _draw() -> void:
 	var run := ride.sport == "Run"
 	var watts := ride.shown_power()
 	_box(Rect2(28, 28, 300, 208))
-	_box(Rect2(28, 28, 8, 208), Color("43b86a") if run else zone_colour(watts), 4)
+	_box(Rect2(28, 28, 8, 208), Color("43b86a") if run else zone_colour(watts, ftp), 4)
 	var x := 56.0 + _text(Vector2(56, 124), pace(ride.speed) if run else str(watts), 84, Color.WHITE, 0, true)
 	_text(Vector2(x + 8, 122), "/km" if run else "W", 34, SOFT)
 	if not run: _text(Vector2(312, 60), "%.1f W/kg" % (watts / ride.rider_kg), 20, SOFT, HORIZONTAL_ALIGNMENT_RIGHT)
@@ -123,6 +123,7 @@ func _draw() -> void:
 	for i in 4:
 		_text(Vector2(cx - 247 + i * 165, 76), cols[i][0], 42, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER, true)
 		_text(Vector2(cx - 247 + i * 165, 104), cols[i][1], 18, SOFT, HORIZONTAL_ALIGNMENT_CENTER)
+	if ride.workout: _draw_workout(Rect2(28, 252, 300, 176))
 	_draw_map(Rect2(w - 348, 28, 320, 208))
 	_draw_riders(Vector2(w - 348, 252))
 	_draw_profile(Rect2(28, h - 150, w - 56, 122))
@@ -132,6 +133,34 @@ func _draw() -> void:
 		_box(Rect2(cx - tw / 2 - 34, 142, tw + 68, 62), Color(INK, INK.a * a))
 		_text(Vector2(cx, 185), _toast, 34, Color(1, 1, 1, a), HORIZONTAL_ALIGNMENT_CENTER, true)
 	if not ride.riding: _text(Vector2(cx, h - 178), "Press Esc for the menu", 24, Color.WHITE, HORIZONTAL_ALIGNMENT_CENTER)
+
+
+func _draw_workout(r: Rect2) -> void:
+	var n := ride.workout.now()
+	_box(r)
+	var at := r.position
+	if n.is_empty():
+		_text(at + Vector2(24, 48), "Workout finished", 26, Color.WHITE, 0, true)
+		return
+	var tilt: float = n.step.get("incline", 0.0)
+	_text(at + Vector2(24, 38), n.step.label + (", %d%% incline" % tilt if tilt > 0.0 else ""), 20, SOFT)
+	_text(at + Vector2(276, 38), clock(ceilf(n.left)), 26, Color.WHITE, HORIZONTAL_ALIGNMENT_RIGHT, true)
+	var run: bool = n.step.has("kmh")
+	var now: float = ride.speed * 3.6 if run else float(ride.shown_power())
+	var off := absf(now - n.target) / maxf(n.target, 1.0)
+	var x := _text(at + Vector2(24, 92), "%.1f" % n.target if run else str(roundi(n.target)), 50, Color("6fd68a") if off < 0.06 else Color("f2c230"), 0, true)
+	_text(at + Vector2(32 + x, 92), "km/h" if run else "W", 24, SOFT)
+	_text(at + Vector2(24, 122), "Next: %s, %s" % [n.next.label, Workout.target_text(n.next)] if n.next else "Last step", 18, SOFT)
+	# The whole workout as bars, with the part done filled in
+	var top := 1.0
+	for s: Dictionary in ride.workout.steps: top = maxf(top, s.get("watts", s.get("kmh", 1.0)))
+	var left := at.x + 24
+	for i in ride.workout.steps.size():
+		var s: Dictionary = ride.workout.steps[i]
+		var w: float = s.seconds / ride.workout.length * 252.0
+		var h: float = 6.0 + 24.0 * s.get("watts", s.get("kmh", 0.0)) / top
+		draw_rect(Rect2(left, r.end.y - 12 - h, maxf(w - 1.0, 1.0), h), ORANGE if i == n.index else Color(1, 1, 1, 0.65 if i < n.index else 0.28))
+		left += w
 
 
 func _draw_map(r: Rect2) -> void:

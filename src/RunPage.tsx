@@ -25,6 +25,7 @@ import { CoachFeedback, CoachTips } from './ui/CoachTips';
 import { hrDrift, shapeRun } from './coach/tips';
 import { localZones, saveZones } from './coach/zonesStore';
 import { kmhToPace } from './sim/zones';
+import { PlayInGame } from './ui/PlayInGame';
 
 type RunState = 'idle' | 'countdown' | 'running' | 'paused' | 'finished';
 const FREE: Workout = { id: 'free', name: 'Free run (manual)', kind: 'run', description: 'You set speed and incline with the buttons or keys.', steps: [{ label: 'Free', minutes: 600, speedKmh: 0, inclinePct: 0 }] };
@@ -297,6 +298,7 @@ export function RunPage() {
           <button className="secondary" onClick={useSim}>Use simulator</button>
           <span className={`pill ${hrm ? 'on' : ''}`}>{hrm ? hrm.name : 'No HR'}</span>
           <button onClick={connectHr}>Connect heart rate</button>
+          <PlayInGame kind="run" chosen={{ run: workout }} />
         </div>
       </header>
       {error && <p className="warn" onClick={() => setError('')}>{error}</p>}

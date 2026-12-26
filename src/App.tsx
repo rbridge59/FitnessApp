@@ -29,6 +29,7 @@ import { getAppKey } from './strava';
 import { findPlanned, WEEK_PLAN } from './plan/weekPlan';
 import { CoachFeedback, CoachTips } from './ui/CoachTips';
 import { hrDrift, shapeBike } from './coach/tips';
+import { PlayInGame } from './ui/PlayInGame';
 import './index.css';
 
 type RideState = 'idle' | 'riding' | 'paused' | 'finished';
@@ -321,6 +322,7 @@ export default function App() {
           <button className="secondary" onClick={useSimulator}>Use simulator</button>
           <span className={`pill ${hrm ? 'on' : ''}`}>{hrm ? hrm.name : 'No HR'}</span>
           <button onClick={connectHr}>Connect heart rate</button>
+          <PlayInGame kind="bike" chosen={workout ? { bike: workout } : undefined} />
         </div>
       </header>
       {!navigator.bluetooth && <p className="warn">Bluetooth isn't available in this browser. Open this page in Chrome or Edge on Windows or Mac. The simulator still works.</p>}

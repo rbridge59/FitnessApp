@@ -11,6 +11,7 @@ import { getAppKey } from './strava';
 import { download, fitWorkout, icsOf, sendToGarmin } from './plan/export';
 import { localZones } from './coach/zonesStore';
 import { ZonesPanel } from './ui/ZonesPanel';
+import { PlayInGame } from './ui/PlayInGame';
 import { CoachTips } from './ui/CoachTips';
 import type { Shape } from './coach/tips';
 
@@ -175,7 +176,8 @@ export function WeekPage({ go }: { go: (p: Page) => void }) {
             <div className="muted small">Next · {next.date === t ? 'today' : nice(next.date)} · about {next.minutes} min</div>
             <h2>{next.title}</h2>
             <p>{next.description}</p>
-            <button onClick={() => start(next)}>Start</button>
+            <button onClick={() => start(next)}>Start</button>{' '}
+            {(next.bike || next.run) && <PlayInGame kind={next.bike ? 'bike' : 'run'} chosen={next} />}
           </div>
         </section>
       )}

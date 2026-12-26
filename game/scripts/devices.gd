@@ -99,6 +99,12 @@ func set_incline(pct: float) -> void:
 func level() -> void: if _incline > 0.0: set_incline(0.0)
 
 
+## The trainer holds this power by itself, whatever the gear or slope.
+func set_erg(watts: int) -> void:
+	var key := "erg %d" % watts
+	if key != _load_key and _send({cmd = "erg", watts = watts}): _load_key = key
+
+
 func _send(m: Dictionary) -> bool:
 	if not ready_ or _peer == null: return false
 	return _peer.put_data((JSON.stringify(m) + "\n").to_utf8_buffer()) == OK

@@ -38,9 +38,21 @@ type Out = mpsc::UnboundedSender<Value>;
 type Res<T> = Result<T, String>;
 fn why<E: std::fmt::Display>(what: &str) -> impl FnOnce(E) -> String + '_ { move |e| format!("{what}: {e}") }
 
+/// Lets the fitness app's "Play in Pulse Ride" button open the game: pulseride:// links, for this Windows user only.
+fn register(exe: &str) {
+    const KEY: &str = r"HKCU\Software\Classes\pulseride";
+    let set = |key: &str, name: &[&str], value: &str| {
+        std::process::Command::new("reg").arg("add").arg(key).args(name).args(["/d", value, "/f"]).output().is_ok_and(|o| o.status.success())
+    };
+    let ok = set(KEY, &["/ve"], "URL:Pulse Ride") && set(KEY, &["/v", "URL Protocol"], "")
+        && set(&format!(r"{KEY}\shell\open\command"), &["/ve"], &format!("\"{exe}\" -- \"%1\""));
+    std::process::exit(if ok { 0 } else { 1 });
+}
+
 #[tokio::main]
 async fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if let (Some("--register"), Some(exe)) = (args.get(1).map(String::as_str), args.get(2)) { return register(exe); }
     let Some(port) = args.get(1).and_then(|p| p.parse::<u16>().ok()) else {
         eprintln!("ride-bridge is started by the game. Usage: ride-bridge <port> [--fake]");
         std::process::exit(2);

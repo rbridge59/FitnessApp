@@ -8,6 +8,10 @@ Unzip the folder, keep `PulseRide.exe` and `ride-bridge.exe` together, and run `
 
 Choose Ride or Run on the start page. On a run your speed is the treadmill's own belt speed, and the game never starts, stops or changes the belt. It can tilt the treadmill with the hills, but only if you choose "Follows the hills" in Settings.
 
+### Linked to the fitness app
+
+Press **Play in Pulse Ride** on the web app's Bike, Treadmill or My week page, on the same PC. The game opens with your profile and that workout, and finished sessions go to your History. See [docs/pulse-ride.md](../docs/pulse-ride.md).
+
 Rides and runs are saved as FIT files in `Documents/Pulse Ride`.
 
 | Key | Does |
@@ -28,6 +32,7 @@ ARA=/path/to/package/assets game/build_world.sh
 (cd bridge && cargo build)
 godot --headless --path game --import
 godot --headless --path game --script tests/run.gd
+game/tests/link.sh                                      # the link, against a real server
 godot --headless --path game --export-release Windows   # then copy ride-bridge.exe beside it
 ```
 

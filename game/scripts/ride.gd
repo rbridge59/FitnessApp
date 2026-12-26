@@ -4,11 +4,14 @@ extends Node
 ## A bike turns power into speed. On a treadmill the speed is simply the belt's.
 
 signal lap(number: int, seconds: float)
+signal step(text: String) ## the workout has moved on
 
 var route: Route
 var devices: Devices
 var sport := "Ride" ## Ride or Run
 var riding := false
+var workout: Workout
+var hold_power := true ## the trainer holds a workout's power for you
 var rider_kg := 75.0
 var bike_kg := 9.0
 var difficulty := 0.5 ## how much of a hill the trainer feels, 0..1
@@ -64,6 +67,7 @@ func advance(dt: float) -> void:
 	if not riding:
 		_send_load(dt, 0.0)
 		return
+	if workout: _follow_workout(dt)
 	var was := distance
 	var y := route.at(distance).y
 	if sport == "Run": _run(dt)
@@ -80,6 +84,15 @@ func advance(dt: float) -> void:
 	if _tick >= 1.0:
 		_tick = fmod(_tick, 1.0)
 		_record()
+
+
+func _follow_workout(dt: float) -> void:
+	if workout.done() or (workout.time > 0.0 and speed < 0.3 and power < 5.0): return # waits for you if you stop
+	var before := workout.now()
+	workout.time += dt
+	var n := workout.now()
+	if n.is_empty(): step.emit("Workout finished. Carry on, or press Esc to finish.")
+	elif workout.time <= dt or n.index != before.index: step.emit("%s: %s" % [n.step.label, Workout.target_text(n.step)])
 
 
 func _run(dt: float) -> void:
@@ -116,6 +129,9 @@ func _send_load(dt: float, g: float) -> void:
 	_load += dt
 	if _load < 0.5 or devices == null or sport != "Ride": return
 	_load = 0.0
+	if riding and workout and not workout.done() and hold_power:
+		devices.set_erg(roundi(workout.now().target))
+		return
 	# Downhills are halved again so the trainer keeps something to push against.
 	devices.set_load(Physics.trainer_load(g * difficulty * (1.0 if g > 0 else 0.5), gear))
 
@@ -142,6 +158,32 @@ func average_power() -> int:
 ## Rough energy used. A run costs about 1 kcal per kg per km; on a bike 1 kJ at the pedals is about 1 kcal burned.
 func calories() -> float:
 	return rider_kg * distance / 1000.0 if sport == "Run" else average_power() * samples.size() / 1000.0
+
+
+## The session for the fitness app's history, in the shape src/activity.ts uses. Empty if under a minute.
+func session() -> Dictionary:
+	if samples.size() < 60: return {}
+	var t0: int = samples[0].t
+	var secs: int = samples[-1].t - t0
+	var col := func(k: String, places := 0.0) -> Variant:
+		if samples.all(func(s: Dictionary) -> bool: return s[k] == null): return null
+		return samples.map(func(s: Dictionary) -> Variant: return s[k] if s[k] == null or places == 0.0 else snappedf(s[k], places))
+	var stat := func(k: String) -> Array:
+		var v := samples.map(func(s: Dictionary) -> Variant: return s[k]).filter(func(x: Variant) -> bool: return x != null and x > 0)
+		return [roundi(v.reduce(func(a: float, b: float) -> float: return a + b, 0.0) / v.size()), v.max()] if v else [null, null]
+	var hr: Array = stat.call("hr")
+	var w: Array = stat.call("power")
+	var sum := {kind = "run" if sport == "Run" else "bike", name = (workout.name + " (British Coast)") if workout else "British Coast", start = Time.get_datetime_string_from_unix_time(t0) + ".000Z",
+		durationS = secs, distanceM = roundi(samples[-1].d), avgSpeedKmh = snappedf(samples[-1].d / maxf(secs, 1) * 3.6, 0.1), climbM = roundi(climbed), kcal = roundi(calories()),
+		avgHr = hr[0], maxHr = hr[1], avgPower = w[0], maxPower = w[1]}
+	if workout: sum.plannedId = workout.id
+	for k: String in sum.keys(): if sum[k] == null: sum.erase(k)
+	var stream := {t0 = t0 * 1000, t = samples.map(func(s: Dictionary) -> int: return s.t - t0), d = col.call("d", 0.1), v = col.call("v", 0.01), alt = col.call("alt", 0.1),
+		lat = col.call("lat", 0.000001), lon = col.call("lon", 0.000001), p = col.call("power"), cad = col.call("cad"), hr = col.call("hr")}
+	for k: String in stream.keys(): if stream[k] == null: stream.erase(k)
+	var out := {summary = sum, stream = stream}
+	if workout and workout.plan != "" and workout.time >= workout.length * 0.8: out.plan = workout.plan
+	return out
 
 
 ## Saves to Documents/Pulse Ride and returns the path, or "" if there was nothing to save.

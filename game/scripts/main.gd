@@ -4,11 +4,12 @@ extends Node3D
 const SAVE := "user://settings.json"
 const SIDE := -1.7 ## keep left
 const CLIFF_TOP := 2250.0
-var settings := {sport = "Ride", hills = "Stays as you set it", rider_kg = 75.0, bike_kg = 9.0, difficulty = 50.0, bots = 5.0, weather = "Sunny", quality = "High", window = "Full screen"}
+var settings := {sport = "Ride", hills = "Stays as you set it", hold = "Yes", rider_kg = 75.0, bike_kg = 9.0, difficulty = 50.0, bots = 5.0, weather = "Sunny", quality = "High", window = "Full screen"}
 var world := World.new()
 var route: Route
 var ride := Ride.new()
 var devices := Devices.new()
+var link := AppLink.new()
 var rider: Rider
 var runner: Runner
 var body: Node3D ## whichever of the two is in use
@@ -28,6 +29,11 @@ var _last_p := Vector3.ZERO
 
 func _ready() -> void:
 	var args := OS.get_cmdline_user_args()
+	var opened := ""
+	for a in args: if a.begins_with("pulseride://"): opened = a
+	if opened != "" and AppLink.hand_over(opened):
+		get_tree().quit()
+		return
 	if FileAccess.file_exists(SAVE):
 		var j: Variant = JSON.parse_string(FileAccess.get_file_as_string(SAVE))
 		if j is Dictionary: for k: String in j: if settings.has(k) and typeof(settings[k]) == typeof(j[k]): settings[k] = j[k]
@@ -46,6 +52,7 @@ func _ready() -> void:
 	ride.devices = devices
 	bots.route = route
 	add_child(devices)
+	add_child(link)
 	add_child(ride)
 	rider = Rider.new()
 	add_child(rider)
@@ -59,12 +66,18 @@ func _ready() -> void:
 	hud.visible = false
 	ui.add_child(hud)
 	menu.devices = devices
+	menu.link = link
 	menu.settings = settings
 	ui.add_child(menu)
 	menu.start_ride.connect(start)
 	menu.resume_ride.connect(_resume)
 	menu.finish_ride.connect(finish)
 	menu.option.connect(_option)
+	ride.step.connect(func(t: String) -> void: hud.say(t, 5.0))
+	link.changed.connect(_use_profile)
+	link.arrived.connect(func(sport: String) -> void: if sport != "" and not ride.riding: _option("sport", sport); menu.reload())
+	link.problem.connect(func(t: String) -> void: hud.say(t, 7.0); menu.tell(t))
+	link.ask.connect(func(host: String) -> void: if not ride.riding: menu.ask_link(host))
 	devices.shifted.connect(_shift)
 	devices.problem.connect(func(t: String) -> void: hud.say(t, 7.0))
 	ride.lap.connect(func(n: int, s: float) -> void: hud.say("Lap %d: %s" % [n, Hud.clock(s)], 6.0))
@@ -72,6 +85,10 @@ func _ready() -> void:
 	hud.bots = bots.list
 	_loading.queue_free()
 	_ready_to_ride = true
+	if opened != "": link.open(opened)
+	else:
+		link.refresh()
+		link.send_waiting()
 	if not devices.fake and FileAccess.file_exists(Devices.SAVE): devices.search() # reconnect to last time's trainer
 
 
@@ -94,8 +111,17 @@ func _splash() -> void:
 	world.progress.connect(func(_p: float, what: String) -> void: l.text = "Pulse Ride\n\n" + what)
 
 
-func start(demo: bool) -> void:
+func _use_profile() -> void:
+	# The app is where these are kept, so its values win.
+	for k: Array in [["riderKg", "rider_kg"], ["bikeKg", "bike_kg"]]:
+		var v: Variant = link.profile.get(k[0])
+		if v is float and v != settings[k[1]]: _option(k[1], v)
+	if link.profile.get("ftp") is float: hud.ftp = link.profile.ftp
+
+
+func start(demo: bool, workout := {}) -> void:
 	ride.reset()
+	ride.workout = Workout.new(workout) if workout else null
 	ride.demo = demo
 	ride.start()
 	bots.restart()
@@ -119,8 +145,13 @@ func finish() -> void:
 	if ride.sport == "Run" and devices.belt > 0.0: s = "The belt is still moving. Stop it on the treadmill.\n\n" + s
 	if path != "": s += "\n\nSaved to %s. You can upload that file to Garmin Connect or Strava." % path
 	elif ride.samples.size() > 1: s += "\n\nThe file couldn't be saved to your Documents folder."
+	var session := ride.session()
+	if link.linked() and session: s += "\n\nSaving to your fitness app."
 	hud.visible = false
 	menu.open("done", s)
+	if link.linked() and session:
+		await link.save(session)
+		menu.finish_note("Saving to your fitness app.", "Saved to your fitness app's history." if link.waiting() == 0 else "Your fitness app can't be reached. This will be sent next time the game is open and online.")
 
 
 func _shift(by: int) -> void:
@@ -145,6 +176,7 @@ func _apply(key: String) -> void:
 			runner.visible = body == runner
 			bots.set_sport(settings.sport, ride.distance)
 			hud.bots = bots.list
+		"hold": ride.hold_power = settings.hold == "Yes"
 		"hills":
 			ride.follow_hills = settings.hills == "Follows the hills"
 			if not ride.follow_hills: devices.level()
